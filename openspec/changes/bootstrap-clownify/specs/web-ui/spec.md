@@ -1,0 +1,141 @@
+## ADDED Requirements
+
+### Requirement: Public read access, authenticated write actions
+
+Read-only routes — `/` (feed), `/match/:id`, `/players`, `/players/:steam_id`, `/leaderboard` — SHALL be accessible to anonymous users without sign-in. Write/authenticated routes — `/onboarding`, `/me`, `/admin` — SHALL require an authenticated session backed by a SteamID on the allow-list (and the admin role for `/admin`). Unauthenticated requests to authenticated routes SHALL redirect to `/login`. `/login` SHALL display a single "Sign in with Steam" button and no other interactive elements. The project SHALL ship `robots.txt: Disallow: /` so the public surface is not indexed by default; admins may lift this manually.
+
+#### Scenario: Anonymous user hits feed
+- **WHEN** an anonymous user requests `/`
+- **THEN** the system serves the feed page; the navigation shows a "Sign in" affordance instead of an avatar dropdown
+
+#### Scenario: Anonymous user hits match detail
+- **WHEN** an anonymous user requests `/match/:id`
+- **THEN** the system serves the match detail page with all tabs available
+
+#### Scenario: Anonymous user hits an authenticated route
+- **WHEN** an anonymous user requests `/admin`, `/me`, or `/onboarding`
+- **THEN** the system redirects to `/login`
+
+#### Scenario: Authenticated user hits login
+- **WHEN** a user with a valid session requests `/login`
+- **THEN** the system redirects to `/` (feed)
+
+#### Scenario: Default robots.txt
+- **WHEN** any client requests `/robots.txt`
+- **THEN** the response contains `User-agent: *` followed by `Disallow: /`
+
+### Requirement: Feed page
+
+The system SHALL render a feed at `/` listing matches in reverse-chronological order. Every match shown SHALL include at least one registered friend (i.e., every parsed match is eligible — non-friend-only matches do not exist because demos are only fetched per-friend). Each card SHALL display: map name, outcome (win/loss/tie), final score, relative time, one row per friend in the match (with their K/D, ADR, rating, and any inline highlight badge such as "ACE"), and up to two highlight teasers sorted by significance with a "+N more" indicator if more exist.
+
+#### Scenario: Card content
+- **WHEN** the feed renders a match with 3 friends and 5 highlight candidates
+- **THEN** the card shows 3 friend stat rows and exactly 2 highlight teasers ordered by descending significance score with "+3 more"
+
+#### Scenario: Match with one friend
+- **WHEN** the feed renders a match where exactly one registered friend played
+- **THEN** the card shows one friend stat row
+
+### Requirement: Feed filtering by friend (AND semantics)
+
+The feed SHALL provide a multi-select filter listing all registered friends. Selecting one or more friends SHALL show only matches in which **every** selected friend played (AND semantics). Clearing the selection SHALL restore the full feed.
+
+#### Scenario: Filter to one friend
+- **WHEN** the user selects only friend "Adam"
+- **THEN** the feed shows only matches whose `match_players` includes Adam
+
+#### Scenario: Filter to multiple friends — AND semantics
+- **WHEN** the user selects friends "Adam" and "Vitaly"
+- **THEN** the feed shows only matches that include BOTH Adam AND Vitaly; matches with only one of them are excluded
+
+#### Scenario: Filter cleared
+- **WHEN** the user clears all filter selections
+- **THEN** the feed shows all matches
+
+### Requirement: Feed pagination
+
+The feed SHALL load the most recent 25 matches initially and SHALL support loading older pages via infinite scroll. The default window SHALL be the last 30 days; older matches SHALL load on user request via a "Load older" affordance.
+
+#### Scenario: Initial load
+- **WHEN** the user opens the feed
+- **THEN** the system returns the 25 most recent matches from the last 30 days
+
+#### Scenario: Scroll past last match in window
+- **WHEN** the user scrolls past the last match in the current window
+- **THEN** the system loads the next page of 25 matches
+
+### Requirement: Match detail page with multi-tab layout
+
+The route `/match/:match_id` SHALL render a header (map, score, date, friends in match) and six tabs: Highlights, Timeline, Map, Rounds, Kills, Nades. Each tab SHALL be lazy-loaded.
+
+#### Scenario: Highlights tab
+- **WHEN** the user opens the Highlights tab
+- **THEN** the system lists all `highlight_candidates` for this match where the primary actor is a registered friend, each with a button that produces a `steam://rungameid/730//+playdemo "<demo-path>" +demo_goto <tick>` URI
+
+#### Scenario: Map tab toggleable layers
+- **WHEN** the user opens the Map tab
+- **THEN** the system renders the map's radar image and exposes toggles for: all kills, friend-only kills, smoke landings (with radius), molotov spreads, flash trajectories, HE detonations, bomb plant locations, and position heatmap
+
+#### Scenario: Kills tab is sortable and filterable
+- **WHEN** the user opens the Kills tab
+- **THEN** the system shows a flat table of every kill with columns: round, tick, killer, victim, weapon, headshot, wallbang, smoke, distance; columns are sortable and a per-column filter is available
+
+#### Scenario: Nades tab
+- **WHEN** the user opens the Nades tab
+- **THEN** the system shows a flat table of every grenade with columns: round, tick, thrower, type, land position, effectiveness; clicking a row draws the grenade's trajectory on a map preview
+
+### Requirement: Player profile page
+
+The route `/players/:steam_id` SHALL be accessible only for SteamIDs where `is_friend = true`. It SHALL render: avatar, alias-or-name, Steam profile link, a time-window selector (All time / 30d / 7d / current Premier season), key stats (matches played, win percent, HLTV rating 2.1, ADR, K/D, KAST, HS%, clutches won, multi-kills), a rating trend chart, a per-map breakdown table, a recent matches list scoped to this player, a recent highlights list scoped to this player, and a synergy panel showing win rate when paired with each other registered friend.
+
+#### Scenario: Time-window change
+- **WHEN** the user changes the time window from "All time" to "30d"
+- **THEN** all stat figures, charts, and breakdowns on the page recompute against the 30-day window without a full page reload
+
+#### Scenario: Non-friend SteamID requested
+- **WHEN** the user navigates to `/players/<non-friend-steam-id>`
+- **THEN** the system returns HTTP 404
+
+### Requirement: Leaderboard page
+
+The route `/leaderboard` SHALL rank all `is_friend = true` players by a selectable metric. Available metrics SHALL include at minimum: HLTV Rating 2.1, K/D, ADR, KAST, HS%, win percent, utility damage per round, clutches won, multi-kill rounds, opening duel win percent, first-kill percent, survival percent. The page SHALL support a configurable minimum-matches threshold (default 5) and a time window (All time / 30d / 7d / current season) and a per-map filter.
+
+#### Scenario: Default leaderboard
+- **WHEN** the user opens `/leaderboard`
+- **THEN** the system ranks by HLTV Rating 2.1 over the last 30 days with min 5 matches, sorted descending
+
+#### Scenario: Change rank metric
+- **WHEN** the user selects "Utility damage per round"
+- **THEN** the table re-sorts in place by that metric
+
+#### Scenario: Min-matches filter applied
+- **WHEN** the user sets min matches to 10 and a friend has played only 7 matches in the window
+- **THEN** that friend is excluded from the table
+
+### Requirement: Admin panel
+
+The route `/admin` SHALL be accessible only to the admin role. It SHALL provide: a table of all registered players showing onboarded/active status and last match, an "Add Player" affordance accepting SteamID64 or profile URL, controls to set alias and unmark friends, a control to set the match-fetch polling interval, a status panel showing last poll time and next poll ETA, and a backfill control allowing the admin to select friends and a window (1–30 days) for one-shot backfill.
+
+#### Scenario: Non-admin attempts admin route
+- **WHEN** a non-admin user requests `/admin`
+- **THEN** the system returns HTTP 403
+
+#### Scenario: Admin backfill submission
+- **WHEN** the admin selects two friends and "Last 14 days" then clicks "Backfill now"
+- **THEN** the backend enqueues a backfill job for those two friends with a 14-day window and the UI shows live progress
+
+### Requirement: Match deep links to local CS2 client
+
+Every highlight candidate displayed in the UI SHALL include a button or link whose href is a `steam://rungameid/730//+playdemo "<demo-path>" +demo_goto <tick>` URI. Clicking the link SHALL be the user's local browser handing off to Steam; the server SHALL NOT attempt to launch CS2.
+
+#### Scenario: Click a highlight deep link
+- **WHEN** the user clicks "Open in CS2" on a highlight row
+- **THEN** the browser opens the `steam://` URI and the system performs no further server-side action
+
+### Requirement: Frontend stack and routing
+
+The frontend SHALL be built with Vite, React, React Router, and `@tanstack/react-query`. Routes SHALL be: `/login`, `/` (feed), `/match/:match_id`, `/players`, `/players/:steam_id`, `/leaderboard`, `/admin`, `/me`. The build SHALL produce static assets servable by the FastAPI backend.
+
+#### Scenario: Production build emits static assets
+- **WHEN** `npm run build` runs from the frontend directory
+- **THEN** the build produces a `dist/` directory containing an `index.html` and asset bundles that the backend can serve under `/`
