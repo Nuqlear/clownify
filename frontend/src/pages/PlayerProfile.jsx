@@ -22,7 +22,8 @@ import {
 
 import { useCurrentUser, usePlayerProfile } from "../api/queries.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
-import { prettyHighlightType } from "../components/MatchCard.jsx";
+import { highlightMeta, polarityTone, prettyHighlightType } from "../components/MatchCard.jsx";
+import { useHighlightTypeLookup } from "../api/queries.js";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Button } from "../components/ui/Button.jsx";
@@ -589,54 +590,93 @@ function SynergyCard({ rows }) {
   );
 }
 
-function RecentHighlightsCard({ rows }) {
+function HighlightRow({ h, last }) {
+  const tone = polarityTone(h.polarity);
+  const types = useHighlightTypeLookup();
+  const meta = highlightMeta(types, h.type);
   return (
-    <Card padded={false}>
-      <SectionLabel>recent highlights</SectionLabel>
-      {!rows || rows.length === 0 ? (
+    <Link
+      key={h.id}
+      to={`/match/${h.match_id}`}
+      title={meta.description || undefined}
+      style={{
+        display: "grid",
+        gridTemplateColumns: "auto 1fr auto",
+        gap: 10,
+        alignItems: "center",
+        padding: "8px 18px",
+        textDecoration: "none",
+        borderBottom: last ? "none" : "1px solid var(--border)",
+        color: "inherit",
+        transition: "background var(--dur-fast)",
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+    >
+      <Icon name={tone.icon} size={12} style={{ color: tone.color }} />
+      <div>
+        <div style={{ fontSize: 13, color: "var(--fg-1)" }}>
+          {meta.label}
+        </div>
+        <div
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 10,
+            color: "var(--fg-3)",
+          }}
+        >
+          {h.map} · {fmtRelativeTime(h.played_at)} · r{h.round_number}
+        </div>
+      </div>
+      <Icon name="chevronR" size={12} style={{ color: "var(--fg-3)" }} />
+    </Link>
+  );
+}
+
+function RecentHighlightsCard({ rows }) {
+  // Split by polarity. Neutrals (rare) fold into the positive section. Show
+  // up to 5 of each polarity bucket.
+  const positives = (rows ?? [])
+    .filter((h) => (h.polarity ?? "positive") !== "lowlight")
+    .slice(0, 5);
+  const lowlights = (rows ?? [])
+    .filter((h) => h.polarity === "lowlight")
+    .slice(0, 5);
+
+  if ((!positives || positives.length === 0) && (!lowlights || lowlights.length === 0)) {
+    return (
+      <Card padded={false}>
+        <SectionLabel>recent highlights</SectionLabel>
         <div style={{ padding: 20 }}>
           <Empty>no highlights yet. fragmaster.</Empty>
         </div>
-      ) : (
-        rows.slice(0, 5).map((h, i, arr) => (
-          <Link
-            key={h.id}
-            to={`/match/${h.match_id}`}
-            style={{
-              display: "grid",
-              gridTemplateColumns: "auto 1fr auto",
-              gap: 10,
-              alignItems: "center",
-              padding: "8px 18px",
-              textDecoration: "none",
-              borderBottom: i < arr.length - 1 ? "1px solid var(--border)" : "none",
-              borderTop: i === 0 ? "1px solid var(--border)" : "none",
-              color: "inherit",
-              transition: "background var(--dur-fast)",
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
-            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-          >
-            <Icon name="bolt" size={12} style={{ color: "var(--accent)" }} />
-            <div>
-              <div style={{ fontSize: 13, color: "var(--fg-1)" }}>
-                {prettyHighlightType(h.type)}
-              </div>
-              <div
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 10,
-                  color: "var(--fg-3)",
-                }}
-              >
-                {h.map} · {fmtRelativeTime(h.played_at)} · r{h.round_number}
-              </div>
-            </div>
-            <Icon name="chevronR" size={12} style={{ color: "var(--fg-3)" }} />
-          </Link>
-        ))
+      </Card>
+    );
+  }
+
+  return (
+    <>
+      {positives.length > 0 && (
+        <Card padded={false}>
+          <SectionLabel>recent highlights</SectionLabel>
+          <div style={{ borderTop: "1px solid var(--border)" }}>
+            {positives.map((h, i) => (
+              <HighlightRow key={h.id} h={h} last={i === positives.length - 1} />
+            ))}
+          </div>
+        </Card>
       )}
-    </Card>
+      {lowlights.length > 0 && (
+        <Card padded={false}>
+          <SectionLabel>recent lowlights</SectionLabel>
+          <div style={{ borderTop: "1px solid var(--border)" }}>
+            {lowlights.map((h, i) => (
+              <HighlightRow key={h.id} h={h} last={i === lowlights.length - 1} />
+            ))}
+          </div>
+        </Card>
+      )}
+    </>
   );
 }
 

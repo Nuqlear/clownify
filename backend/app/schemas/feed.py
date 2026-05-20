@@ -48,6 +48,7 @@ class FeedHighlightTeaser(BaseModel):
     tick_start: int
     tick_end: int
     description: str | None
+    polarity: str  # "positive" | "lowlight" | "neutral"
     significance_score: int
     steam_deep_link: str | None  # None if the match has no archived demo
 

@@ -10,7 +10,8 @@ import { Card } from "../../components/ui/Card.jsx";
 import { Avatar } from "../../components/ui/Avatar.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Icon } from "../../components/ui/Icon.jsx";
-import { prettyHighlightType } from "../../components/MatchCard.jsx";
+import { highlightMeta, polarityTone, prettyHighlightType } from "../../components/MatchCard.jsx";
+import { useHighlightTypeLookup } from "../../api/queries.js";
 import { Empty, Loading } from "../../components/Loading.jsx";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
@@ -30,10 +31,19 @@ const COLUMNS = [
   { key: "actions",      label: "",             sortable: false },
 ];
 
+const POLARITY_OPTIONS = [
+  { value: "all",      label: "all" },
+  { value: "positive", label: "highlights" },
+  { value: "lowlight", label: "lowlights" },
+  { value: "neutral",  label: "neutral" },
+];
+
 export function Highlights({ match }) {
   const [filterPlayers, setFilterPlayers] = useState([]);
   const [filterRounds, setFilterRounds] = useState([]);
+  const [filterPolarity, setFilterPolarity] = useState("all");
   const [expanded, setExpanded] = useState(null);
+  const types = useHighlightTypeLookup();
 
   const sort = useSort({ key: "significance", direction: "desc" });
 
@@ -59,8 +69,9 @@ export function Highlights({ match }) {
     let r = match.highlights ?? [];
     if (filterPlayers.length > 0) r = r.filter((h) => filterPlayers.includes(h.player_steam_id));
     if (filterRounds.length > 0)  r = r.filter((h) => filterRounds.includes(h.round_number));
+    if (filterPolarity !== "all") r = r.filter((h) => (h.polarity ?? "positive") === filterPolarity);
     return sort.apply(r, COLUMNS, { players });
-  }, [match.highlights, filterPlayers, filterRounds, sort.key, sort.direction, players]);
+  }, [match.highlights, filterPlayers, filterRounds, filterPolarity, sort.key, sort.direction, players]);
 
   if (!match.highlights || match.highlights.length === 0) {
     return <Empty>no highlights detected for this match yet.</Empty>;
@@ -93,6 +104,24 @@ export function Highlights({ match }) {
               selected={filterRounds}
               onChange={setFilterRounds}
             />
+            <select
+              value={filterPolarity}
+              onChange={(e) => setFilterPolarity(e.target.value)}
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+                background: "var(--bg-2)",
+                color: "var(--fg-1)",
+                border: "1px solid var(--border)",
+                borderRadius: 4,
+                padding: "4px 8px",
+              }}
+              title="filter by polarity"
+            >
+              {POLARITY_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
           </div>
           <span
             style={{
@@ -131,12 +160,21 @@ export function Highlights({ match }) {
                   <tr>
                     <td style={cell(bottom, "var(--fg-3)")}>{i + 1}</td>
                     <td style={{ ...cell(bottom), padding: "10px 14px" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                        <Icon name="bolt" size={12} style={{ color: "var(--accent)" }} />
-                        <span style={{ fontSize: 13, color: "var(--fg-1)", fontFamily: "var(--font-sans)" }}>
-                          {prettyHighlightType(h.type)}
-                        </span>
-                      </div>
+                      {(() => {
+                        const tone = polarityTone(h.polarity);
+                        const meta = highlightMeta(types, h.type);
+                        return (
+                          <div
+                            style={{ display: "flex", alignItems: "center", gap: 8 }}
+                            title={meta.description || undefined}
+                          >
+                            <Icon name={tone.icon} size={12} style={{ color: tone.color }} />
+                            <span style={{ fontSize: 13, color: "var(--fg-1)", fontFamily: "var(--font-sans)" }}>
+                              {meta.label}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td style={{ ...cell(bottom), padding: "10px 14px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

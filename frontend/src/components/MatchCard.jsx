@@ -18,31 +18,42 @@ import { Icon } from "./ui/Icon.jsx";
 import { aliasTag, displayName, fmtNumber, fmtRelativeTime } from "../lib/format.js";
 import { mapMeta } from "../lib/maps.js";
 import { MapIcon } from "./ui/MapIcon.jsx";
+import { useHighlightTypeLookup } from "../api/queries.js";
 
-const TYPE_PRETTY = {
-  ace: "ace",
-  multi_5k: "5k",
-  multi_4k: "quadkill",
-  multi_3k: "triple",
-  multi_2k: "double",
+// Active highlight type labels + descriptions come from /api/highlight-types
+// via `useHighlightTypeLookup()`. This fallback map covers ONLY legacy /
+// dropped types so old un-re-parsed rows still render readably — for
+// current types we want the backend registry to be authoritative.
+const LEGACY_TYPE_LABELS = {
   clutch_1v1_won: "1v1 clutch",
-  clutch_1v2_won: "1v2 clutch",
-  clutch_1v3_won: "1v3 clutch",
-  clutch_1v4_won: "1v4 clutch",
-  clutch_1v5_won: "1v5 clutch",
-  knife_kill: "knife kill",
-  grenade_kill: "grenade kill",
-  wallbang_multi: "wallbang multi",
-  smoke_kill: "smoke kill",
-  awp_multi: "awp multi",
-  ninja_defuse: "ninja defuse",
-  pistol_round_mvp: "pistol mvp",
-  util_heavy_round: "util-heavy",
+  double: "double",
+  triple: "triple",
+  quadkill: "quadkill",
+  multi_kill_5s: "burst",
+  awp_multi: "AWP multi",
   opening_kill: "opener",
+  closer: "match closer",
+  streak_breaker: "streak break",
+  round_winning_kill: "round winner",
+  lead_flip_round: "lead flip",
+  match_point_save: "match-point save",
+  triple_flash_assist: "triple flash assist",
 };
 
 export function prettyHighlightType(t) {
-  return TYPE_PRETTY[t] ?? t.toLowerCase().replace(/_/g, " ");
+  if (!t) return "";
+  return (
+    LEGACY_TYPE_LABELS[t] ?? t.toLowerCase().replace(/_/g, " ")
+  );
+}
+
+// Look up label + tooltip description for a highlight type. Pass the
+// registry map from `useHighlightTypeLookup()` — falls back to legacy /
+// humanized labels when the type is unknown.
+export function highlightMeta(types, type) {
+  const entry = types?.get?.(type);
+  if (entry) return { label: entry.label, description: entry.description };
+  return { label: prettyHighlightType(type), description: "" };
 }
 
 function deriveOutcome(card) {
@@ -147,6 +158,8 @@ function MapTile({ map }) {
 }
 
 function FriendRow({ friend, matchId, isTop, inlineHighlight }) {
+  const types = useHighlightTypeLookup();
+  const inlineMeta = inlineHighlight ? highlightMeta(types, inlineHighlight) : null;
   const rating = friend.rating_hltv;
   const ratingColor =
     rating == null
@@ -242,36 +255,60 @@ function FriendRow({ friend, matchId, isTop, inlineHighlight }) {
           color: "var(--accent)",
           textAlign: "right",
         }}
+        title={inlineMeta?.description || undefined}
       >
-        {inlineHighlight ? prettyHighlightType(inlineHighlight) : ""}
+        {inlineMeta ? inlineMeta.label : ""}
       </span>
     </Link>
   );
 }
 
+// Resolve a polarity-driven color/icon pair for a highlight teaser or row.
+// Lowlights get the clown icon (on-brand) in a desaturated red, neutrals in
+// a muted yellow, positive in the existing accent color.
+export function polarityTone(polarity) {
+  if (polarity === "lowlight") {
+    return { color: "var(--danger, #d4574e)", icon: "clown" };
+  }
+  if (polarity === "neutral") {
+    return { color: "var(--warning, #d4a93b)", icon: "info" };
+  }
+  return { color: "var(--accent)", icon: "bolt" };
+}
+
 function HighlightFooter({ teasers, remaining }) {
+  // Footer background tint follows the highest-priority polarity in the
+  // teaser set: any lowlight tints the footer red-ish, otherwise accent.
+  const hasLowlight = teasers.some((h) => h.polarity === "lowlight");
+  const bgVar = hasLowlight ? "var(--danger, #d4574e)" : "var(--accent)";
+  const types = useHighlightTypeLookup();
   return (
     <div
       style={{
         padding: "10px 18px 14px",
         borderTop: "1px solid var(--border)",
-        background: "color-mix(in oklab, var(--accent) 4%, transparent)",
+        background: `color-mix(in oklab, ${bgVar} 4%, transparent)`,
       }}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {teasers.map((h) => (
-          <div
-            key={h.id ?? `${h.type}-${h.round_number}`}
-            style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}
-          >
-            <Icon name="bolt" size={13} style={{ color: "var(--accent)" }} />
-            <span style={{ color: "var(--fg-1)" }}>{prettyHighlightType(h.type)}</span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-2)" }}>
-              {h.player_display_name || h.player_alias || ""}
-              {h.round_number != null ? ` · round ${h.round_number}` : ""}
-            </span>
-          </div>
-        ))}
+        {teasers.map((h) => {
+          const tone = polarityTone(h.polarity);
+          const meta = highlightMeta(types, h.type);
+          return (
+            <div
+              key={h.id ?? `${h.type}-${h.round_number}`}
+              style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13 }}
+              title={meta.description || undefined}
+            >
+              <Icon name={tone.icon} size={13} style={{ color: tone.color }} />
+              <span style={{ color: "var(--fg-1)" }}>{meta.label}</span>
+              <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-2)" }}>
+                {h.player_display_name || h.player_alias || ""}
+                {h.round_number != null ? ` · round ${h.round_number}` : ""}
+              </span>
+            </div>
+          );
+        })}
         {remaining > 0 && (
           <div
             style={{

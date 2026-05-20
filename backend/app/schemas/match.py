@@ -215,6 +215,9 @@ class HighlightRead(BaseModel):
     tick_start: int
     tick_end: int
     description: str | None
+    polarity: str  # "positive" | "lowlight" | "neutral"
+    base_score: int
+    context_multiplier: float
     significance_score: int
     steam_deep_link: str | None
 

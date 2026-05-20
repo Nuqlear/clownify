@@ -584,6 +584,9 @@ async def _highlights(
             tick_start=h.tick_start,
             tick_end=h.tick_end,
             description=h.description,
+            polarity=h.polarity,
+            base_score=h.base_score,
+            context_multiplier=h.context_multiplier,
             significance_score=h.significance_score,
             # See feed.py: steam:// deep links disabled post-S3 migration.
             steam_deep_link=None,

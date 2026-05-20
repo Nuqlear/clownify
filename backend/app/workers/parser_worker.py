@@ -27,16 +27,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.settings import get_settings
 from app.storage import decompressed_key, s3_client
 
+from dataclasses import replace as dataclass_replace
+
 from app.analysis.clutches import compute_clutches
 from app.analysis.economy import compute_economy
-from app.analysis.highlights import detect_highlights
+from app.analysis.highlights import HighlightCandidateDetected, detect_highlights
 from app.analysis.kast import compute_kast
 from app.analysis.parser import parse_demo
 from app.analysis.persistence import mark_complete, mark_failed, persist_match
-from app.analysis.round_meta import compute_round_meta
+from app.analysis.round_meta import RoundMeta, compute_round_meta
 from app.analysis.stats import compute_counting_stats
 from app.analysis.parser import enrich_flashes
 from app.analysis.team_rosters import build_team_rosters
+from app.analysis.weights import (
+    STREAK_BREAKER_THRESHOLD,
+    match_weight,
+    play_weight,
+    team_losing_streak,
+)
 from app.analysis.trades import compute_trades
 from app.analysis.utility import compute_utility
 from app.db import async_session_maker
@@ -161,6 +169,12 @@ async def process_match(match_id: int) -> None:
             friend_steam_ids=friend_ids,
         )
 
+        # Layer context weights: each detected highlight gets a
+        # context_multiplier = match_weight * play_weight, which the
+        # persistence layer multiplies with base_score to write
+        # significance_score. See app/analysis/weights.py.
+        highlights = _apply_context_weights(highlights, rounds)
+
         # Player sides come from the first-round roster (before any halftime
         # swap). The MatchDetail UI uses side_start to label win/loss for each
         # friend's perspective.
@@ -199,6 +213,44 @@ async def _load_friend_steam_ids(db: AsyncSession) -> set[int]:
     """Read the current friend allow-list from the players table."""
     rows = await db.execute(select(Player.steam_id).where(Player.is_friend.is_(True)))
     return {int(sid) for (sid,) in rows.all()}
+
+
+def _apply_context_weights(
+    highlights: list[HighlightCandidateDetected],
+    rounds: list[RoundMeta],
+) -> list[HighlightCandidateDetected]:
+    """Layer match_weight * play_weight onto each detected highlight.
+
+    Returns a new list (HighlightCandidateDetected is frozen). Detectors only
+    know their own event-shape; this function knows the per-round and
+    per-match context, so it can compute the multiplier without each detector
+    needing to import weights.py.
+    """
+    rounds_by_num = {r.round_number: r for r in rounds}
+    weighted: list[HighlightCandidateDetected] = []
+    for h in highlights:
+        round_meta = rounds_by_num.get(h.round_number)
+        if round_meta is None:
+            weighted.append(h)
+            continue
+        m_w = match_weight(
+            round_number=round_meta.round_number,
+            t_score_before=round_meta.t_score_before,
+            ct_score_before=round_meta.ct_score_before,
+        )
+        actor_streak_broken = False
+        if h.actor_side in ("T", "CT"):
+            streak = team_losing_streak(
+                rounds, h.actor_side, up_to_round=round_meta.round_number
+            )
+            actor_streak_broken = streak >= STREAK_BREAKER_THRESHOLD
+        p_w = play_weight(
+            round_meta,
+            is_round_ender=h.is_round_ender,
+            actor_streak_broken=actor_streak_broken,
+        )
+        weighted.append(dataclass_replace(h, context_multiplier=m_w * p_w))
+    return weighted
 
 
 async def main() -> None:

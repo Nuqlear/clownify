@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 
 from app.analysis.highlights import (
-    SIGNIFICANCE_SCORES,
+    BASE_SCORES,
     detect_highlights,
 )
 from app.analysis.parser import ParsedDemo
@@ -77,19 +77,27 @@ def test_ace_only_for_friend_actor() -> None:
     aces = [h for h in highlights if h.type == "ace"]
     assert len(aces) == 1
     assert aces[0].player_steam_id == 1
-    assert aces[0].significance_score == 100
+    assert aces[0].base_score == 100
+    assert aces[0].polarity == "positive"
     assert aces[0].round_number == 5
 
 
-def test_significance_scores_match_table() -> None:
-    """Pin the ranking constants. Changes here are intentional, not accidental."""
-    assert SIGNIFICANCE_SCORES["ace"] == 100
-    assert SIGNIFICANCE_SCORES["clutch_1v5_won"] == 95
-    assert SIGNIFICANCE_SCORES["quadkill"] == 80
-    assert SIGNIFICANCE_SCORES["triple"] == 50
-    assert SIGNIFICANCE_SCORES["clutch_1v3_won"] == 75
-    assert SIGNIFICANCE_SCORES["pistol_round_mvp"] == 25
-    assert SIGNIFICANCE_SCORES["double"] == 10
+def test_base_scores_pinned_to_catalog() -> None:
+    """Pin the new catalog's base scores. Changes here are intentional."""
+    assert BASE_SCORES["ace"] == 100
+    assert BASE_SCORES["clutch_1v5_won"] == 95
+    assert BASE_SCORES["clutch_1v3_won"] == 55
+    assert BASE_SCORES["clutch_1v2_won"] == 25
+    assert BASE_SCORES["multi_kill_3_in_5s"] == 30
+    assert BASE_SCORES["multi_kill_4_in_5s"] == 70
+    assert BASE_SCORES["multi_kill_5_in_5s"] == 120
+    assert BASE_SCORES["pistol_round_mvp"] == 30
+    assert BASE_SCORES["ninja_defuse"] == 60
+    # Dropped types should not be in BASE_SCORES.
+    assert "clutch_1v1_won" not in BASE_SCORES
+    assert "double" not in BASE_SCORES
+    assert "triple" not in BASE_SCORES
+    assert "quadkill" not in BASE_SCORES
 
 
 def test_specialty_kills_emit_per_kill_highlights() -> None:
@@ -125,7 +133,7 @@ def test_pistol_round_mvp_emits_for_round_1() -> None:
     pistol = [h for h in highlights if h.type == "pistol_round_mvp"]
     assert len(pistol) == 1
     assert pistol[0].player_steam_id == 1
-    assert pistol[0].significance_score == 25
+    assert pistol[0].base_score == 30
 
 
 def test_pistol_round_mvp_skipped_for_non_pistol_round() -> None:
@@ -186,7 +194,188 @@ def test_ninja_defuse_only_when_lone_ct_survives() -> None:
     ninja = [h for h in highlights if h.type == "ninja_defuse"]
     assert len(ninja) == 1
     assert ninja[0].player_steam_id == 25
-    assert ninja[0].significance_score == 70
+    assert ninja[0].base_score == 60
+
+
+def _ticks(rows: list[dict[str, object]]) -> pl.DataFrame:
+    """Build a synthetic ticks DataFrame carrying round_start_equip_value."""
+    return pl.DataFrame(
+        rows,
+        schema={
+            "round_num": pl.Int64,
+            "tick": pl.Int64,
+            "steamid": pl.Int64,
+            "round_start_equip_value": pl.Int64,
+        },
+    )
+
+
+def _three_kills_for_burst(round_num: int, attacker: int, victims_side: str, victims: list[int], start_tick: int, spacing: int) -> list[dict[str, object]]:
+    return [
+        {
+            "round_num": round_num,
+            "tick": start_tick + i * spacing,
+            "attacker_steamid": attacker,
+            "victim_steamid": v,
+            "victim_side": victims_side,
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        }
+        for i, v in enumerate(victims)
+    ]
+
+
+def test_multi_kill_3_in_5s_tier() -> None:
+    """3 kills inside 320 ticks → multi_kill_3_in_5s with base 30."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            # 3 kills within ~3 seconds (each spaced 64 ticks = 1s apart)
+            _three_kills_for_burst(5, 1, "CT", [21, 22, 23], start_tick=100, spacing=64)
+        )
+    )
+    highlights = detect_highlights(
+        parsed,
+        rounds=[RoundMeta(round_number=5)],
+        rosters={5: _roster([1], [21, 22, 23])},
+        friend_steam_ids={1},
+    )
+    bursts = [h for h in highlights if h.type.startswith("multi_kill_")]
+    assert len(bursts) == 1
+    assert bursts[0].type == "multi_kill_3_in_5s"
+    assert bursts[0].base_score == 30
+
+
+def test_multi_kill_5_in_5s_overlaps_with_ace() -> None:
+    """5 kills inside 5s emits BOTH ace and multi_kill_5_in_5s — by design."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            _three_kills_for_burst(7, 1, "CT", [21, 22, 23, 24, 25], start_tick=100, spacing=50)
+        )
+    )
+    highlights = detect_highlights(
+        parsed,
+        rounds=[RoundMeta(round_number=7)],
+        rosters={7: _roster([1], [21, 22, 23, 24, 25])},
+        friend_steam_ids={1},
+    )
+    types = {h.type for h in highlights}
+    assert "ace" in types
+    assert "multi_kill_5_in_5s" in types
+
+
+def test_multi_kill_spread_across_round_does_not_emit() -> None:
+    """3 kills spread well outside the 5s window emit no burst highlight."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            # kills at ticks 100, 500, 1000 — no 3-in-5s window.
+            _three_kills_for_burst(5, 1, "CT", [21, 22, 23], start_tick=100, spacing=400)
+        )
+    )
+    highlights = detect_highlights(
+        parsed,
+        rounds=[RoundMeta(round_number=5)],
+        rosters={5: _roster([1], [21, 22, 23])},
+        friend_steam_ids={1},
+    )
+    assert not any(h.type.startswith("multi_kill_") for h in highlights)
+    # No ace either (only 3 kills) and no triple (dropped from catalog).
+    assert not any(h.type == "triple" for h in highlights)
+    assert not any(h.type == "ace" for h in highlights)
+
+
+def _clutch_kills_1v2(round_num: int, clutcher: int) -> list[dict[str, object]]:
+    """Kill sequence such that alive counts first reach 1v2 (no prior bigger clutch).
+
+    Order matters: the clutch detector emits the FIRST clutch state it sees and
+    moves on. To test 1v2 specifically, we need to reach (1 T alive, 2 CT alive)
+    without ever passing through 1v3/1v4/1v5. So we kill CTs in parallel with T
+    deaths to keep the multi-vN states like 2v3 / 2v2 (not clutches).
+    """
+    return [
+        # Trade kills bring it down to 2v2 without ever crossing a 1vN state.
+        # T side: T2, T3, T4 die. CT side: CT23, CT24, CT25 die. (1 T + 2 CT
+        # alive: T1=clutcher, CT21, CT22.)
+        {"round_num": round_num, "tick": 100, "attacker_steamid": 21, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {"round_num": round_num, "tick": 110, "attacker_steamid": clutcher, "victim_steamid": 25, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {"round_num": round_num, "tick": 120, "attacker_steamid": 22, "victim_steamid": 3, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {"round_num": round_num, "tick": 130, "attacker_steamid": clutcher, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        # At this point: t_alive = {clutcher, 4, 5}, ct_alive = {21, 22, 23}. 3v3.
+        {"round_num": round_num, "tick": 200, "attacker_steamid": 23, "victim_steamid": 4, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {"round_num": round_num, "tick": 210, "attacker_steamid": clutcher, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        # At this point: t_alive = {clutcher, 5}, ct_alive = {21, 22}. 2v2.
+        {"round_num": round_num, "tick": 250, "attacker_steamid": 21, "victim_steamid": 5, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        # NOW it's 1v2 (clutcher vs 21, 22). Clutcher wins both.
+        {"round_num": round_num, "tick": 300, "attacker_steamid": clutcher, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {"round_num": round_num, "tick": 310, "attacker_steamid": clutcher, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+    ]
+
+
+def test_clutch_1v2_passes_gate_in_late_close_round() -> None:
+    """Round 18 of a 9-9 game: 1v2 should emit (late + close)."""
+    parsed = ParsedDemo(kills=_kills(_clutch_kills_1v2(round_num=18, clutcher=1)))
+    rounds = [RoundMeta(round_number=18, winner_side="T", t_score_before=9, ct_score_before=9)]
+    rosters = {18: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
+    highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
+    clutches = [h for h in highlights if h.type == "clutch_1v2_won"]
+    assert len(clutches) == 1
+    assert clutches[0].player_steam_id == 1
+    assert clutches[0].base_score == 25
+
+
+def test_clutch_1v2_fails_gate_in_early_stomp_round() -> None:
+    """Round 4 of a 3-0 stomp: 1v2 should NOT emit (gate fails)."""
+    parsed = ParsedDemo(kills=_kills(_clutch_kills_1v2(round_num=4, clutcher=1)))
+    rounds = [RoundMeta(round_number=4, winner_side="T", t_score_before=0, ct_score_before=3)]
+    rosters = {4: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
+    highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
+    assert not any(h.type == "clutch_1v2_won" for h in highlights)
+
+
+def test_clutch_1v2_passes_gate_on_eco_vs_buy() -> None:
+    """Mid-game stomp BUT clutcher on eco vs full-buy: gate passes via eco rule."""
+    parsed = ParsedDemo(
+        kills=_kills(_clutch_kills_1v2(round_num=8, clutcher=1)),
+        ticks=_ticks(
+            [
+                {"round_num": 8, "tick": 1, "steamid": 1, "round_start_equip_value": 1000},  # clutcher eco
+                {"round_num": 8, "tick": 1, "steamid": 21, "round_start_equip_value": 4500},
+                {"round_num": 8, "tick": 1, "steamid": 22, "round_start_equip_value": 4500},
+                {"round_num": 8, "tick": 1, "steamid": 23, "round_start_equip_value": 4500},
+                {"round_num": 8, "tick": 1, "steamid": 24, "round_start_equip_value": 4500},
+                {"round_num": 8, "tick": 1, "steamid": 25, "round_start_equip_value": 4500},
+            ]
+        ),
+    )
+    rounds = [RoundMeta(round_number=8, winner_side="T", t_score_before=2, ct_score_before=5)]
+    rosters = {8: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
+    highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
+    assert any(h.type == "clutch_1v2_won" for h in highlights)
+
+
+def test_clutch_1v5_always_emits_regardless_of_gate() -> None:
+    """1v5 is always-emit; gate doesn't apply to it."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            [
+                # All 4 T teammates die first.
+                {"round_num": 4, "tick": 100, "attacker_steamid": 21, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 110, "attacker_steamid": 22, "victim_steamid": 3, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 120, "attacker_steamid": 23, "victim_steamid": 4, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 130, "attacker_steamid": 24, "victim_steamid": 5, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                # 1v5: clutcher kills all 5 CTs.
+                {"round_num": 4, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 210, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 220, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 230, "attacker_steamid": 1, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 4, "tick": 240, "attacker_steamid": 1, "victim_steamid": 25, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+            ]
+        )
+    )
+    rounds = [RoundMeta(round_number=4, winner_side="T", t_score_before=0, ct_score_before=3)]
+    rosters = {4: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
+    highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
+    assert any(h.type == "clutch_1v5_won" for h in highlights)
 
 
 def test_no_highlights_when_no_friends_match() -> None:

@@ -109,7 +109,10 @@ async def _insert_highlights(
             "tick_start": h.tick_start,
             "tick_end": h.tick_end,
             "description": h.description,
-            "significance_score": h.significance_score,
+            "polarity": h.polarity,
+            "base_score": h.base_score,
+            "context_multiplier": h.context_multiplier,
+            "significance_score": round(h.base_score * h.context_multiplier),
         }
         for h in highlights
     ]
@@ -216,6 +219,8 @@ async def _insert_rounds(db: AsyncSession, match_id: int, rounds: list[RoundMeta
             "equipment_value_ct": r.equipment_value_ct,
             "util_used_t": r.util_used_t,
             "util_used_ct": r.util_used_ct,
+            "t_score_before": r.t_score_before,
+            "ct_score_before": r.ct_score_before,
         }
         for r in rounds
     ]

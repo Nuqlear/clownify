@@ -149,10 +149,11 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
         )
         assert round_count == 3
 
-        # Highlights: friend 1 got a triple AND grenade kill is impossible
-        # in this synthetic demo (no grenade kills); friend 2 didn't do
-        # anything highlight-worthy. So we expect at least one highlight
-        # (the triple) for friend 1, none for non-friends.
+        # Highlights: friend 1's 3 kills in round 1 are all within 20 ticks
+        # (~0.3s), so the burst detector emits a `multi_kill_3_in_5s`. (The
+        # old `triple` type was dropped per rework-highlight-catalog —
+        # round-spread triples no longer surface.) Friend 2 has no notable
+        # event in this fixture.
         highlights = (
             await db.execute(
                 select(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
@@ -164,11 +165,19 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
         for h in highlights:
             assert h.player_steam_id in {1, 2}, f"highlight for non-friend: {h.player_steam_id}"
 
-        # Specifically: friend 1's triple should be present.
-        triples = [h for h in highlights if h.type == "triple" and h.player_steam_id == 1]
-        assert len(triples) == 1
-        assert triples[0].round_number == 1
-        assert triples[0].significance_score == 50
+        # Specifically: friend 1's burst should be present.
+        bursts = [
+            h for h in highlights
+            if h.type == "multi_kill_3_in_5s" and h.player_steam_id == 1
+        ]
+        assert len(bursts) == 1
+        assert bursts[0].round_number == 1
+        assert bursts[0].polarity == "positive"
+        assert bursts[0].base_score == 30
+        # significance_score = round(base_score * context_multiplier). With
+        # round 1, t/ct_before = 0/0, no round-ender flag: context = 1.0625.
+        # significance = round(30 * 1.0625) = 32.
+        assert bursts[0].significance_score == 32
 
 
 @pytest.mark.asyncio

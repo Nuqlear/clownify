@@ -42,6 +42,12 @@ class RoundMeta:
     util_used_t: int = 0
     util_used_ct: int = 0
 
+    # Running team scores going INTO this round (sums of all prior rounds).
+    # Round 1 always has 0/0. Computed in compute_round_meta after rounds are
+    # sorted by round_number.
+    t_score_before: int = 0
+    ct_score_before: int = 0
+
 
 def compute_round_meta(parsed: ParsedDemo) -> list[RoundMeta]:
     """Build per-round metadata from the parsed demo."""
@@ -66,12 +72,26 @@ def compute_round_meta(parsed: ParsedDemo) -> list[RoundMeta]:
         rounds.append(meta)
 
     rounds.sort(key=lambda r: r.round_number)
+    _annotate_running_scores(rounds)
     _annotate_openings_and_winning_kills(rounds, parsed)
     _annotate_mvps(rounds, parsed)
     _annotate_damage_totals(rounds, parsed)
     _annotate_util_counts(rounds, parsed)
     _annotate_bomb_events(rounds, parsed)
     return rounds
+
+
+def _annotate_running_scores(rounds: list[RoundMeta]) -> None:
+    """Set t_score_before / ct_score_before by walking sorted rounds."""
+    t_total = 0
+    ct_total = 0
+    for r in rounds:
+        r.t_score_before = t_total
+        r.ct_score_before = ct_total
+        if r.winner_side == "T":
+            t_total += 1
+        elif r.winner_side == "CT":
+            ct_total += 1
 
 
 def _classify_round_outcome(row: dict[str, Any]) -> tuple[str | None, str | None, str | None]:

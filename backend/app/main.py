@@ -14,7 +14,17 @@ import logging
 
 from fastapi import FastAPI
 
-from app.api import admin, auth, feed, leaderboard, match, me, onboarding, players
+from app.api import (
+    admin,
+    auth,
+    feed,
+    highlight_types,
+    leaderboard,
+    match,
+    me,
+    onboarding,
+    players,
+)
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -38,3 +48,4 @@ app.include_router(feed.router)
 app.include_router(match.router)
 app.include_router(players.router)
 app.include_router(leaderboard.router)
+app.include_router(highlight_types.router)

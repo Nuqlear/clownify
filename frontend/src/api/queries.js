@@ -4,6 +4,7 @@
 // shouldn't construct queries inline. Query keys are arrays starting with the
 // resource name, then the params that affect the response.
 
+import { useMemo } from "react";
 import {
   useQuery,
   useMutation,
@@ -264,4 +265,33 @@ export function useCancelReparses() {
   return useMutation({
     mutationFn: () => api.post("/api/admin/reparse/cancel"),
   });
+}
+
+// ---------- Highlight types registry ----------
+// The registry is static across requests (changes only on backend deploy),
+// so cache it indefinitely. `staleTime: Infinity` means no refetch on
+// remount / focus; `gcTime: Infinity` means it stays in cache until the
+// tab closes.
+
+export function useHighlightTypes() {
+  return useQuery({
+    queryKey: ["highlight-types"],
+    queryFn: () => api.get("/api/highlight-types"),
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+}
+
+// Returns a Map<key, {key, label, description, polarity, base_score}> built
+// from the registry response. Empty Map until the response lands — callers
+// should fall back to `prettyHighlightType(key)` for unknown / legacy
+// types. Memoized so .get() lookups inside .map() are O(1).
+
+export function useHighlightTypeLookup() {
+  const { data } = useHighlightTypes();
+  return useMemo(() => {
+    const map = new Map();
+    (data?.types ?? []).forEach((t) => map.set(t.key, t));
+    return map;
+  }, [data]);
 }

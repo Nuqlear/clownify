@@ -22,6 +22,15 @@ class Round(Base):
     winner_side: Mapped[str | None] = mapped_column(String(4), nullable=True)  # "T"/"CT"
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
 
+    # Running team scores going INTO this round (round 1 = 0/0). Used by the
+    # highlight context-weight computation (rework-highlight-catalog).
+    t_score_before: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    ct_score_before: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
     opening_kill_steam_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     round_winning_kill_steam_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     mvp_steam_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

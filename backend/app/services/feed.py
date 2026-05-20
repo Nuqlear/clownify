@@ -286,6 +286,7 @@ def _build_teasers(match: Match, highlights: Iterable[HighlightCandidate]) -> li
                 tick_start=h.tick_start,
                 tick_end=h.tick_end,
                 description=h.description,
+                polarity=h.polarity,
                 significance_score=h.significance_score,
                 # steam:// deep links need a local .dem path, which we no
                 # longer have after the move to S3 storage. Disabled until

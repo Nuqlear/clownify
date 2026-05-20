@@ -444,6 +444,7 @@ async def _player_recent_highlights(
             tick_start=h.tick_start,
             tick_end=h.tick_end,
             description=h.description,
+            polarity=h.polarity,
             significance_score=h.significance_score,
             # See note in feed.py: steam:// deep link disabled post-S3 migration.
             steam_deep_link=None,
