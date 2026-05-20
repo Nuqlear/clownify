@@ -1,0 +1,106 @@
+# Shared block for every Python service. All four (migrate, api,
+# ingest-worker, parser-worker) build and use the same image so we don't
+# pay the dep-install cost four times.
+x-py-base: &py-base
+  build:
+    context: ./backend
+  image: clownify-py
+  env_file:
+    - .env
+  environment:
+    # Override host-targeted .env defaults so docker uses service names
+    # and container-internal volume paths.
+    DATABASE_URL: postgresql+psycopg://clownify:clownify@postgres:5432/clownify
+    GC_BRIDGE_URL: http://gc-bridge:9001
+    DEMO_ARCHIVE_PATH: /var/lib/clownify/demos
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: clownify
+      POSTGRES_PASSWORD: clownify
+      POSTGRES_DB: clownify
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clownify -d clownify"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot migration runner. Blocks every other Python service from starting
+  # until the schema is current. Idempotent — `alembic upgrade head` is a
+  # no-op on subsequent `make up`s after the first.
+  migrate:
+    <<: *py-base
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: alembic upgrade head
+    restart: "no"
+
+  api:
+    <<: *py-base
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8000:8000"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  ingest-worker:
+    <<: *py-base
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+      - demo-archive:/var/lib/clownify/demos
+    command: python -m app.workers.ingest_worker
+
+  parser-worker:
+    <<: *py-base
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./backend:/app
+      - demo-archive:/var/lib/clownify/demos
+    command: python -m app.workers.parser_worker
+
+  gc-bridge:
+    build:
+      context: ./gc-bridge
+    env_file:
+      - .env
+    environment:
+      PORT: "9001"
+      LOG_LEVEL: info
+    volumes:
+      - ./gc-bridge/src:/app/src
+    ports:
+      - "9001:9001"
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      - api
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    command: npm run dev -- --host 0.0.0.0
+
+volumes:
+  postgres-data:
+  demo-archive:
+  frontend-node-modules:

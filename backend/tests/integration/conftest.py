@@ -1,0 +1,94 @@
+"""Shared fixtures for integration tests that hit the real Postgres."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import AsyncIterator
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import delete
+
+from app.db import async_session_maker
+from app.models.config import ConfigEntry
+from app.models.credentials import PlayerCredentials
+from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke
+from app.models.highlight import HighlightCandidate
+from app.models.match import Match
+from app.models.match_player import MatchPlayer
+from app.models.player import Player
+from app.models.poll_log import PollLog
+from app.models.round import Round
+from app.models.session import Session as SessionModel
+from app.models.stats import MatchPlayerStats
+from app.models.tick import TickSnapshot
+
+
+# Match IDs assigned to integration tests. They live in a high range so they
+# can't collide with real Steam-issued match IDs.
+TEST_MATCH_ID_BASE = 9_900_000_000_000_000
+
+
+@pytest_asyncio.fixture
+async def clean_db() -> AsyncIterator[None]:
+    """Wipe every match/player/event row before AND after the test.
+
+    Integration tests share one postgres instance; this fixture keeps them
+    isolated by truncating in a deterministic order that respects FK
+    constraints (events / stats / highlights first, then matches and
+    players).
+    """
+    await _truncate_everything()
+    yield
+    await _truncate_everything()
+
+
+async def _truncate_everything() -> None:
+    async with async_session_maker() as db:
+        # Order matters: dependent tables first.
+        for model in (
+            HighlightCandidate,
+            MatchPlayerStats,
+            TickSnapshot,
+            Footstep,
+            Shot,
+            Flash,
+            Inferno,
+            Smoke,
+            Grenade,
+            Damage,
+            Kill,
+            Round,
+            MatchPlayer,
+            Match,
+            SessionModel,
+            PollLog,
+            PlayerCredentials,
+            Player,
+            ConfigEntry,
+        ):
+            await db.execute(delete(model))
+        await db.commit()
+
+
+@pytest.fixture
+def fixture_demo_path() -> Path:
+    """Path to a real CS2 demo for end-to-end parsing tests.
+
+    Returns the path if it exists; otherwise the test that depends on this
+    fixture is skipped. To set up a fixture:
+
+        # Drop any small CS2 .dem file here:
+        backend/tests/fixtures/sample.dem
+
+    A README in backend/tests/fixtures/ explains where to get one.
+    """
+    path = Path(__file__).parent.parent / "fixtures" / "sample.dem"
+    if not path.exists():
+        pytest.skip(
+            f"No fixture demo at {path}. Drop a CS2 .dem file there to "
+            "run the full real-demo integration test. See "
+            "backend/tests/fixtures/README.md."
+        )
+    return path

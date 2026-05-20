@@ -41,16 +41,19 @@ We use `awpy` (Python, built on `demoparser2`) as the primary demo parser, not `
 
 **Alternatives considered:** csdm CLI as engine (rejected — schema lock-in); `demoinfocs-golang` (rejected — language fragmentation); hand-roll on Source 2 protobuf (rejected — months of work).
 
-### D2. Ingestion: Steam GC bot with a throwaway account
+### D2. Ingestion: hybrid Steam Web API + Node sidecar for the GC
 
-A small daemon process on the server connects to Steam as a dedicated throwaway account, spoofs CS2 game presence, and uses Game Coordinator messages to resolve each friend's share-code chain into demo URLs. This is the same mechanism Leetify and csstats.gg use.
+Ingest happens in two stages and uses two different Valve interfaces:
 
-**Why:**
-- Premier matches only appear in the Game Coordinator protocol; there is no public REST API for match history.
-- A throwaway account isolates ban risk away from the admin's main Steam account. Per-account ban risk for "presence-spoofing + share-code resolution" is well-trodden and documented as low — but the account is disposable either way.
-- "Briefly launching CS2" via the official client is also possible but ties ingestion to a logged-in desktop session; the bot pattern is server-resident and self-restarting.
+1. **Share-code chain walk** — `GET https://api.steampowered.com/ICSGOPlayers_730/GetNextMatchSharingCode/v1` with `(steamid, steamidkey=auth_code, knowncode=last_share_code)`. Pure HTTP using the admin's Steam Web API key, called from the Python ingest-worker. No Steam login required.
+2. **Share-code → demo URL** — `globaloffensive.requestGame(share_code)` via the Node `gc-bridge` sidecar. The sidecar logs in as a throwaway Steam account, launches CS2 game presence, and talks GC. The Python ingest-worker reaches the sidecar over HTTP.
 
-**Alternatives considered:** running the official CS2 client headlessly on Linux (rejected — GUI dependence, fragile); user-driven manual demo upload (rejected — defeats the "auto-track" goal); third-party scraping (rejected — fragile and ToS-grey).
+**Why this split:**
+- The chain walk is a Web API endpoint Valve provides specifically for third-party stats sites; it doesn't require GC, just a Web API key. Using it directly avoids the entire Steam-login-and-GC-handshake dance for the (frequent) chain-walking step.
+- The demo-URL resolution genuinely needs GC. Isolating that one concern in a dedicated Node service keeps the Steam-protocol fragility out of the Python codebase, and keeps Python's GC ecosystem (an abandoned `csgo==1.0.0` package, no maintained CS2 protobufs) out of our dependency tree.
+- A throwaway Steam account isolates ban risk away from the admin's main Steam account. Per-account ban risk for "presence-spoof + share-code resolution" is well-trodden and documented as low — but the account is disposable either way.
+
+**Alternatives considered:** all-GC ingestion via Python (rejected — D17, the Python GC ecosystem is dead); all-via-Node sidecar including chain walk (rejected — adds round-trips and no benefit, the Web API is the right tool for that step); user-driven manual demo upload (rejected — defeats the "auto-track" goal); third-party scraping (rejected — fragile and ToS-grey).
 
 ### D3. Match-fetch frequency and trigger model
 
@@ -123,7 +126,7 @@ Every Steam ID encountered (whether registered or just spotted in a parsed match
 
 `player_credentials.auth_code_encrypted` and `latest_share_code_encrypted` are stored encrypted via `cryptography.fernet` with a key derived from a `SECRET_KEY` env var. Decryption happens only in the GC bot process at the moment of use.
 
-**What the auth code is** (terminology, since it's easy to misread): the Premier "auth code" is a short permission token (format `AAAA-BBBBB-CCCC`) that the friend generates inside CS2 under Watch → Your Matches → "Help me share matches with 3rd-party." It is NOT a password, NOT a 2FA code, and grants no ability to act on Steam. It is the official consent token that lets a third party (us, in this case — same mechanism Leetify and csstats.gg use) read the friend's Premier match history via the Game Coordinator. Combined with the friend's latest share code, it lets us walk the share-code chain to discover new matches. The friend can regenerate it any time, which invalidates the previous value.
+**What the auth code is** (terminology, since it's easy to misread): the Premier "auth code" is a short permission token (format `AAAA-BBBBB-CCCC`) that the friend grabs from Steam Support at `help.steampowered.com/en/wizard/HelpWithGame/?appid=730` → "Manage my authentication codes" (requires Steam sign-in). The same page also displays the friend's latest share code, so onboarding can be completed without launching CS2. It is NOT a password, NOT a 2FA code, and grants no ability to act on Steam. It is the official consent token that lets a third party (us, in this case — same mechanism Leetify and csstats.gg use) read the friend's Premier match history via the Game Coordinator. Combined with the friend's latest share code, it lets us walk the share-code chain to discover new matches. The friend can regenerate it any time, which invalidates the previous value. (Historical note: this code used to be generated in-game under Watch → Your Matches → "Help me share matches with 3rd-party"; Valve moved it to Steam Support after CS2 launch and the in-game button is gone.)
 
 **Why encrypt:**
 - Auth codes are sensitive — anyone with one can pull that friend's Premier history forever (until regeneration). Not catastrophic, but worth defending.
@@ -194,6 +197,95 @@ Admin can set an optional `alias` per friend; UI prefers alias over the cached S
 - Steam display names can be unstable, character-loaded, or culturally noisy. The friend group benefits from a stable nickname surface.
 - Falling back to Steam display name means the alias is purely a quality-of-life feature, not required for the system to work.
 
+### D17. Multi-service Python: api / ingest-worker / parser-worker
+
+The Python codebase under `backend/` is deployed as **three** docker-compose
+services, all sharing the same image (`clownify-py`) but with different
+entrypoints:
+
+* `api` — FastAPI under uvicorn. Serves HTTP only, never does CPU work or
+  background polling.
+* `ingest-worker` — runs the steady-state Steam Web API poll loop + demo
+  downloads. Async, I/O-bound.
+* `parser-worker` — claims `matches.analysis_status='pending'` rows via
+  `SELECT ... FOR UPDATE SKIP LOCKED`, runs awpy parsing, writes events +
+  stats + highlights. CPU-bound. Stub at the end of chunk 4; real
+  implementation in chunk 5.
+
+The job queue between ingest-worker and parser-worker is **Postgres itself**
+— specifically the `matches.analysis_status` column queried with
+`FOR UPDATE SKIP LOCKED`. No Redis, no RabbitMQ.
+
+**Why split into three processes:**
+
+* awpy parsing is 5–15 seconds of CPU per Premier match. In a single-process
+  layout, every parse would freeze the HTTP API for that whole window.
+  asyncio's `to_thread` helps slightly (awpy's Rust core releases the GIL)
+  but pure-Python stat computation still holds the GIL.
+* Backfill is the pathological case: a 30-day backfill across 5 friends is
+  ~750 matches × ~10 s ≈ 2 hours of API freezes if parsing lived inside the
+  API process.
+* Three processes cost essentially nothing in compose / memory (~50 MB
+  extra each), and isolate the volatile CPU work cleanly.
+* The architecture cost to set this up now is small (~30 minutes of glue)
+  while the codebase is small; retrofitting after chunk 5 lands parsing
+  would be much more invasive.
+
+**Why Postgres as the queue (not Redis/RabbitMQ):**
+
+* We already have Postgres; adding Redis adds deps + ops surface for no
+  benefit at our scale (5 friends, ~25 matches/day, 1 parser worker).
+* `SELECT ... FOR UPDATE SKIP LOCKED` was designed for exactly this pattern
+  and is well-trodden.
+* If we ever outgrow it, swapping in a real queue is a localised change
+  inside parser-worker.
+
+**Alternatives considered:**
+
+* Single-process `uvicorn` with parsing in a `ProcessPoolExecutor`
+  (rejected — solves CPU isolation but couples the parser lifecycle to the
+  API; lifecycle bugs ripple between concerns).
+* `gunicorn` with multiple worker processes (rejected — gunicorn workers
+  duplicate the HTTP serving, not the background work).
+* `Celery` (rejected — wildly overkill for our scale and introduces a Redis
+  or RabbitMQ dependency).
+
+### D18. Migrations via a dedicated one-shot compose service
+
+A `migrate` service in docker-compose runs `alembic upgrade head` and exits.
+The api, ingest-worker, and parser-worker services depend on it via
+`condition: service_completed_successfully`, so workers never start against
+a stale schema.
+
+`alembic upgrade head` is idempotent — on subsequent `make up`s after the
+first, the migrate service runs, finds no pending migrations, and exits
+cleanly in milliseconds. There is no startup cost on warm runs.
+
+**Why a dedicated service:**
+
+* No worker "owns" migrations — clean separation of concerns.
+* Idempotent and explicit; clear failure mode if migrations break (the
+  migrate service exits non-zero and dependent services never start, with
+  visible logs).
+* When we eventually scale workers, no race between concurrent
+  `alembic upgrade head` calls.
+
+**Alternatives considered:**
+
+* API runs migrations on its own startup (rejected — couples migrations to
+  one specific service; multiple api replicas would race).
+* Manual `make migrate` between deploys (rejected — easy to forget, ugly
+  in CI/prod-like flows).
+
+**Migration generation discipline:**
+
+* `make migration name=X` defaults to `--autogenerate`. Always review the
+  generated SQL — Alembic misses indexes on JSONB columns, custom
+  server_default conversions, etc.
+* `make migration-blank name=X` produces an empty revision for data
+  migrations or complex changes autogenerate can't see.
+* Migrations are immutable once landed.
+
 ### D16. Public read access, authenticated writes
 
 Read-only routes — feed, match detail (all tabs), players list, individual player profiles, and leaderboard — SHALL be accessible without authentication. Authentication via Steam OpenID (D7) is required only for write actions: friend onboarding (`/onboarding`), per-friend credential editing (`/me`), and the admin panel (`/admin`).
@@ -212,6 +304,31 @@ Read-only routes — feed, match detail (all tabs), players list, individual pla
 - Fully login-walled (rejected — confirmed by user; high friction for sharing).
 - Only feed page public, all detail views gated (rejected — incoherent: teasers expose info the detail page hides).
 - Public feed + match detail, but gate leaderboard / profiles (rejected — split is artificial).
+
+### D19. clownify design system: tokens, primitives, sidebar shell
+
+After the v1 frontend (chunk 7) was assembled around a stub stylesheet, we adopted a full clownify design-system kit (`~/Downloads/clownify Design System`) defining tokens, primitives, and reference screens. The frontend SHALL be refactored to consume that system as the canonical visual language, rather than carrying a one-off stylesheet.
+
+**What we adopted:**
+- Token file `src/design-tokens.css` (ported from the kit's `colors_and_type.css`): warm-tinted ink palette on `#0B0B0E` canvas, single orange accent `#FF7A1A`, semantic data colors (green/red/yellow/blue) reserved exclusively for stats / chips / deltas, Geist Sans + Geist Mono w/ tabular nums, full spacing/radius/motion scales.
+- Layout: fixed 240 px sidebar (three primary nav items + squad footer) plus 56 px sticky topbar (crumbs + search + refresh + bell + admin button + user chip). The legacy flat top-nav `NavBar` is removed.
+- Primitives under `src/components/ui/`: `Icon`, `Button`, `Chip`, `Avatar`, `Card`, `CardLabel`, `Kpi`, `Sparkline`, `SectionHeader`. Used by every screen.
+- Hairlines, not shadows. Box-shadows allowed only on overlays (popovers, modals).
+- All numerics rendered in mono with tabular-nums; signed deltas everywhere.
+
+**Why:**
+- The kit is a coherent visual language with documented copy voice, motion curves, and elevation rules — building from it is cheaper than incrementally drifting the v1 stylesheet toward something that looks intentional.
+- A single token stylesheet means restyling (e.g. light mode, theme tweaks) becomes a token swap rather than a sweep across every component.
+- The primitive set already encodes the "monochrome at a glance, mono numbers, hairlines" rules — using the primitives prevents new code from quietly drifting back into the wrong patterns.
+
+**What stays the same:**
+- React Router routes, React Query hooks, and the API contract are untouched. The redesign is presentation-only; backend integration does not churn.
+- The mockup's mock data shape (`m.roster`, `m.perf[id]`, `m.eloDelta`, `m.clownOfMatch`) is NOT what the real `/api/feed` and `/api/players/:id` endpoints return. Where the mockup references fields the API doesn't expose (mode label, ELO delta, clown-of-match), the field is dropped or shown as `—` rather than forcing a backend change.
+
+**Alternatives considered:**
+- Incremental restyle of `styles.css` (rejected — token-soup; never lands at a coherent design).
+- Adopt Tailwind / shadcn (rejected — adds a build-system dependency and the kit's "terminal" aesthetic doesn't match shadcn defaults; staying CSS-token-driven keeps the bundle small per the original tasks.md 7.17).
+- Ship the rebuild as a separate openspec change (rejected by user — keep it under `bootstrap-clownify` since v1 hasn't shipped to production yet).
 
 ## Risks / Trade-offs
 

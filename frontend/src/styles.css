@@ -1,0 +1,251 @@
+/*
+ * Layout shell + transitional legacy styles.
+ *
+ * Token-driven styles live in design-tokens.css. This file holds the
+ * .app/.main flex shell that wraps the sidebar + topbar, plus the legacy
+ * .card / .nav / .tile-grid / .badge classes used by screens that haven't
+ * been ported to the new primitives yet. As each page is rewritten under
+ * the design system (tasks 7b.9–7b.20), the corresponding rules here get
+ * removed.
+ */
+
+/* Transitional legacy CSS variable aliases.
+ *
+ * The old `styles.css` exposed `--text-dim`, `--bg-elev-2`, `--win`, `--loss`,
+ * etc. A handful of not-yet-restyled components (Timeline, Map, Nades, Rounds)
+ * still reference them. We re-expose those names as aliases to the token set
+ * so those screens render correctly while their proper restyle is in flight.
+ * Delete these aliases as each consumer is ported to the token names directly.
+ */
+:root {
+  --text:       var(--fg-1);
+  --text-dim:   var(--fg-3);
+  --text-faint: var(--fg-muted);
+  --bg-elev:    var(--surface-1);
+  --bg-elev-2:  var(--surface-2);
+  --win:        var(--positive);
+  --loss:       var(--negative);
+  --tie:        var(--warning);
+  --link:       var(--info);
+}
+
+.app {
+  min-height: 100vh;
+  display: flex;
+}
+
+.app-body {
+  flex: 1;
+  margin-left: var(--sidebar-w);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-width: 0;
+}
+
+.main {
+  flex: 1;
+  padding: 28px 32px 64px;
+  max-width: var(--content-max);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.app-login {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─────────────────────────────────────────────────────────
+ * Transitional legacy classes
+ * Used by Admin, Onboarding, DateRangePicker, Loading, etc. until they
+ * land on the new primitives. Tokens, not raw hex, so the screens drift
+ * toward the new look automatically.
+ * ───────────────────────────────────────────────────────── */
+
+.card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  margin-bottom: 16px;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.row-tight { display: flex; gap: 4px; align-items: center; }
+.spacer { flex: 1; }
+
+.muted { color: var(--fg-3); }
+.faint { color: var(--fg-muted); }
+
+.side-t  { color: var(--orange-400); }
+.side-ct { color: var(--info); }
+
+.outcome-win  { color: var(--positive); font-weight: 600; }
+.outcome-loss { color: var(--negative); font-weight: 600; }
+.outcome-tie  { color: var(--warning); font-weight: 600; }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+th {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: var(--fs-12);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-cap);
+  color: var(--fg-3);
+}
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--accent); }
+
+input, select, textarea {
+  color: var(--fg-1);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 7px 10px;
+  outline: none;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+button.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 8px 14px;
+  font-weight: 500;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+button.danger {
+  background: transparent;
+  color: var(--negative);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 6px 12px;
+}
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+h1, h2, h3 { margin: 0 0 12px 0; }
+h2 { font-size: 18px; }
+h3 { font-size: 15px; color: var(--fg-3); }
+
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.tile {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+}
+.tile-label {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-cap);
+  color: var(--fg-3);
+}
+.tile-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-cap);
+  color: var(--fg-2);
+}
+.badge.accent {
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
+}
+.tabs a {
+  padding: 10px 16px;
+  color: var(--fg-3);
+  border-bottom: 2px solid transparent;
+}
+.tabs a.active {
+  color: var(--fg-0);
+  border-bottom-color: var(--accent);
+}
+
+.empty {
+  padding: 20px;
+  color: var(--fg-3);
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+}
+
+.error {
+  padding: 12px;
+  border: 1px solid var(--negative);
+  border-radius: var(--radius-md);
+  color: var(--negative);
+  background: rgba(242, 85, 85, 0.08);
+}
+
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.scroll-x { overflow-x: auto; }
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+.kv dt { color: var(--fg-3); }
+.kv dd { margin: 0; }
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  vertical-align: middle;
+}
+.avatar-sm { width: 22px; height: 22px; }
+.avatar-lg { width: 80px; height: 80px; border-radius: 4px; }

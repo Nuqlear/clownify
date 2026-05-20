@@ -1,0 +1,201 @@
+/*
+ * clownify design tokens
+ * Ported verbatim from the design-system kit (`colors_and_type.css`).
+ * Dark-first. Numbers are tabular mono. Hairlines, not shadows.
+ *
+ * Geist Sans + Geist Mono are pulled from Google Fonts. When real .woff2
+ * files land under /fonts/, swap this @import for @font-face blocks.
+ */
+
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap");
+
+:root {
+  /* ── raw palette ────────────────────────────── */
+  --ink-950: #0B0B0E;
+  --ink-900: #111116;
+  --ink-850: #17171D;
+  --ink-800: #1F1F26;
+  --ink-700: #2A2A33;
+  --ink-600: #3A3A45;
+  --ink-500: #555560;
+  --ink-400: #7A7A85;
+  --ink-300: #A0A0AA;
+  --ink-200: #C9C9D0;
+  --ink-100: #E8E8EC;
+  --ink-50:  #F6F6F8;
+
+  --orange-600: #E66205;
+  --orange-500: #FF7A1A;
+  --orange-400: #FF9447;
+  --orange-300: #FFB37A;
+
+  --green-500:  #34D17C;
+  --green-700:  #134E2C;
+  --red-500:    #F25555;
+  --red-700:    #4E1818;
+  --yellow-500: #F2C94C;
+  --yellow-700: #4E3E10;
+  --blue-500:   #5AA9FF;
+  --blue-700:   #15355E;
+
+  /* ── semantic ───────────────────────────────── */
+  --bg:           var(--ink-950);
+  --surface-1:    var(--ink-900);
+  --surface-2:    var(--ink-850);
+  --surface-3:    var(--ink-800);
+
+  --fg-0:         var(--ink-50);
+  --fg-1:         var(--ink-100);
+  --fg-2:         var(--ink-200);
+  --fg-3:         var(--ink-300);
+  --fg-muted:     var(--ink-400);
+
+  --border:        var(--ink-600);
+  --border-strong: var(--ink-700);
+  --divider:       var(--ink-700);
+
+  --accent:        var(--orange-500);
+  --accent-hover:  var(--orange-400);
+  --accent-press:  var(--orange-600);
+  --on-accent:     #0B0B0E;
+
+  --positive:     var(--green-500);
+  --positive-bg:  var(--green-700);
+  --negative:     var(--red-500);
+  --negative-bg:  var(--red-700);
+  --warning:      var(--yellow-500);
+  --warning-bg:   var(--yellow-700);
+  --info:         var(--blue-500);
+  --info-bg:      var(--blue-700);
+
+  --focus-ring:   var(--orange-500);
+
+  /* ── type ───────────────────────────────────── */
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+
+  --fs-12: 11px;
+  --fs-13: 12px;
+  --fs-14: 13px;
+  --fs-15: 14px;
+  --fs-16: 15px;
+  --fs-18: 17px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+  --fs-44: 44px;
+  --fs-60: 60px;
+
+  --lh-tight:  1.05;
+  --lh-snug:   1.2;
+  --lh-normal: 1.5;
+
+  --tracking-tight:  -0.02em;
+  --tracking-snug:   -0.01em;
+  --tracking-normal: 0;
+  --tracking-wide:   0.04em;
+  --tracking-cap:    0.08em;
+
+  /* ── spacing (4 px base) ────────────────────── */
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-10: 40px;
+  --space-14: 56px;
+  --space-18: 72px;
+  --space-24: 96px;
+
+  /* ── radii ──────────────────────────────────── */
+  --radius-xs:  2px;
+  --radius-sm:  4px;
+  --radius-md:  6px;
+  --radius-lg:  10px;
+  --radius-xl:  12px;
+  --radius-pill: 999px;
+
+  /* ── shadows (overlays only) ────────────────── */
+  --shadow-raised:  0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.45);
+
+  /* ── motion ─────────────────────────────────── */
+  --ease-out:    cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast:    120ms;
+  --dur-base:    180ms;
+  --dur-slow:    240ms;
+
+  /* ── layout ─────────────────────────────────── */
+  --sidebar-w:   240px;
+  --topbar-h:    56px;
+  --content-max: 1280px;
+}
+
+/* ── base ─────────────────────────────────────── */
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg-1);
+  font-family: var(--font-sans);
+  font-size: var(--fs-15);
+  line-height: var(--lh-normal);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* { box-sizing: border-box; }
+
+h1, h2, h3, h4 { margin: 0; color: var(--fg-0); letter-spacing: var(--tracking-snug); }
+h1 { font-size: var(--fs-44); line-height: var(--lh-tight); letter-spacing: var(--tracking-tight); font-weight: 600; }
+h2 { font-size: var(--fs-32); line-height: var(--lh-snug); font-weight: 600; }
+h3 { font-size: var(--fs-20); line-height: var(--lh-snug); font-weight: 600; }
+h4 { font-size: var(--fs-16); line-height: var(--lh-snug); font-weight: 600; }
+p  { margin: 0; }
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
+  transition: color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+a:hover { color: var(--accent-hover); border-color: var(--accent-hover); }
+
+button { font: inherit; cursor: pointer; }
+input, select, textarea { font: inherit; }
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum", "ss01";
+  letter-spacing: 0;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-cap);
+  color: var(--fg-3);
+}
+
+.delta-pos { color: var(--positive); }
+.delta-neg { color: var(--negative); }
+.delta-neutral { color: var(--fg-3); }
+
+::selection {
+  background: var(--orange-500);
+  color: var(--on-accent);
+}
+
+::-webkit-scrollbar         { width: 10px; height: 10px; }
+::-webkit-scrollbar-track   { background: transparent; }
+::-webkit-scrollbar-thumb   { background: var(--ink-700); border-radius: 999px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-600); }

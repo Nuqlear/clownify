@@ -1,0 +1,36 @@
+"""Match metadata + ingest/analysis state."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import BigInteger, DateTime, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base
+
+
+class Match(Base):
+    __tablename__ = "matches"
+
+    # Steam-issued match ID (uint64 in protocol; fits in BIGINT)
+    steam_match_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+
+    map: Mapped[str] = mapped_column(String(32), nullable=False)
+    played_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    final_score_t: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    final_score_ct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Filesystem paths to the archived demo
+    demo_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    demo_path_compressed: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    # Lifecycle status. See specs/match-ingest and match-analysis for valid values.
+    download_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    analysis_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    download_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+
+    downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    analysis_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

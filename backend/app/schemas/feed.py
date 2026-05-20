@@ -1,0 +1,75 @@
+"""Feed response shapes.
+
+The feed surface is the project's most-hit endpoint — it loads on every
+front-door render. The card payload is intentionally denormalised so the
+frontend never has to round-trip for "what's the alias of the friend in
+this row" etc.
+
+SteamID64s are serialised as strings throughout (JavaScript's Number type
+can't safely hold a 64-bit int).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel
+
+
+class FeedFriendRow(BaseModel):
+    """One row inside a feed card — per-friend stats for that match."""
+
+    steam_id: str
+    display_name: str | None
+    alias: str | None
+    avatar_url: str | None
+    side_start: str | None  # "T"/"CT"
+
+    kills: int | None
+    deaths: int | None
+    assists: int | None
+    adr: float | None
+    rating_hltv: float | None
+    kast_percent: float | None
+
+    # Highest-tier highlight type this friend produced in the match, used by
+    # the frontend to render an inline badge ("ACE", "1v3", etc.). None when
+    # the friend has no recorded highlights for this match.
+    top_highlight_type: str | None
+
+
+class FeedHighlightTeaser(BaseModel):
+    """One highlight surfaced on a feed card."""
+
+    id: int
+    round_number: int
+    type: str
+    player_steam_id: str
+    tick_start: int
+    tick_end: int
+    description: str | None
+    significance_score: int
+    steam_deep_link: str | None  # None if the match has no archived demo
+
+
+class FeedCard(BaseModel):
+    """One match card."""
+
+    match_id: str
+    map: str
+    played_at: datetime
+    duration_seconds: int | None
+    final_score_t: int | None
+    final_score_ct: int | None
+
+    friends: list[FeedFriendRow]
+    highlights: list[FeedHighlightTeaser]
+    highlight_count: int  # total in DB, not just the surfaced teasers
+
+
+class FeedResponse(BaseModel):
+    items: list[FeedCard]
+    next_before: datetime | None  # cursor for the next page; None = end of feed
+
+
+__all__ = ["FeedResponse", "FeedCard", "FeedFriendRow", "FeedHighlightTeaser"]

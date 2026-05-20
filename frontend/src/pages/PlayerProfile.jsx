@@ -1,0 +1,672 @@
+// Player profile — hero + time-window pills + aggregate stat strip +
+// rating trend chart + per-map breakdown + recent matches + synergy +
+// recent highlights.
+//
+// Mirrors the design kit's Player.jsx but consumes the real API shape
+// (key_stats / trend / map_breakdown / synergy / recent_matches /
+// recent_highlights) instead of the mockup's mock data.
+
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import {
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
+  Area,
+  AreaChart,
+} from "recharts";
+
+import { usePlayerProfile } from "../api/queries.js";
+import { DateRangePicker } from "../components/DateRangePicker.jsx";
+import { prettyHighlightType } from "../components/MatchCard.jsx";
+import { Card } from "../components/ui/Card.jsx";
+import { Avatar } from "../components/ui/Avatar.jsx";
+import { Button } from "../components/ui/Button.jsx";
+import { Icon } from "../components/ui/Icon.jsx";
+import { Chip } from "../components/ui/Chip.jsx";
+import { Empty, ErrorBox, Loading } from "../components/Loading.jsx";
+import { aliasTag, displayName, fmtNumber, fmtPercent, fmtRelativeTime } from "../lib/format.js";
+
+export function PlayerProfile() {
+  const { steamId } = useParams();
+  const [range, setRange] = useState({ since: null, until: null });
+  const q = usePlayerProfile(steamId, range);
+
+  if (q.isLoading) return <Loading label="loading profile…" />;
+  if (q.isError) return <ErrorBox error={q.error} />;
+
+  const p = q.data;
+  const name = displayName(p);
+  const alias = aliasTag(p);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+      <Button
+        variant="ghost"
+        size="sm"
+        as={Link}
+        to="/players"
+        style={{ alignSelf: "flex-start", padding: "4px 8px", color: "var(--fg-3)" }}
+      >
+        <Icon name="arrowL" size={12} /> all players
+      </Button>
+
+      <Hero player={p} name={name} alias={alias} />
+
+      <div
+        style={{
+          display: "flex",
+          gap: 12,
+          alignItems: "center",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+        }}
+      >
+        <DateRangePicker value={range} onChange={setRange} />
+        <RecordSummary stats={p.key_stats} />
+      </div>
+
+      <AggregateStrip stats={p.key_stats} />
+
+      <div style={{ display: "grid", gridTemplateColumns: "3fr 2fr", gap: 16 }}>
+        <TrendCard trend={p.trend} />
+        <MapBreakdownCard rows={p.map_breakdown} />
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+        <RecentMatchesCard rows={p.recent_matches} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <SynergyCard rows={p.synergy} />
+          <RecentHighlightsCard rows={p.recent_highlights} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Hero({ player: p, name, alias }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 24, flexWrap: "wrap" }}>
+      <Avatar player={p} size={88} style={{ borderRadius: 6 }} />
+      <div style={{ flex: 1, minWidth: 240 }}>
+        <h1
+          style={{
+            fontSize: 44,
+            fontWeight: 600,
+            color: "var(--fg-0)",
+            letterSpacing: "-0.02em",
+            lineHeight: 1.05,
+            margin: 0,
+          }}
+        >
+          {name}
+        </h1>
+        {alias && (
+          <div
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: 13,
+              color: "var(--fg-3)",
+              marginTop: 6,
+            }}
+          >
+            aka <span style={{ color: "var(--fg-2)" }}>{alias}</span>
+          </div>
+        )}
+        <div
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            color: "var(--fg-3)",
+            marginTop: alias ? 2 : 8,
+          }}
+        >
+          {p.steam_id}
+          {p.vac_status && p.vac_status !== "clean" && (
+            <Chip tone="loss" style={{ marginLeft: 12 }}>
+              {p.vac_status}
+            </Chip>
+          )}
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 8, alignSelf: "flex-start" }}>
+        <Button
+          variant="secondary"
+          size="sm"
+          as="a"
+          href={`https://steamcommunity.com/profiles/${p.steam_id}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <Icon name="ext" size={12} />
+          steam profile
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function RecordSummary({ stats }) {
+  if (!stats) return null;
+  const wins = stats.wins ?? null;
+  const losses = stats.losses ?? null;
+  const winPct = stats.win_percent != null ? Math.round(stats.win_percent) : null;
+  return (
+    <span
+      style={{
+        fontFamily: "var(--font-mono)",
+        fontSize: 11,
+        color: "var(--fg-3)",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {stats.matches_played ?? "—"} matches
+      {wins != null && (
+        <>
+          {" · "}
+          <span style={{ color: "var(--positive)" }}>{wins} w</span>
+        </>
+      )}
+      {losses != null && (
+        <>
+          {" · "}
+          <span style={{ color: "var(--negative)" }}>{losses} l</span>
+        </>
+      )}
+      {winPct != null && (
+        <>
+          {" · "}
+          <span style={{ color: "var(--fg-1)" }}>{winPct}%</span> win rate
+        </>
+      )}
+    </span>
+  );
+}
+
+function AggregateStrip({ stats }) {
+  if (!stats) {
+    return <Empty>no stats in this window yet.</Empty>;
+  }
+  const tone = (v, good, bad) =>
+    v == null ? "neutral" : v >= good ? "pos" : v < bad ? "neg" : "neutral";
+
+  const items = [
+    {
+      label: "rating",
+      value: fmtNumber(stats.rating_hltv, 2),
+      sub: "hltv 2.1",
+      tone: tone(stats.rating_hltv, 1.2, 0.9),
+    },
+    { label: "adr", value: fmtNumber(stats.adr, 0), sub: "dmg / round" },
+    {
+      label: "k/d",
+      value: fmtNumber(stats.kd_ratio, 2),
+      tone: tone(stats.kd_ratio, 1.1, 0.85),
+    },
+    {
+      label: "kast",
+      value: stats.kast_percent != null ? `${Math.round(stats.kast_percent)}%` : "—",
+      sub: "kill / assist / survive / trade",
+    },
+    { label: "hs %", value: stats.headshot_percent != null ? `${Math.round(stats.headshot_percent)}%` : "—" },
+    {
+      label: "clutches",
+      value:
+        stats.clutches_won != null
+          ? stats.clutches_total != null
+            ? `${stats.clutches_won}/${stats.clutches_total}`
+            : String(stats.clutches_won)
+          : "—",
+      sub:
+        stats.clutches_won != null && stats.clutches_total
+          ? `${Math.round((stats.clutches_won / stats.clutches_total) * 100)}% won`
+          : null,
+    },
+    { label: "multi-k", value: stats.multi_kill_rounds ?? "—", sub: "3k+ rounds" },
+  ];
+
+  return (
+    <Card padded={false}>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, 1fr)` }}>
+        {items.map((it, i) => (
+          <Aggregate
+            key={it.label}
+            label={it.label}
+            value={it.value}
+            sub={it.sub}
+            tone={it.tone}
+            last={i === items.length - 1}
+          />
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function Aggregate({ label, value, sub, tone = "neutral", last }) {
+  const color =
+    tone === "pos" ? "var(--positive)" : tone === "neg" ? "var(--negative)" : "var(--fg-0)";
+  return (
+    <div
+      style={{
+        padding: "16px 18px",
+        borderRight: last ? "none" : "1px solid var(--border)",
+      }}
+    >
+      <div
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          color: "var(--fg-3)",
+          textTransform: "uppercase",
+          letterSpacing: "0.08em",
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 26,
+          fontWeight: 500,
+          fontVariantNumeric: "tabular-nums",
+          color,
+          lineHeight: 1,
+          marginTop: 6,
+        }}
+      >
+        {value}
+      </div>
+      {sub && (
+        <div
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 10,
+            color: "var(--fg-3)",
+            marginTop: 6,
+          }}
+        >
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TrendCard({ trend }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>rating trend</SectionLabel>
+      <div style={{ padding: 16, height: 200 }}>
+        {trend && trend.length > 0 ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={trend.map((p, i) => ({ idx: i + 1, ...p }))} margin={{ top: 4, right: 10, bottom: 0, left: 0 }}>
+              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
+              <XAxis dataKey="idx" stroke="var(--fg-3)" tick={{ fontSize: 10, fontFamily: "var(--font-mono)" }} />
+              <YAxis stroke="var(--fg-3)" tick={{ fontSize: 10, fontFamily: "var(--font-mono)" }} domain={[0, "auto"]} />
+              <Tooltip
+                contentStyle={{
+                  background: "var(--surface-1)",
+                  border: "1px solid var(--border)",
+                  borderRadius: "var(--radius-md)",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 12,
+                }}
+                formatter={(v) => [Number(v).toFixed(2), "rating"]}
+                labelFormatter={(i) => {
+                  const point = trend[i - 1];
+                  return point ? `${point.map} · ${fmtRelativeTime(point.played_at)}` : "";
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="rating_hltv"
+                stroke="var(--positive)"
+                fill="color-mix(in oklab, var(--positive) 16%, transparent)"
+                strokeWidth={1.5}
+                dot={{ r: 2 }}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        ) : (
+          <Empty>no matches in this window.</Empty>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function MapBreakdownCard({ rows }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>per-map breakdown</SectionLabel>
+      {!rows || rows.length === 0 ? (
+        <div style={{ padding: 20 }}>
+          <Empty>no map breakdown in this window.</Empty>
+        </div>
+      ) : (
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              {["map", "played", "win %", "rating", "adr"].map((h, i) => (
+                <th
+                  key={h}
+                  style={{
+                    textAlign: i === 0 ? "left" : "right",
+                    padding: "8px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 10,
+                    color: "var(--fg-3)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    fontWeight: 500,
+                    borderBottom: "1px solid var(--border)",
+                  }}
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => {
+              const last = i === rows.length - 1;
+              const bottom = last ? "none" : "1px solid var(--border)";
+              const winColor =
+                r.win_percent == null
+                  ? "var(--fg-1)"
+                  : r.win_percent >= 60
+                    ? "var(--positive)"
+                    : r.win_percent < 40
+                      ? "var(--negative)"
+                      : "var(--fg-1)";
+              const ratingColor =
+                r.rating_hltv == null
+                  ? "var(--fg-1)"
+                  : r.rating_hltv >= 1.2
+                    ? "var(--positive)"
+                    : r.rating_hltv < 0.9
+                      ? "var(--negative)"
+                      : "var(--fg-1)";
+              return (
+                <tr key={r.map}>
+                  <td style={{ padding: "8px 14px", fontSize: 13, color: "var(--fg-1)", borderBottom: bottom }}>
+                    {r.map}
+                  </td>
+                  <td style={cell12(bottom, "var(--fg-2)")}>{r.matches_played ?? "—"}</td>
+                  <td style={cell12(bottom, winColor)}>{fmtPercent(r.win_percent, 0)}</td>
+                  <td style={cell12(bottom, ratingColor)}>{fmtNumber(r.rating_hltv, 2)}</td>
+                  <td style={cell12(bottom)}>{fmtNumber(r.adr, 0)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Card>
+  );
+}
+
+function RecentMatchesCard({ rows }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>recent matches</SectionLabel>
+      {!rows || rows.length === 0 ? (
+        <div style={{ padding: 20 }}>
+          <Empty>no matches in this window.</Empty>
+        </div>
+      ) : (
+        rows.map((m) => <CompactMatchRow key={m.match_id} row={m} />)
+      )}
+    </Card>
+  );
+}
+
+function CompactMatchRow({ row: m }) {
+  const tone = m.won === true ? "win" : m.won === false ? "loss" : "draw";
+  const ratingColor =
+    m.rating_hltv == null
+      ? "var(--fg-1)"
+      : m.rating_hltv >= 1.2
+        ? "var(--positive)"
+        : m.rating_hltv < 0.85
+          ? "var(--negative)"
+          : "var(--fg-1)";
+  return (
+    <Link
+      to={`/match/${m.match_id}`}
+      style={{
+        display: "grid",
+        gridTemplateColumns: "60px 1fr 110px 100px 90px 16px",
+        alignItems: "center",
+        gap: 14,
+        padding: "10px 18px",
+        borderTop: "1px solid var(--border)",
+        textDecoration: "none",
+        borderBottom: "none",
+        color: "inherit",
+        transition: "background var(--dur-fast) var(--ease-out)",
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+    >
+      <div
+        style={{
+          width: 56,
+          height: 30,
+          borderRadius: "var(--radius-sm)",
+          background: "linear-gradient(135deg, #2a2a33, #17171d)",
+          display: "flex",
+          alignItems: "flex-end",
+          padding: "3px 5px",
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          color: "var(--fg-2)",
+        }}
+      >
+        {m.map ?? "—"}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <span style={{ fontSize: 13, color: "var(--fg-1)" }}>premier</span>
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
+          {fmtRelativeTime(m.played_at)}
+        </span>
+      </div>
+      <Chip tone={tone}>
+        {m.won === true ? "win" : m.won === false ? "loss" : "draw"}{" "}
+        {m.team_score ?? "—"}–{m.opponent_score ?? "—"}
+      </Chip>
+      <span
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 13,
+          fontVariantNumeric: "tabular-nums",
+          color: "var(--fg-1)",
+        }}
+      >
+        {m.kills ?? "—"}
+        <span style={{ color: "var(--fg-3)" }}>/</span>
+        {m.deaths ?? "—"}
+        <span style={{ color: "var(--fg-3)", fontSize: 11, marginLeft: 4 }}>k/d</span>
+      </span>
+      <span
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 13,
+          fontVariantNumeric: "tabular-nums",
+          color: ratingColor,
+        }}
+      >
+        ★ {fmtNumber(m.rating_hltv, 2)}
+      </span>
+      <Icon name="chevronR" size={12} style={{ color: "var(--fg-3)" }} />
+    </Link>
+  );
+}
+
+function SynergyCard({ rows }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>synergy · win rate paired with</SectionLabel>
+      {!rows || rows.length === 0 ? (
+        <div style={{ padding: 20 }}>
+          <Empty>no teammates yet.</Empty>
+        </div>
+      ) : (
+        <div style={{ padding: "8px 0" }}>
+          {rows.map((s, i) => {
+            const pct = s.win_percent_together;
+            const color =
+              pct == null
+                ? "var(--fg-1)"
+                : pct >= 60
+                  ? "var(--positive)"
+                  : pct < 45
+                    ? "var(--negative)"
+                    : "var(--fg-2)";
+            return (
+              <Link
+                key={s.teammate_steam_id}
+                to={`/players/${s.teammate_steam_id}`}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr 60px",
+                  gap: 12,
+                  alignItems: "center",
+                  padding: "8px 18px",
+                  textDecoration: "none",
+                  borderBottom: i < rows.length - 1 ? "1px solid var(--border)" : "none",
+                  color: "inherit",
+                  transition: "background var(--dur-fast)",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <Avatar
+                    player={{
+                      steam_id: s.teammate_steam_id,
+                      avatar_url: s.teammate_avatar_url,
+                      alias: s.teammate_alias,
+                      display_name: s.teammate_display_name,
+                    }}
+                    size={22}
+                  />
+                  <span style={{ fontSize: 13, color: "var(--fg-1)" }}>
+                    {s.teammate_alias || s.teammate_display_name || s.teammate_steam_id}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    height: 4,
+                    background: "var(--surface-3)",
+                    borderRadius: 999,
+                    overflow: "hidden",
+                  }}
+                >
+                  <div style={{ height: "100%", width: `${pct ?? 0}%`, background: color }} />
+                </div>
+                <span
+                  style={{
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 13,
+                    fontVariantNumeric: "tabular-nums",
+                    textAlign: "right",
+                    color,
+                  }}
+                >
+                  {pct != null ? `${Math.round(pct)}%` : "—"}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function RecentHighlightsCard({ rows }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>recent highlights</SectionLabel>
+      {!rows || rows.length === 0 ? (
+        <div style={{ padding: 20 }}>
+          <Empty>no highlights yet. fragmaster.</Empty>
+        </div>
+      ) : (
+        rows.slice(0, 5).map((h, i, arr) => (
+          <Link
+            key={h.id}
+            to={`/match/${h.match_id}`}
+            style={{
+              display: "grid",
+              gridTemplateColumns: "auto 1fr auto",
+              gap: 10,
+              alignItems: "center",
+              padding: "8px 18px",
+              textDecoration: "none",
+              borderBottom: i < arr.length - 1 ? "1px solid var(--border)" : "none",
+              borderTop: i === 0 ? "1px solid var(--border)" : "none",
+              color: "inherit",
+              transition: "background var(--dur-fast)",
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+            onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+          >
+            <Icon name="bolt" size={12} style={{ color: "var(--accent)" }} />
+            <div>
+              <div style={{ fontSize: 13, color: "var(--fg-1)" }}>
+                {prettyHighlightType(h.type)}
+              </div>
+              <div
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 10,
+                  color: "var(--fg-3)",
+                }}
+              >
+                {h.map} · {fmtRelativeTime(h.played_at)} · r{h.round_number}
+              </div>
+            </div>
+            <Icon name="chevronR" size={12} style={{ color: "var(--fg-3)" }} />
+          </Link>
+        ))
+      )}
+    </Card>
+  );
+}
+
+function SectionLabel({ children }) {
+  return (
+    <div
+      style={{
+        padding: "14px 18px",
+        borderBottom: "1px solid var(--border)",
+        fontFamily: "var(--font-mono)",
+        fontSize: 11,
+        color: "var(--fg-3)",
+        textTransform: "uppercase",
+        letterSpacing: "0.08em",
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function cell12(bottomBorder, color = "var(--fg-1)") {
+  return {
+    padding: "8px 14px",
+    textAlign: "right",
+    borderBottom: bottomBorder,
+    fontFamily: "var(--font-mono)",
+    fontVariantNumeric: "tabular-nums",
+    fontSize: 12,
+    color,
+  };
+}

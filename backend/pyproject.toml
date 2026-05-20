@@ -1,0 +1,71 @@
+[project]
+name = "clownify-backend"
+version = "0.1.0"
+description = "Clownify backend: ingest, parse, and serve CS2 Premier match data."
+requires-python = ">=3.11,<3.12"
+
+dependencies = [
+    "fastapi==0.115.5",
+    "uvicorn[standard]==0.32.1",
+    "sqlalchemy[asyncio]==2.0.36",
+    "alembic==1.14.0",
+    "psycopg[binary]==3.2.3",
+    "pydantic==2.10.3",
+    "pydantic-settings==2.6.1",
+    "httpx==0.28.1",
+    "cryptography==44.0.0",
+    "python3-openid==3.2.0",
+    "itsdangerous==2.2.0",
+    "anyio==4.7.0",
+    # CS demo parsing — awpy pulls demoparser2 transitively at the right version
+    "awpy==2.0.2",
+    # GC interaction lives in the `gc-bridge` Node sidecar (see /gc-bridge);
+    # the Python backend reaches it over HTTP. We do NOT depend on
+    # ValvePython/steam or csgo from Python — the Steam protocol is the
+    # most volatile part of the system and isolating it behind an HTTP
+    # boundary keeps language drift contained.
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+    "pytest-asyncio==0.24.0",
+    "pytest-cov==6.0.0",
+    "ruff==0.8.4",
+    "respx==0.21.1",
+    "mypy==1.13.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["app", "tests"]
+strict_optional = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+disallow_untyped_defs = true
+# Tests may use untyped helpers; soften there.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+# Third-party libraries without type stubs we depend on.
+[[tool.mypy.overrides]]
+module = ["awpy.*", "demoparser2.*", "openid.*"]
+ignore_missing_imports = true

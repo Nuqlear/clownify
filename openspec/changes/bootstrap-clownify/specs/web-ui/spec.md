@@ -86,11 +86,11 @@ The route `/match/:match_id` SHALL render a header (map, score, date, friends in
 
 ### Requirement: Player profile page
 
-The route `/players/:steam_id` SHALL be accessible only for SteamIDs where `is_friend = true`. It SHALL render: avatar, alias-or-name, Steam profile link, a time-window selector (All time / 30d / 7d / current Premier season), key stats (matches played, win percent, HLTV rating 2.1, ADR, K/D, KAST, HS%, clutches won, multi-kills), a rating trend chart, a per-map breakdown table, a recent matches list scoped to this player, a recent highlights list scoped to this player, and a synergy panel showing win rate when paired with each other registered friend.
+The route `/players/:steam_id` SHALL be accessible only for SteamIDs where `is_friend = true`. It SHALL render: avatar, alias-or-name, Steam profile link, a time-window selector (open-ended `since`/`until` date range; the UI provides quick-pick buttons for All time, 30d, and 7d as well as a custom range picker), key stats (matches played, win percent, HLTV rating 2.1, ADR, K/D, KAST, HS%, clutches won, multi-kills), a rating trend chart, a per-map breakdown table, a recent matches list scoped to this player, a recent highlights list scoped to this player, and a synergy panel showing win rate when paired with each other registered friend.
 
 #### Scenario: Time-window change
-- **WHEN** the user changes the time window from "All time" to "30d"
-- **THEN** all stat figures, charts, and breakdowns on the page recompute against the 30-day window without a full page reload
+- **WHEN** the user picks a narrower date range (e.g. switches from "All time" to "Last 30 days")
+- **THEN** all stat figures, charts, and breakdowns on the page recompute against that range without a full page reload
 
 #### Scenario: Non-friend SteamID requested
 - **WHEN** the user navigates to `/players/<non-friend-steam-id>`
@@ -98,7 +98,7 @@ The route `/players/:steam_id` SHALL be accessible only for SteamIDs where `is_f
 
 ### Requirement: Leaderboard page
 
-The route `/leaderboard` SHALL rank all `is_friend = true` players by a selectable metric. Available metrics SHALL include at minimum: HLTV Rating 2.1, K/D, ADR, KAST, HS%, win percent, utility damage per round, clutches won, multi-kill rounds, opening duel win percent, first-kill percent, survival percent. The page SHALL support a configurable minimum-matches threshold (default 5) and a time window (All time / 30d / 7d / current season) and a per-map filter.
+The route `/leaderboard` SHALL rank all `is_friend = true` players by a selectable metric. Available metrics SHALL include at minimum: HLTV Rating 2.1, K/D, ADR, KAST, HS%, win percent, utility damage per round, clutches won, multi-kill rounds, opening duel win percent, first-kill percent, survival percent. The page SHALL support a configurable minimum-matches threshold (default 5), an open-ended `since`/`until` date-range filter (UI offers All time / 30d / 7d quick-picks plus a custom range), and a per-map filter.
 
 #### Scenario: Default leaderboard
 - **WHEN** the user opens `/leaderboard`
@@ -139,3 +139,27 @@ The frontend SHALL be built with Vite, React, React Router, and `@tanstack/react
 #### Scenario: Production build emits static assets
 - **WHEN** `npm run build` runs from the frontend directory
 - **THEN** the build produces a `dist/` directory containing an `index.html` and asset bundles that the backend can serve under `/`
+
+### Requirement: clownify design system
+
+The frontend SHALL adopt the clownify design-system visual language (dark-first terminal with warm-tinted neutral palette, single orange accent `#FF7A1A`, Geist Sans for prose and Geist Mono with tabular numerals for every quantitative value). All chrome — surfaces, rows, cards — SHALL be separated by 1 px hairline borders (`var(--border)`); box-shadows SHALL be reserved for overlay layers (menus, modals, tooltips). The frontend SHALL ship a single design-token stylesheet (`src/design-tokens.css`) holding semantic variables for color, type, spacing, radii, motion, and layout; raw hex colors and ad-hoc font stacks SHALL NOT appear in component source. Layout SHALL be a fixed 240 px left sidebar plus a sticky 56 px topbar; main content SHALL span the remaining viewport up to `var(--content-max)`. Stat labels (`adr`, `hs%`, `k/d`, etc.) and section eyebrows SHALL be lowercase mono; deltas SHALL always be signed (`+12`, `-3`).
+
+#### Scenario: Design tokens stylesheet imported once at boot
+- **WHEN** the SPA mounts
+- **THEN** `src/design-tokens.css` is imported by `main.jsx` exactly once and exposes the full token set (`--bg`, `--surface-1..3`, `--fg-0..3`, `--accent`, `--positive/--negative/--warning/--info`, `--font-sans`, `--font-mono`, `--space-*`, `--radius-*`, `--dur-*`) to every component
+
+#### Scenario: Shell layout
+- **WHEN** any authenticated or anonymous route renders (except `/login`)
+- **THEN** the layout is a fixed 240 px sidebar on the left with three primary nav items (feed, players, leaderboard) plus an admin entry-point in the topbar for admin users, a 56 px sticky topbar with breadcrumbs / search / refresh / user chip, and a main content column constrained to `var(--content-max)`
+
+#### Scenario: Quantitative values use tabular monospace
+- **WHEN** any number — KPI value, table cell, score, rating, delta, timestamp — is rendered
+- **THEN** its font-family resolves to `var(--font-mono)` and `font-variant-numeric: tabular-nums` is applied so columns line up across rows
+
+#### Scenario: Result chips are the only place semantic colors appear decoratively
+- **WHEN** a match result (win/loss/draw), highlight badge, or signed delta renders
+- **THEN** semantic colors (green/red/yellow/blue) are used; elsewhere the UI is monochrome built from the neutral palette and the single orange accent
+
+#### Scenario: Login screen
+- **WHEN** the user lands on `/login`
+- **THEN** the screen is a centered single-column surface with the clownify logo mark, a "sign in with steam" Steam-blue button, an access-policy bullet list, and no sidebar / topbar chrome
