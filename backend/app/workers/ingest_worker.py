@@ -19,7 +19,9 @@ import asyncio
 import logging
 import signal
 
+from app.ingest.download_queue import run_download_queue_loop
 from app.ingest.loop import run_poll_loop
+from app.ingest.wake import listen_for_wake
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -44,7 +46,17 @@ async def main() -> None:
         loop.add_signal_handler(sig, stop_event.set)
 
     log.info("ingest-worker starting; gc-bridge at %s", settings.gc_bridge_url)
-    await run_poll_loop(stop_event=stop_event)
+    # Three concurrent tasks:
+    #  • Steady-state chain walk on a timer.
+    #  • Admin-triggered demo download queue (poll-based, 10s cadence).
+    #  • Wake listener (Postgres LISTEN/NOTIFY) so the admin "poll now"
+    #    button skips the configured interval.
+    wake_event = asyncio.Event()
+    await asyncio.gather(
+        run_poll_loop(stop_event=stop_event, wake_event=wake_event),
+        run_download_queue_loop(stop_event=stop_event),
+        listen_for_wake(wake_event, stop_event),
+    )
     log.info("ingest-worker exiting")
 
 

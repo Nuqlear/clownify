@@ -17,10 +17,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
+import tempfile
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.settings import get_settings
+from app.storage import decompressed_key, s3_client
 
 from app.analysis.clutches import compute_clutches
 from app.analysis.economy import compute_economy
@@ -30,6 +35,7 @@ from app.analysis.parser import parse_demo
 from app.analysis.persistence import mark_complete, mark_failed, persist_match
 from app.analysis.round_meta import compute_round_meta
 from app.analysis.stats import compute_counting_stats
+from app.analysis.parser import enrich_flashes
 from app.analysis.team_rosters import build_team_rosters
 from app.analysis.trades import compute_trades
 from app.analysis.utility import compute_utility
@@ -42,11 +48,10 @@ log = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 10  # How often we poll when no work is queued.
 
 
-async def claim_one_match(db: AsyncSession) -> tuple[int, str] | None:
+async def claim_one_match(db: AsyncSession) -> int | None:
     """Atomically claim a single pending match.
 
-    Returns ``(steam_match_id, demo_path)`` on success, or None when no
-    rows are queued.
+    Returns ``steam_match_id`` on success, or None when no rows are queued.
 
     The row-level lock is held only for the brief window where we flip
     ``analysis_status`` from ``pending`` to ``running``; we commit the
@@ -59,24 +64,47 @@ async def claim_one_match(db: AsyncSession) -> tuple[int, str] | None:
         .where(
             Match.analysis_status == "pending",
             Match.download_status == "complete",
-            Match.demo_path.is_not(None),
         )
         .order_by(Match.played_at.asc())
         .with_for_update(skip_locked=True)
         .limit(1)
     )
     row = (await db.execute(stmt)).scalar_one_or_none()
-    if row is None or row.demo_path is None:
+    if row is None:
         return None
 
     row.analysis_status = "running"
     await db.commit()
-    return (row.steam_match_id, row.demo_path)
+    return row.steam_match_id
 
 
-async def process_match(match_id: int, demo_path: str) -> None:
+async def _stage_demo(match_id: int) -> str:
+    """Pull ``<match_id>.dem`` from S3 into a tempfile and return its path."""
+    bucket = get_settings().s3_bucket
+    key = decompressed_key(match_id)
+    fd, path = tempfile.mkstemp(suffix=".dem", prefix=f"clownify-{match_id}-")
+    os.close(fd)
+    async with s3_client() as s3:
+        obj = await s3.get_object(Bucket=bucket, Key=key)  # type: ignore[attr-defined]
+        async with obj["Body"] as stream:
+            data = await stream.read()
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
+async def process_match(match_id: int) -> None:
     """Parse + persist one match. Bumps analysis_status accordingly."""
-    log.info("parser: starting match=%s path=%s", match_id, demo_path)
+    log.info("parser: starting match=%s", match_id)
+    demo_path: str | None = None
+    try:
+        demo_path = await _stage_demo(match_id)
+    except Exception as e:
+        log.exception("parser: fetch from S3 failed for match=%s", match_id)
+        async with async_session_maker() as db:
+            await mark_failed(db, match_id, f"fetch failed: {e}")
+        return
+
     try:
         # awpy is sync; offload to a thread so the event loop can still
         # poll for shutdown signals while parsing.
@@ -86,11 +114,21 @@ async def process_match(match_id: int, demo_path: str) -> None:
         async with async_session_maker() as db:
             await mark_failed(db, match_id, f"parse failed: {e}")
         return
+    finally:
+        if demo_path is not None:
+            try:
+                os.unlink(demo_path)
+            except OSError:
+                pass
 
     try:
         rounds = compute_round_meta(parsed)
         num_rounds = len(rounds)
         rosters = build_team_rosters(parsed)
+        # demoparser2's player_blind event has neither round_num nor
+        # is_teammate. Backfill both now that we have rounds + rosters, so
+        # both stat computation and flash persistence see correct values.
+        parsed.flashes = enrich_flashes(parsed.flashes, parsed.rounds, rosters)
 
         mvp_per_round = {r.round_number: r.mvp_steam_id for r in rounds if r.mvp_steam_id}
         opening_killer = {r.round_number: r.opening_kill_steam_id for r in rounds}
@@ -123,6 +161,14 @@ async def process_match(match_id: int, demo_path: str) -> None:
             friend_steam_ids=friend_ids,
         )
 
+        # Player sides come from the first-round roster (before any halftime
+        # swap). The MatchDetail UI uses side_start to label win/loss for each
+        # friend's perspective.
+        side_per_player: dict[int, str] = {}
+        if rosters:
+            first_round = min(rosters.keys())
+            side_per_player = dict(rosters[first_round])
+
         async with async_session_maker() as db:
             await persist_match(
                 db,
@@ -132,6 +178,7 @@ async def process_match(match_id: int, demo_path: str) -> None:
                 counting_stats=stats,
                 num_rounds=num_rounds,
                 highlights=highlights,
+                side_per_player=side_per_player,
             )
             await mark_complete(db, match_id)
         log.info(
@@ -162,21 +209,20 @@ async def main() -> None:
 
     log.info("parser-worker starting (poll interval %ds)", POLL_INTERVAL_SECONDS)
     while not stop_event.is_set():
-        claimed: tuple[int, str] | None = None
+        match_id: int | None = None
         try:
             async with async_session_maker() as db:
-                claimed = await claim_one_match(db)
+                match_id = await claim_one_match(db)
         except Exception:
             log.exception("parser-worker: claim raised; sleeping before retry")
             await _sleep_or_stop(stop_event, POLL_INTERVAL_SECONDS)
             continue
 
-        if claimed is None:
+        if match_id is None:
             await _sleep_or_stop(stop_event, POLL_INTERVAL_SECONDS)
             continue
 
-        match_id, demo_path = claimed
-        await process_match(match_id, demo_path)
+        await process_match(match_id)
 
     log.info("parser-worker exiting")
 

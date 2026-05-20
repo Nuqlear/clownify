@@ -16,17 +16,22 @@ class Match(Base):
     # Steam-issued match ID (uint64 in protocol; fits in BIGINT)
     steam_match_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
+    # CS share code as seen during ingest. Lets admin re-trigger gc-bridge
+    # (for a fresh demo URL) on skipped matches that never got downloaded.
+    share_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # premier / competitive / wingman / unknown — whatever gc-bridge reported.
+    match_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
     map: Mapped[str] = mapped_column(String(32), nullable=False)
     played_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     final_score_t: Mapped[int | None] = mapped_column(Integer, nullable=True)
     final_score_ct: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Filesystem paths to the archived demo
-    demo_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    demo_path_compressed: Mapped[str | None] = mapped_column(String(512), nullable=True)
-
     # Lifecycle status. See specs/match-ingest and match-analysis for valid values.
+    # download_status: pending | requested | complete | failed | skipped
+    # analysis_status: pending | running | complete | failed | skipped
     download_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
     analysis_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
     download_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

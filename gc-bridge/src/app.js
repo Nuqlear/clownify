@@ -33,6 +33,38 @@ export function createApp({ gc, log }) {
     res.json(gc.status());
   });
 
+  app.post("/match-info-raw", async (req, res) => {
+    // Diagnostic endpoint: returns the GC's full Match object so we can
+    // inspect protocol changes (e.g. where the map name lives after a
+    // CS2 patch reshapes the schema).
+    if (gc == null) {
+      return res.status(503).json({ error: "no-login mode" });
+    }
+    const shareCode = (req.body || {}).share_code;
+    if (typeof shareCode !== "string" || shareCode.length === 0) {
+      return res.status(400).json({ error: "share_code required" });
+    }
+    try {
+      const match = await gc.getMatch(shareCode);
+      // JSON.stringify can't serialize bigint or Long-style objects natively;
+      // coerce them to strings so the response is inspectable.
+      return res.json(
+        JSON.parse(
+          JSON.stringify(match, (k, v) => {
+            if (typeof v === "bigint") return v.toString();
+            if (v && typeof v === "object" && "low" in v && "high" in v && Object.keys(v).length <= 3) {
+              return { __long: true, low: v.low, high: v.high };
+            }
+            return v;
+          }),
+        ),
+      );
+    } catch (err) {
+      log.error({ err: err.message, shareCode }, "match-info-raw failed");
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post("/match-info", async (req, res) => {
     if (gc == null) {
       return res.status(503).json({ error: "no-login mode: Steam bot credentials not configured" });

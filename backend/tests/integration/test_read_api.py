@@ -88,7 +88,7 @@ async def seeded(clean_db) -> AsyncIterator[None]:
             duration_seconds=2400,
             final_score_t=13,
             final_score_ct=9,
-            demo_path="/var/lib/clownify/demos/match1.dem",
+
             download_status="complete",
             analysis_status="complete",
         ))
@@ -166,7 +166,9 @@ async def seeded(clean_db) -> AsyncIterator[None]:
                 x=100.0, y=200.0, z=50.0, yaw=0.0, pitch=0.0,
             ))
 
-        # Match 2 — older, A + C, A lost. No stats yet (analysis pending).
+        # Match 2 — older, A + C, A lost. Marked complete so it surfaces in
+        # the feed; per-player stats intentionally absent to verify the feed
+        # still renders without them.
         db.add(Match(
             steam_match_id=match2_id,
             map="de_dust2",
@@ -174,9 +176,9 @@ async def seeded(clean_db) -> AsyncIterator[None]:
             duration_seconds=2100,
             final_score_t=8,
             final_score_ct=13,
-            demo_path=None,
+
             download_status="complete",
-            analysis_status="pending",
+            analysis_status="complete",
         ))
         await db.commit()
 
@@ -244,7 +246,8 @@ async def test_feed_highlight_teasers_top_2(seeded, client) -> None:
     assert mirage["highlight_count"] == 3  # 3 stored in DB
     # Highest-significance first.
     assert mirage["highlights"][0]["type"] == "multi_3k"
-    assert mirage["highlights"][0]["steam_deep_link"].startswith("steam://rungameid/730//")
+    # steam:// deep links are disabled post-S3 migration.
+    assert mirage["highlights"][0]["steam_deep_link"] is None
 
 
 @pytest.mark.asyncio
@@ -274,8 +277,8 @@ async def test_match_detail_full_payload(seeded, client) -> None:
     assert len(data["kills"]) == 2
     assert len(data["grenades"]) == 1
     assert len(data["highlights"]) == 3
-    # Highlights carry deep-link URIs.
-    assert data["highlights"][0]["steam_deep_link"].startswith("steam://rungameid/730//")
+    # steam:// deep links are disabled post-S3 migration.
+    assert data["highlights"][0]["steam_deep_link"] is None
 
 
 @pytest.mark.asyncio
@@ -392,6 +395,31 @@ async def test_leaderboard_map_filter(seeded, client) -> None:
     # A and B played mirage. C didn't.
     ids = {r["steam_id"] for r in rows}
     assert ids == {str(FRIEND_A), str(FRIEND_B)}
+
+
+@pytest.mark.asyncio
+async def test_leaderboard_map_filter_bare_slug(seeded, client) -> None:
+    """The UI sends bare slugs ('mirage'); awpy stores the de_-prefixed form
+    ('de_mirage'). The filter must accept either case-insensitively."""
+    resp = await client.get("/api/leaderboard?min_matches=1&map=mirage")
+    assert resp.status_code == 200
+    rows = resp.json()["rows"]
+    ids = {r["steam_id"] for r in rows}
+    # Same set as the de_-prefixed query above.
+    assert ids == {str(FRIEND_A), str(FRIEND_B)}
+
+
+@pytest.mark.asyncio
+async def test_leaderboard_friends_filter(seeded, client) -> None:
+    """`?friends=` restricts the ranking to the provided SteamID64 subset."""
+    resp = await client.get(
+        f"/api/leaderboard?min_matches=1&friends={FRIEND_A},{FRIEND_B}"
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    ids = {r["steam_id"] for r in data["rows"]}
+    assert ids == {str(FRIEND_A), str(FRIEND_B)}
+    assert data["friends"] == [str(FRIEND_A), str(FRIEND_B)]
 
 
 @pytest.mark.asyncio

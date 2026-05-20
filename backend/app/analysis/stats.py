@@ -302,7 +302,10 @@ def _is_knife(weapon: Any) -> bool:
 
 
 def _pick_dmg_col(df: Any) -> str | None:
-    for name in ("dmg_health", "damage", "hp_damage"):
+    # Prefer HP-clamped damage so ADR / damage_dealt match HLTV / scoreboard
+    # (raw `dmg_health` overshoots by 4×+ on AWP headshots). See persistence
+    # `_insert_damages` for the full explanation.
+    for name in ("dmg_health_real", "dmg_health", "damage", "hp_damage"):
         if name in df.columns:
             return name
     return None

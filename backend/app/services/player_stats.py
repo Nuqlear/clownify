@@ -36,7 +36,6 @@ from app.schemas.players import (
     SynergyRow,
     TrendPoint,
 )
-from app.services.highlights import build_play_demo_uri
 
 
 RECENT_MATCHES_LIMIT = 25
@@ -427,7 +426,6 @@ async def _player_recent_highlights(
             HighlightCandidate,
             Match.map,
             Match.played_at,
-            Match.demo_path,
         )
         .join(Match, Match.steam_match_id == HighlightCandidate.match_id)
         .where(*conditions)
@@ -447,9 +445,10 @@ async def _player_recent_highlights(
             tick_end=h.tick_end,
             description=h.description,
             significance_score=h.significance_score,
-            steam_deep_link=build_play_demo_uri(demo_path, h.tick_start) if demo_path else None,
+            # See note in feed.py: steam:// deep link disabled post-S3 migration.
+            steam_deep_link=None,
         )
-        for h, map_, played_at, demo_path in rows
+        for h, map_, played_at in rows
     ]
 
 
@@ -597,10 +596,12 @@ async def get_leaderboard(
     metric: LeaderboardMetric,
     since: datetime | None,
     until: datetime | None,
-    map_filter: str | None,
+    map_filter: list[str] | str | None,
     min_matches: int,
+    friend_ids: list[int] | None = None,
 ) -> LeaderboardResponse:
     metric_expr = _leaderboard_metric_expr(metric)
+    win_expr = _win_expr()
 
     conditions: list[ColumnElement[bool]] = [Player.is_friend.is_(True)]
     if since is not None:
@@ -608,7 +609,30 @@ async def get_leaderboard(
     if until is not None:
         conditions.append(Match.played_at < until)
     if map_filter:
-        conditions.append(Match.map == map_filter)
+        # awpy stores map_name with the 'de_' prefix; the UI sends bare slugs.
+        # Accept either form, case-insensitively, and a single string or a
+        # list (for multi-select filters).
+        slugs = [map_filter] if isinstance(map_filter, str) else list(map_filter)
+        accepted: list[str] = []
+        for s in slugs:
+            if not s:
+                continue
+            norm = s.lower().removeprefix("de_")
+            accepted.append(norm)
+            accepted.append(f"de_{norm}")
+        if accepted:
+            conditions.append(func.lower(Match.map).in_(accepted))
+    if friend_ids:
+        conditions.append(Player.steam_id.in_(friend_ids))
+
+    # Strip stat expressions reused by the unified Players page. Wins/decided
+    # are window-scoped just like the metric.
+    wins_sum = func.sum(case((win_expr == 1, 1), else_=0))
+    losses_sum = func.sum(case((win_expr == 0, 1), else_=0))
+    win_pct_expr = case(
+        ((wins_sum + losses_sum) > 0, wins_sum * 100.0 / (wins_sum + losses_sum)),
+        else_=None,
+    )
 
     stmt = (
         select(
@@ -618,6 +642,13 @@ async def get_leaderboard(
             Player.avatar_url,
             func.count(func.distinct(Match.steam_match_id)).label("matches_played"),
             metric_expr.label("metric_value"),
+            func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
+            func.avg(MatchPlayerStats.kd_ratio).label("kd_ratio"),
+            func.avg(MatchPlayerStats.adr).label("adr"),
+            func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
+            func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),
+            win_pct_expr.label("win_percent"),
+            func.max(Match.played_at).label("last_match_played_at"),
         )
         .select_from(Player)
         .outerjoin(MatchPlayer, MatchPlayer.steam_id == Player.steam_id)
@@ -642,15 +673,29 @@ async def get_leaderboard(
             avatar_url=r.avatar_url,
             matches_played=int(r.matches_played or 0),
             metric_value=float(r.metric_value) if r.metric_value is not None else None,
+            rating_hltv=float(r.rating_hltv) if r.rating_hltv is not None else None,
+            kd_ratio=float(r.kd_ratio) if r.kd_ratio is not None else None,
+            adr=float(r.adr) if r.adr is not None else None,
+            kast_percent=float(r.kast_percent) if r.kast_percent is not None else None,
+            headshot_percent=float(r.headshot_percent) if r.headshot_percent is not None else None,
+            win_percent=float(r.win_percent) if r.win_percent is not None else None,
+            last_match_played_at=r.last_match_played_at,
         )
         for i, r in enumerate(rows)
     ]
+    if isinstance(map_filter, str):
+        echoed_maps: list[str] | None = [map_filter]
+    elif map_filter:
+        echoed_maps = list(map_filter)
+    else:
+        echoed_maps = None
     return LeaderboardResponse(
         metric=metric,
         since=since,
         until=until,
-        map=map_filter,
+        maps=echoed_maps,
         min_matches=min_matches,
+        friends=[str(s) for s in friend_ids] if friend_ids else None,
         rows=leaderboard_rows,
     )
 

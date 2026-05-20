@@ -261,10 +261,15 @@ def _iter_round_groups(df: Any) -> Any:
 
 
 def _dmg_col(df: Any) -> Any:
-    """Polars column expression for the damage amount, handling renames."""
+    """Polars column expression for the damage amount, handling renames.
+
+    Prefer ``dmg_health_real`` (HP-clamped, what shows on the scoreboard)
+    over ``dmg_health`` (raw weapon damage, uncapped). See persistence
+    `_insert_damages` for the full explanation.
+    """
     import polars as pl
 
-    for name in ("dmg_health", "damage", "hp_damage"):
+    for name in ("dmg_health_real", "dmg_health", "damage", "hp_damage"):
         if name in df.columns:
             return pl.col(name)
     return pl.lit(0)

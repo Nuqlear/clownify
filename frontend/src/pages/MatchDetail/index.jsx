@@ -20,13 +20,17 @@ import { Avatar } from "../../components/ui/Avatar.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
 import { Icon } from "../../components/ui/Icon.jsx";
+import { MapIcon } from "../../components/ui/MapIcon.jsx";
+import { WeaponIcon } from "../../components/ui/WeaponIcon.jsx";
 import { fmtNumber, fmtRelativeTime } from "../../lib/format.js";
+import { mapMeta } from "../../lib/maps.js";
+import { computeTeamScores } from "../../lib/teams.js";
 
+const Scoreboard = lazy(() =>
+  import("./Scoreboard.jsx").then((m) => ({ default: m.Scoreboard })),
+);
 const Highlights = lazy(() =>
   import("./Highlights.jsx").then((m) => ({ default: m.Highlights })),
-);
-const Timeline = lazy(() =>
-  import("./Timeline.jsx").then((m) => ({ default: m.Timeline })),
 );
 const MapTab = lazy(() => import("./Map.jsx").then((m) => ({ default: m.MapTab })));
 const Rounds = lazy(() =>
@@ -34,14 +38,17 @@ const Rounds = lazy(() =>
 );
 const Kills = lazy(() => import("./Kills.jsx").then((m) => ({ default: m.Kills })));
 const Nades = lazy(() => import("./Nades.jsx").then((m) => ({ default: m.Nades })));
+const Head = lazy(() => import("./Head.jsx").then((m) => ({ default: m.Head })));
 
 const TABS = [
+  { to: "scoreboard", icon: "list",      label: "scoreboard" },
   { to: "highlights", icon: "bolt",      label: "highlights" },
-  { to: "timeline",   icon: "calendar",  label: "timeline" },
   { to: "map",        icon: "map",       label: "map" },
-  { to: "rounds",     icon: "rounds",    label: "rounds" },
+  { to: "head",       icon: "users",     label: "head-to-head" },
   { to: "kills",      icon: "crosshair", label: "kills" },
-  { to: "nades",      icon: "bolt",      label: "nades" },
+  { to: "nades",      weapon: "hegrenade", label: "nades" },
+  // /rounds route is still wired (Routes block) so deep links resolve, but
+  // it's no longer in the tab strip.
 ];
 
 export function MatchDetail() {
@@ -74,13 +81,15 @@ export function MatchDetail() {
 
       <Suspense fallback={<Loading label="loading tab…" />}>
         <Routes>
-          <Route index element={<Highlights match={data} />} />
+          <Route index element={<Scoreboard match={data} />} />
+          <Route path="scoreboard" element={<Scoreboard match={data} />} />
           <Route path="highlights" element={<Highlights match={data} />} />
-          <Route path="timeline" element={<Timeline match={data} />} />
           <Route path="map" element={<MapTab match={data} />} />
           <Route path="rounds" element={<Rounds match={data} />} />
+          <Route path="timeline" element={<Rounds match={data} />} />
           <Route path="kills" element={<Kills match={data} />} />
           <Route path="nades" element={<Nades match={data} />} />
+          <Route path="head" element={<Head match={data} />} />
         </Routes>
       </Suspense>
     </div>
@@ -88,10 +97,11 @@ export function MatchDetail() {
 }
 
 function Header({ match, friendsInMatch }) {
-  // Outcome from the perspective of the first friend in the match. Friends on
-  // the same team see the same outcome; if they're split (rare), the
-  // first-friend POV is good enough for the headline.
-  const outcome = deriveOutcome(match, friendsInMatch[0]);
+  // Team-identity scores: walk the rounds list accounting for halftime + OT
+  // side swaps, so we display "13-7" the way the in-game scoreboard does —
+  // not "11-9" as you'd get from summing T-side and CT-side rounds.
+  const teams = computeTeamScores(match.rounds, match.players);
+  const outcome = deriveOutcomeFromTeams(teams, friendsInMatch[0]);
 
   return (
     <div
@@ -135,26 +145,42 @@ function Header({ match, friendsInMatch }) {
         </div>
 
         <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
-          <ScoreNum value={match.final_score_t} accent={outcome?.side === "T" && outcome?.tone === "win"} loss={outcome?.side === "T" && outcome?.tone === "loss"} />
-          <span style={{ fontSize: 28, color: "var(--fg-3)" }}>—</span>
-          <ScoreNum value={match.final_score_ct} accent={outcome?.side === "CT" && outcome?.tone === "win"} loss={outcome?.side === "CT" && outcome?.tone === "loss"} />
+          <ScoreNum value={teams.teamT.score} color={teams.teamT.color} />
+          <span style={{ fontSize: 48, color: "var(--fg-muted)", fontFamily: "var(--font-mono)", lineHeight: 1 }}>-</span>
+          <ScoreNum value={teams.teamCt.score} color={teams.teamCt.color} />
         </div>
       </div>
 
       {friendsInMatch.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 10,
-              color: "var(--fg-3)",
-              textTransform: "uppercase",
-              letterSpacing: "0.08em",
-              whiteSpace: "nowrap",
-            }}
-          >
-            your squad
-          </span>
+          {(() => {
+            // Show which side the squad started on. Friends on opposite sides
+            // (rare, but possible in mixed lobbies) collapse to "—" since
+            // there's no single answer.
+            const startSides = new Set(friendsInMatch.map((p) => p.side_start).filter(Boolean));
+            const start = startSides.size === 1 ? [...startSides][0] : null;
+            const color = start === "T" ? "var(--orange-400)" : start === "CT" ? "var(--info)" : "var(--fg-3)";
+            return (
+              <span
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 10,
+                  color: "var(--fg-3)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                your squad
+                {start && (
+                  <>
+                    {" · started "}
+                    <span style={{ color }}>{start}</span>
+                  </>
+                )}
+              </span>
+            );
+          })()}
           <div style={{ display: "flex", gap: 4 }}>
             {friendsInMatch.map((p) => (
               <Link
@@ -186,46 +212,18 @@ function Header({ match, friendsInMatch }) {
 }
 
 function MapTile({ map }) {
+  const meta = mapMeta(map);
   return (
-    <div
-      style={{
-        width: 120,
-        height: 90,
-        borderRadius: "var(--radius-md)",
-        background: "linear-gradient(135deg, #2a2a33, #17171d)",
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "flex-end",
-        padding: 12,
-      }}
-    >
-      <span
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 9,
-          color: "var(--fg-3)",
-          textTransform: "uppercase",
-          letterSpacing: "0.08em",
-        }}
-      >
-        map
-      </span>
-      <span
-        style={{
-          fontSize: 20,
-          fontWeight: 600,
-          color: "var(--fg-0)",
-          marginTop: 2,
-        }}
-      >
-        {map ?? "—"}
-      </span>
-    </div>
+    <MapIcon
+      map={map}
+      size={88}
+      title={meta.label}
+      style={{ display: "block" }}
+    />
   );
 }
 
-function ScoreNum({ value, accent, loss }) {
-  const color = accent ? "var(--positive)" : loss ? "var(--negative)" : "var(--fg-0)";
+function ScoreNum({ value, color }) {
   return (
     <span
       style={{
@@ -263,9 +261,11 @@ function TabStrip({ base, onBase, highlightCount }) {
             key={t.to}
             to={`${base}/${t.to}`}
             icon={t.icon}
+            weapon={t.weapon}
             label={label}
-            // Treat /match/:id (no sub-path) as the Highlights tab.
-            forceActive={t.to === "highlights" && onBase}
+            // /match/:id with no sub-path renders <Scoreboard /> (see Routes
+            // below), so the active underline should land on Scoreboard too.
+            forceActive={t.to === "scoreboard" && onBase}
           />
         );
       })}
@@ -273,7 +273,7 @@ function TabStrip({ base, onBase, highlightCount }) {
   );
 }
 
-function TabLink({ to, icon, label, forceActive }) {
+function TabLink({ to, icon, weapon, label, forceActive }) {
   return (
     <NavLink
       to={to}
@@ -297,19 +297,18 @@ function TabLink({ to, icon, label, forceActive }) {
         };
       }}
     >
-      <Icon name={icon} size={13} />
+      {weapon ? <WeaponIcon weapon={weapon} size={14} /> : <Icon name={icon} size={13} />}
       <span>{label}</span>
     </NavLink>
   );
 }
 
-function deriveOutcome(match, friend) {
-  if (!friend || match.final_score_t == null || match.final_score_ct == null) return null;
+function deriveOutcomeFromTeams(teams, friend) {
+  if (!friend) return null;
   const side = friend.side_start;
   if (side !== "T" && side !== "CT") return null;
-  const mine = side === "T" ? match.final_score_t : match.final_score_ct;
-  const opp = side === "T" ? match.final_score_ct : match.final_score_t;
-  if (mine == null || opp == null) return null;
+  const mine = side === "T" ? teams.teamT.score : teams.teamCt.score;
+  const opp  = side === "T" ? teams.teamCt.score : teams.teamT.score;
   if (mine > opp) return { tone: "win", label: "win", side };
   if (mine < opp) return { tone: "loss", label: "loss", side };
   return { tone: "draw", label: "draw", side };

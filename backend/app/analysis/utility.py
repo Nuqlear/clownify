@@ -142,7 +142,8 @@ def _ensure(stats: dict[int, PlayerStats], steam_id: int) -> PlayerStats:
 
 
 def _pick_dmg_col(df: Any) -> str | None:
-    for name in ("dmg_health", "damage", "hp_damage"):
+    # Prefer HP-clamped damage (`dmg_health_real`); see persistence for why.
+    for name in ("dmg_health_real", "dmg_health", "damage", "hp_damage"):
         if name in df.columns:
             return name
     return None

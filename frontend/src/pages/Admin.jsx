@@ -2,7 +2,7 @@
 // Mirrors the design kit's Admin.jsx chrome (Cards + section labels +
 // kv strips) while keeping every existing data hook from queries.js.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   useAdminPlayers,
   useAdminStatus,
@@ -10,10 +10,12 @@ import {
   useAddPlayer,
   usePatchPlayer,
   usePatchConfig,
-  useStartBackfill,
-  useBackfillJobs,
   useReparseAll,
   useCancelReparses,
+  useAdminMatches,
+  useParseMatch,
+  useDeleteMatch,
+  useTriggerIngestNow,
 } from "../api/queries.js";
 import { Card, CardLabel } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
@@ -52,12 +54,10 @@ export function Admin() {
 
       <PlayersPanel />
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-        <StatusPanel />
-        <BackfillPanel />
-      </div>
+      <StatusPanel />
 
       <PerFriendPollPanel />
+      <MatchesPanel />
       <ReparsePanel />
     </div>
   );
@@ -67,8 +67,27 @@ export function Admin() {
 // Players
 // ─────────────────────────────────────────────────────────────────────────
 
+const PLAYERS_PAGE_SIZE = 25;
+
 function PlayersPanel() {
-  const players = useAdminPlayers();
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [page, setPage] = useState(0);
+
+  // Debounce search input so we don't hammer the backend with every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQ(searchInput);
+      setPage(0);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const players = useAdminPlayers({
+    q: debouncedQ,
+    limit: PLAYERS_PAGE_SIZE,
+    offset: page * PLAYERS_PAGE_SIZE,
+  });
   const add = useAddPlayer();
   const patch = usePatchPlayer();
   const [steamIdInput, setSteamIdInput] = useState("");
@@ -78,11 +97,37 @@ function PlayersPanel() {
   if (players.isLoading) return <Loading label="loading players…" />;
   if (players.isError) return <ErrorBox error={players.error} />;
 
+  const total = players.data?.total ?? 0;
+  const items = players.data?.items ?? [];
+  const totalPages = Math.max(1, Math.ceil(total / PLAYERS_PAGE_SIZE));
+
   return (
     <Card padded={false}>
       <SectionLabel
         title="registered players"
-        right={`${players.data.length} on allow-list · ${players.data.filter((p) => p.is_active).length} active`}
+        right={
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="search name / steamid"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius-xs)",
+                color: "var(--fg-1)",
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                padding: "4px 10px",
+                width: 220,
+                outline: "none",
+              }}
+            />
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
+              {total} match{total === 1 ? "" : "es"}
+            </span>
+          </div>
+        }
       />
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
@@ -108,9 +153,9 @@ function PlayersPanel() {
           </tr>
         </thead>
         <tbody>
-          {players.data.map((p, i) => {
+          {items.map((p, i) => {
             const draft = editing[p.steam_id] ?? {};
-            const last = i === players.data.length - 1;
+            const last = i === items.length - 1;
             const bb = last ? "none" : "1px solid var(--border)";
             return (
               <tr key={p.steam_id}>
@@ -185,6 +230,48 @@ function PlayersPanel() {
           })}
         </tbody>
       </table>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "10px 14px",
+          borderTop: "1px solid var(--border)",
+          fontFamily: "var(--font-mono)",
+          fontSize: 11,
+          color: "var(--fg-3)",
+        }}
+      >
+        <span>
+          {total === 0
+            ? "no players"
+            : `${page * PLAYERS_PAGE_SIZE + 1}–${Math.min(
+                (page + 1) * PLAYERS_PAGE_SIZE,
+                total
+              )} of ${total}`}
+        </span>
+        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPage(Math.max(0, page - 1))}
+            disabled={page === 0}
+          >
+            prev
+          </Button>
+          <span>
+            page {page + 1} / {totalPages}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPage(Math.min(totalPages - 1, page + 1))}
+            disabled={page >= totalPages - 1}
+          >
+            next
+          </Button>
+        </div>
+      </div>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -266,6 +353,7 @@ function StatusPanel() {
   const status = useAdminStatus();
   const config = useAdminConfig();
   const patchConfig = usePatchConfig();
+  const trigger = useTriggerIngestNow();
   const [interval, setInterval] = useState("");
 
   if (status.isLoading || config.isLoading) return <Loading label="loading status…" />;
@@ -292,6 +380,33 @@ function StatusPanel() {
             value={s.last_poll_at ? fmtDateTime(s.last_poll_at) : "—"}
             mute
           />
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => trigger.mutate()}
+            disabled={trigger.isPending}
+          >
+            poll now
+          </Button>
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              color: trigger.isSuccess
+                ? "var(--positive)"
+                : trigger.isError
+                ? "var(--negative)"
+                : "var(--fg-3)",
+            }}
+          >
+            {trigger.isSuccess
+              ? "woken — next tick imminent"
+              : trigger.isError
+              ? trigger.error?.message ?? "failed"
+              : "skip the interval and run a tick now"}
+          </span>
         </div>
         <form
           onSubmit={async (e) => {
@@ -332,175 +447,31 @@ function StatusPanel() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Backfill
-// ─────────────────────────────────────────────────────────────────────────
-
-function BackfillPanel() {
-  const players = useAdminPlayers();
-  const start = useStartBackfill();
-  const jobs = useBackfillJobs();
-  const [selected, setSelected] = useState([]);
-  const [days, setDays] = useState(14);
-
-  const friends = players.data?.filter((p) => p.is_friend) ?? [];
-
-  return (
-    <Card>
-      <CardLabel>manual backfill</CardLabel>
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <div>
-          <Eyebrow>backfill for</Eyebrow>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
-            {friends.map((f) => {
-              const on = selected.includes(f.steam_id);
-              return (
-                <button
-                  key={f.steam_id}
-                  type="button"
-                  onClick={() =>
-                    setSelected(on ? selected.filter((s) => s !== f.steam_id) : [...selected, f.steam_id])
-                  }
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                    padding: "5px 10px 5px 6px",
-                    background: on ? "var(--accent)" : "var(--surface-2)",
-                    border: "1px solid " + (on ? "var(--accent)" : "var(--border)"),
-                    borderRadius: "var(--radius-pill)",
-                    color: on ? "var(--on-accent)" : "var(--fg-1)",
-                    fontFamily: "var(--font-sans)",
-                    fontSize: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  <Avatar player={f} size={18} />
-                  {displayName(f)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <Eyebrow>window</Eyebrow>
-          <select
-            value={String(days)}
-            onChange={(e) => setDays(Number(e.target.value))}
-            style={{
-              appearance: "none",
-              WebkitAppearance: "none",
-              background: "var(--surface-2)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius-xs)",
-              color: "var(--fg-1)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 12,
-              padding: "6px 10px",
-              cursor: "pointer",
-              outline: "none",
-              width: 200,
-            }}
-          >
-            <option value="7">last 7 days</option>
-            <option value="14">last 14 days</option>
-            <option value="30">last 30 days</option>
-          </select>
-        </label>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() =>
-              start.mutate({
-                friends: selected.map((s) => Number(s)),
-                days,
-              })
-            }
-            disabled={selected.length === 0 || start.isPending}
-          >
-            backfill now
-          </Button>
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--fg-3)",
-            }}
-          >
-            valve keeps demos ~8 days; older backfill yields metadata only
-          </span>
-        </div>
-
-        {start.isError && (
-          <div
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--negative)",
-            }}
-          >
-            {start.error?.message ?? "backfill failed"}
-          </div>
-        )}
-
-        {jobs.data?.length > 0 && (
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-            <Eyebrow>recent jobs</Eyebrow>
-            <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
-              <tbody>
-                {jobs.data.slice(0, 5).map((j) => (
-                  <tr key={j.id}>
-                    <td
-                      style={{
-                        padding: "4px 0",
-                        fontFamily: "var(--font-mono)",
-                        fontSize: 11,
-                        color: "var(--fg-3)",
-                      }}
-                    >
-                      {j.id.slice(0, 8)}
-                    </td>
-                    <td
-                      style={{
-                        padding: "4px 8px",
-                        fontFamily: "var(--font-mono)",
-                        fontSize: 11,
-                        color: "var(--fg-2)",
-                      }}
-                    >
-                      {fmtRelativeTime(j.started_at)}
-                    </td>
-                    <td
-                      style={{
-                        padding: "4px 0",
-                        fontFamily: "var(--font-mono)",
-                        fontSize: 11,
-                        color: j.finished_at ? "var(--positive)" : "var(--warning)",
-                      }}
-                    >
-                      {j.finished_at ? "done" : "running"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </Card>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────────────────
 // Per-friend last poll
 // ─────────────────────────────────────────────────────────────────────────
 
+const FRIEND_POLL_INITIAL = 20;
+
 function PerFriendPollPanel() {
   const status = useAdminStatus();
+  const [showAll, setShowAll] = useState(false);
   if (status.isLoading) return null;
   if (status.isError) return null;
   const s = status.data;
   if (!s.friends?.length) return null;
+
+  // Sort most-recently-polled first; never-polled go to the bottom. This
+  // keeps the rows that need attention visible without expanding.
+  const sorted = [...s.friends].sort((a, b) => {
+    if (a.last_tick_at && b.last_tick_at) {
+      return new Date(b.last_tick_at) - new Date(a.last_tick_at);
+    }
+    if (a.last_tick_at) return -1;
+    if (b.last_tick_at) return 1;
+    return 0;
+  });
+  const visible = showAll ? sorted : sorted.slice(0, FRIEND_POLL_INITIAL);
+  const hiddenCount = sorted.length - visible.length;
 
   return (
     <Card padded={false}>
@@ -529,8 +500,8 @@ function PerFriendPollPanel() {
           </tr>
         </thead>
         <tbody>
-          {s.friends.map((f, i) => {
-            const last = i === s.friends.length - 1;
+          {visible.map((f, i) => {
+            const last = i === visible.length - 1 && hiddenCount === 0;
             const bb = last ? "none" : "1px solid var(--border)";
             return (
               <tr key={f.steam_id}>
@@ -554,7 +525,291 @@ function PerFriendPollPanel() {
           })}
         </tbody>
       </table>
+      {hiddenCount > 0 && (
+        <div style={{ padding: "10px 14px", borderTop: "1px solid var(--border)" }}>
+          <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>
+            show all ({sorted.length})
+          </Button>
+        </div>
+      )}
+      {showAll && sorted.length > FRIEND_POLL_INITIAL && (
+        <div style={{ padding: "10px 14px", borderTop: "1px solid var(--border)" }}>
+          <Button variant="ghost" size="sm" onClick={() => setShowAll(false)}>
+            collapse
+          </Button>
+        </div>
+      )}
     </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Matches (per-row parse / delete)
+// ─────────────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 25;
+
+function MatchesPanel() {
+  const [downloadFilter, setDownloadFilter] = useState("");
+  const [analysisFilter, setAnalysisFilter] = useState("");
+  const [page, setPage] = useState(0);
+  const matches = useAdminMatches({
+    download_status: downloadFilter,
+    analysis_status: analysisFilter,
+    limit: PAGE_SIZE,
+    offset: page * PAGE_SIZE,
+  });
+  const parse = useParseMatch();
+  const del = useDeleteMatch();
+  const total = matches.data?.total ?? 0;
+  const items = matches.data?.items ?? [];
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  return (
+    <Card padded={false}>
+      <SectionLabel
+        title="matches"
+        right={
+          <div style={{ display: "flex", gap: 6 }}>
+            <FilterSelect
+              label="download"
+              value={downloadFilter}
+              onChange={setDownloadFilter}
+              options={["pending", "requested", "downloading", "complete", "failed", "skipped"]}
+            />
+            <FilterSelect
+              label="analysis"
+              value={analysisFilter}
+              onChange={setAnalysisFilter}
+              options={["pending", "running", "complete", "failed", "skipped", "cancelled"]}
+            />
+          </div>
+        }
+      />
+      {matches.isLoading ? (
+        <Loading label="loading matches…" />
+      ) : matches.isError ? (
+        <ErrorBox error={matches.error} />
+      ) : (
+        <>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+
+          <thead>
+            <tr>
+              {["share code", "type", "map", "played", "download", "analysis", "actions"].map((h, i) => (
+                <th
+                  key={h}
+                  style={{
+                    textAlign: i === 6 ? "right" : "left",
+                    padding: "8px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 10,
+                    color: "var(--fg-3)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    fontWeight: 500,
+                    borderBottom: "1px solid var(--border)",
+                  }}
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((m) => (
+              <tr key={m.match_id}>
+                <td
+                  style={{
+                    padding: "8px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    color: "var(--fg-2)",
+                    maxWidth: 220,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                  title={m.share_code || ""}
+                >
+                  {m.share_code || <em style={{ color: "var(--fg-3)" }}>(none)</em>}
+                </td>
+                <td style={{ padding: "8px 14px", fontSize: 12 }}>{m.match_type || "—"}</td>
+                <td style={{ padding: "8px 14px", fontSize: 12 }}>{m.map}</td>
+                <td
+                  style={{
+                    padding: "8px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    color: "var(--fg-2)",
+                  }}
+                >
+                  {fmtRelativeTime(m.played_at)}
+                </td>
+                <td style={{ padding: "8px 14px" }}>
+                  <StatusChip status={m.download_status} />
+                </td>
+                <td style={{ padding: "8px 14px" }}>
+                  <StatusChip status={m.analysis_status} />
+                </td>
+                <td style={{ padding: "8px 14px", textAlign: "right" }}>
+                  <div style={{ display: "inline-flex", gap: 6 }}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => parse.mutate(m.match_id)}
+                      disabled={parse.isPending}
+                    >
+                      parse
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => {
+                        if (confirm(`delete match ${m.match_id}? cascades to events/stats.`)) {
+                          del.mutate(m.match_id);
+                        }
+                      }}
+                      disabled={del.isPending}
+                    >
+                      delete
+                    </Button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {items.length === 0 && (
+              <tr>
+                <td
+                  colSpan={7}
+                  style={{
+                    padding: "16px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 12,
+                    color: "var(--fg-3)",
+                    textAlign: "center",
+                  }}
+                >
+                  no matches yet
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "10px 14px",
+            borderTop: "1px solid var(--border)",
+            fontFamily: "var(--font-mono)",
+            fontSize: 11,
+            color: "var(--fg-3)",
+          }}
+        >
+          <span>
+            {total === 0
+              ? "no matches"
+              : `${page * PAGE_SIZE + 1}–${Math.min(
+                  (page + 1) * PAGE_SIZE,
+                  total
+                )} of ${total}`}
+          </span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setPage(Math.max(0, page - 1))}
+              disabled={page === 0}
+            >
+              prev
+            </Button>
+            <span style={{ alignSelf: "center" }}>
+              page {page + 1} / {totalPages}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setPage(Math.min(totalPages - 1, page + 1))}
+              disabled={page >= totalPages - 1}
+            >
+              next
+            </Button>
+          </div>
+        </div>
+        </>
+      )}
+      {(parse.isError || del.isError) && (
+        <div
+          style={{
+            padding: "8px 14px",
+            fontFamily: "var(--font-mono)",
+            fontSize: 11,
+            color: "var(--negative)",
+          }}
+        >
+          {parse.error?.message || del.error?.message}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function FilterSelect({ label, value, onChange, options }) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      style={{
+        appearance: "none",
+        WebkitAppearance: "none",
+        background: "var(--surface-2)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--radius-xs)",
+        color: "var(--fg-1)",
+        fontFamily: "var(--font-mono)",
+        fontSize: 11,
+        padding: "4px 8px",
+        cursor: "pointer",
+      }}
+    >
+      <option value="">{label}: all</option>
+      {options.map((o) => (
+        <option key={o} value={o}>
+          {label}: {o}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function StatusChip({ status }) {
+  const color =
+    status === "complete"
+      ? "var(--positive)"
+      : status === "failed" || status === "cancelled"
+      ? "var(--negative)"
+      : status === "skipped"
+      ? "var(--fg-3)"
+      : "var(--warning)";
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        padding: "2px 8px",
+        background: "var(--surface-2)",
+        border: "1px solid " + color,
+        borderRadius: "var(--radius-pill)",
+        color,
+        fontFamily: "var(--font-mono)",
+        fontSize: 10,
+        textTransform: "uppercase",
+        letterSpacing: "0.06em",
+      }}
+    >
+      {status}
+    </span>
   );
 }
 

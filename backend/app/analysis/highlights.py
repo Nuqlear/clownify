@@ -390,7 +390,8 @@ def _detect_util_heavy_round(
     """Rounds where a friend dealt 50+ damage from grenades (HE+molotov)."""
     if parsed.damages is None:
         return []
-    dmg_col = _pick(parsed.damages, "dmg_health", "damage", "hp_damage")
+    # Prefer HP-clamped damage (dmg_health_real); see persistence._insert_damages.
+    dmg_col = _pick(parsed.damages, "dmg_health_real", "dmg_health", "damage", "hp_damage")
     if dmg_col is None:
         return []
 

@@ -1,237 +1,117 @@
 # clownify
 
-Self-hosted, Leetify-style stats and analysis dashboard for a small group of
-friends playing CS2 Premier. Ingests demos via the Steam Game Coordinator,
-parses them with awpy, and surfaces stats / highlights / map views through a
-React UI.
+Self-hosted, Leetify-style CS2 Premier stats dashboard for a small group of
+friends. Ingests demos via Steam GC + Web API, parses with awpy, surfaces
+stats / highlights / map views through a React UI.
 
-This repository is being built out under OpenSpec change
-[`bootstrap-clownify`](openspec/changes/bootstrap-clownify/). Until that change
-is archived, see `proposal.md`, `design.md`, `specs/`, and `tasks.md` in that
-directory for the source of truth on capabilities and scope.
-
-## Status
-
-Pre-alpha. Backend + frontend functional; ingest needs a real Steam bot to do
-anything. Production deployment is explicitly out of scope of the current
-change — see the proposal.
+Pre-alpha. Production deployment is out of scope of the current
+[`bootstrap-clownify`](openspec/changes/bootstrap-clownify/) change.
 
 ## Local development
 
 ### Prerequisites
 
-- Docker + Docker Compose (`docker compose` subcommand)
+- Docker + Docker Compose
 - GNU Make
-- A throwaway Steam account (free; do **not** use your main account)
+- A throwaway Steam account (free; never use your main)
 - A Steam Web API key from <https://steamcommunity.com/dev/apikey>
-- Your own SteamID64 (find yours via <https://steamid.io/>)
+- Your own SteamID64 (find via <https://steamid.io/>)
 
 ### First-time setup
 
 ```bash
-cp .env.example .env
-# Fill in ADMIN_STEAMID, STEAM_WEB_API_KEY, STEAM_BOT_*, SECRET_KEY (see below).
-
-make up          # build + start postgres + api + workers + gc-bridge + frontend
-make migrate     # apply Alembic migrations
+cp .env.example .env       # fill in ADMIN_STEAMID, STEAM_WEB_API_KEY, STEAM_BOT_*, SECRET_KEY
+make up                    # boot the stack
+make migrate               # apply migrations
 ```
 
-Open <http://localhost:5173/> for the SPA. Run `make help` for the full
-target list.
-
-### Env files (layered)
-
-Two env files are loaded in order; later wins:
-
-1. **`.env`** — shared values (secrets, API keys). Loaded by docker-compose
-   and by host-run dev.
-2. **`.env.local`** — optional per-machine overrides for host-run dev. The
-   typical contents are `DATABASE_URL`, `GC_BRIDGE_URL`, `DEMO_ARCHIVE_PATH`
-   set to localhost / project-local paths. Gitignored.
-
-Docker additionally overrides `DATABASE_URL` / `GC_BRIDGE_URL` /
-`DEMO_ARCHIVE_PATH` inline in `docker-compose.yml` so containers use service
-names + container paths regardless of what's in `.env`.
-
-### Daily workflow (Docker)
-
-```bash
-make up           # start the stack
-make logs-api     # tail api logs (also logs-ingest, logs-parser, logs-gc-bridge)
-make migrate      # apply pending migrations
-make check        # ruff + mypy + pytest in the api container
-make db           # open psql against the dev database
-make down         # stop the stack (volumes preserved)
-make clean        # stop + wipe volumes
-```
+Open <http://localhost:5173/>. Run `make help` for the full target list.
 
 ### Hot reload
 
-Both services hot-reload on file save:
+Backend (uvicorn `--reload`) and frontend (vite HMR) hot-reload on save.
+The gc-bridge sidecar has no watcher — `docker compose restart gc-bridge`
+after editing it.
 
-- **Backend** uses `uvicorn --reload`. `./backend` is bind-mounted into the
-  container; edit a `.py` file and uvicorn restarts within a second.
-- **Frontend** uses Vite HMR. `./frontend` is bind-mounted; React components
-  update in the browser without a full reload.
+Rebuild only when `pyproject.toml` / `package.json` changes:
+`docker compose build && make up`.
 
-Container restart is only needed when dependencies (`pyproject.toml` /
-`package.json`) change — rerun `docker compose build` then `make up`.
+### Optional: host venv for IDE
 
-### Host dev (postgres in docker, services on host)
-
-Useful for IDE-attached debugging or running pytest under your IDE.
+The app runs entirely in containers; this is purely for editor LSP / mypy.
 
 ```bash
-make dev-setup                # one-time: venv + npm installs
-source backend/.venv/bin/activate
-
-make dev-pg                   # postgres in docker
-make dev-migrate              # apply alembic against localhost pg
-
-# Each service in its own terminal:
-make dev-api                  # uvicorn on host, port 8000
-make dev-ingest-worker
-make dev-parser-worker
-make dev-frontend             # vite on host, port 5173
-make dev-gc-bridge            # gc-bridge on host, port 9001
-
-make dev-check                # ruff + mypy + pytest on host
+cd backend && python3.11 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
 ```
 
-### Database migrations
+### Migrations
 
 ```bash
 make migration name=add_team_table   # autogenerate
-make migrate                          # apply (docker)
-make dev-migrate                      # apply (host venv)
+make migrate                         # apply
 ```
 
-`backend/alembic/versions/0001_initial.py` is hand-written. Always **review**
-autogenerated migrations before applying — autogen misses index drops on
-standalone `Index(...)` constructors and JSONB-column indexes.
+Always **review** autogenerated revisions — autogen misses standalone
+`Index(...)` constructors and JSONB indexes.
 
-For empty (data-migration) revisions:
-`(cd backend && python -m alembic revision -m "name")`.
-
-### Resetting state
-
-```bash
-make clean       # docker compose down -v
-make up
-make migrate
-```
-
-### Generating a `SECRET_KEY`
-
-The backend refuses to start without `SECRET_KEY` set. Generate one with:
+### `SECRET_KEY`
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-### Generating the Steam bot's TOTP shared secret
+### Steam bot TOTP shared secret
 
-`STEAM_BOT_SHARED_SECRET` is the base64 TOTP seed that lets the bot compute its
-own Steam Guard codes at login, so it can authenticate unattended. There's no
-way to recover it from Valve after enrollment — you must extract it at the
-moment Steam Guard is first set up. Two viable paths:
+`STEAM_BOT_SHARED_SECRET` is the base64 TOTP seed that lets the bot compute
+Steam Guard codes unattended. You must extract it the moment Steam Guard is
+first set up — Valve never exposes it again.
 
-**Path A — [`steamguard-cli`](https://github.com/dyc3/steamguard-cli)
-(recommended).** It enrolls Steam Guard on your behalf and writes the secret to
-a local `maFile`.
+Recommended: [`steamguard-cli`](https://github.com/dyc3/steamguard-cli). Create
+a throwaway Steam account, confirm the email, then:
 
 ```bash
-# Install (macOS: brew, Arch: AUR, Ubuntu: cargo, Windows: scoop). Examples:
-brew install steamguard-cli       # macOS
-cargo install steamguard-cli      # any unix with rust
-
-# Create a throwaway Steam account first via the normal Steam signup. Confirm
-# the email but DO NOT enroll Steam Guard from the official app — let
-# steamguard-cli do it. Then:
-steamguard setup                  # walks you through enrollment
-
-# After enrollment, the secret lives in ~/.config/steamguard-cli/maFiles/
-# <account>.maFile as JSON. The `shared_secret` field is the value you want:
+steamguard setup                      # enrolls Steam Guard for you
 cat ~/.config/steamguard-cli/maFiles/*.maFile | jq -r .shared_secret
-# → AbCdEf123…== (already base64)
-
-# Paste that into STEAM_BOT_SHARED_SECRET in .env.
+# paste into STEAM_BOT_SHARED_SECRET in .env
 ```
 
-**Path B — already enrolled via the phone app.** If you already enrolled the
-throwaway account with Steam Mobile Authenticator and can't redo it:
+Already enrolled via the phone app? Rooted Android can pull `shared_secret`
+from `/data/data/com.valvesoftware.android.steam.community/files/Steamguard-*`;
+iOS without jailbreak — just create a new throwaway account.
 
-- Android (rooted): grab `/data/data/com.valvesoftware.android.steam.community/files/Steamguard-*` and read `shared_secret` from the JSON. (For most users this is too much hassle and recreating the account is faster.)
-- iOS: not extractable without jailbreak; create a new throwaway account.
+Without these creds, gc-bridge boots in no-login mode (`/health` works,
+`/match-info` returns 503) — frontend/API dev works, demo download doesn't.
 
-Once `.env` has all three of `STEAM_BOT_USERNAME` / `STEAM_BOT_PASSWORD` /
-`STEAM_BOT_SHARED_SECRET`, restart the stack — the `gc-bridge` log will show
-`logged in to Steam` followed by `connected to GC`. Until then the bridge runs
-in no-login mode (`/health` works, `/match-info` returns 503), which is fine
-for frontend / API development but blocks demo download.
+> Throwaway, not main: Valve requires a presence-spoofed CS2 client online to
+> serve match-info GC requests. The bot owns CS2 and idles. If it gets
+> community-banned you spin up a new one in five minutes.
 
-> Why the bot needs to be a real (throwaway) Steam account: Valve requires a
-> presence-spoofed CS2 client to be online to issue match-info GC requests. The
-> bot account never plays — it just owns CS2 and stays signed in. Keep it
-> separate from your main account; if it gets community-banned, you create a
-> new one in five minutes.
+## Onboarding a friend (admin)
 
-## What's a "Premier auth code"?
+Each friend whose matches we track generates a **Premier auth code** on
+Steam Support
+(<https://help.steampowered.com/en/wizard/HelpWithGame/?appid=730> →
+**Manage my authentication codes**). The code is not a password — it's a
+Valve-issued consent token that lets us read match history. The same page
+also shows their latest share code, so both onboarding fields come from
+one page without launching CS2.
 
-Each friend whose matches we want to track must generate a Premier auth code
-on Steam Support (<https://help.steampowered.com/en/wizard/HelpWithGame/?appid=730>
-→ **Manage my authentication codes**; sign in to Steam if prompted). The
-code is **not** a password and grants no ability to act on Steam — it is the
-official permission token Valve provides so a third party can read the
-friend's match history. Combined with the friend's most recent share code, it
-lets the bot walk the share-code chain to discover newer matches.
+1. Friend gives you their SteamID64 (<https://steamid.io/>).
+2. `/admin` → paste SteamID → **add player**.
+3. Friend signs in via **Sign in with Steam** on clownify.
+4. Friend opens `/onboarding` and pastes auth + share codes from the
+   Steam Support page above.
+5. Ingest worker picks them up on the next poll (~5 min).
 
-> Historical note: the auth code used to live in-game (Watch → Your Matches →
-> "Help me share matches with 3rd-party"). Valve moved it to Steam Support
-> some time after the CS2 launch; the in-game button is gone.
-
-After the admin marks a friend's SteamID in the admin panel, the friend signs
-in with Steam on the clownify site and pastes their own auth + share codes on
-their first-time onboarding screen. From that point on, the bot polls their
-match history automatically every 5 minutes (interval configurable).
-
-### Bringing on a new friend (admin)
-
-1. Friend gives you their SteamID64 (find via <https://steamid.io/>).
-2. In clownify: `/admin` → paste SteamID → **add player**.
-3. Friend signs in via the **Sign in with Steam** button on clownify.
-4. Friend goes to `/onboarding` and pastes both codes from Steam Support →
-   CS2 → **Manage my authentication codes**
-   (<https://help.steampowered.com/en/wizard/HelpWithGame/?appid=730>;
-   requires Steam sign-in). That page shows both the auth code
-   (`AAAA-BBBBB-CCCC`) and the latest share code (`CSGO-…`) — no need to
-   launch the game. The form has an in-product walkthrough; the "how do I
-   get these?" panel shows the exact click path.
-5. The ingest worker picks them up on the next poll tick. New matches show
-   up in `/` (feed) within ~5 minutes of finishing.
-
-Share codes are case-sensitive (Valve's alphabet mixes upper + lower letters).
-The onboarding form refuses anything that doesn't match the
-`CSGO-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX` shape, but it can't catch lower→upper
-typos. If polling for a friend silently produces zero matches, check the
-share code in `/admin` → per-friend last poll.
+Share codes are case-sensitive. The form validates shape but not casing — if
+polling silently returns no matches, check the share code via `/admin`.
 
 ## Repository layout
 
 ```
-backend/        FastAPI service: ingest, parse, stats, API
-  app/          Application code
-  alembic/      Database migrations
-frontend/       Vite + React SPA
-  src/          Components, pages, routing
-  public/       Static assets (including robots.txt)
-gc-bridge/      Node sidecar that talks the Steam Game Coordinator protocol
-openspec/       Spec-driven change tracking — proposals, designs, tasks
+backend/    FastAPI + alembic — api, ingest, parse, stats
+frontend/   Vite + React SPA
+gc-bridge/  Node sidecar speaking the Steam Game Coordinator protocol
+openspec/   Spec-driven change tracking
 ```
-
-## Production deployment
-
-**Out of scope** for the current `bootstrap-clownify` change. A follow-up
-change will introduce hosting (likely nginx/Caddy in front, serving the SPA
-and proxying `/api` + `/static` to the api process), observability, and backup
-concerns.

@@ -104,13 +104,13 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-                demo_path="/fake/demo.dem",
+
             )
         )
         await db.commit()
 
     # Run the actual worker function on this match.
-    await parser_worker.process_match(match_id, "/fake/demo.dem")
+    await parser_worker.process_match(match_id)
 
     # Assert: match completed, rows present.
     async with async_session_maker() as db:
@@ -187,13 +187,13 @@ async def test_reparse_is_idempotent(clean_db, monkeypatch) -> None:
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-                demo_path="/fake/demo.dem",
+
             )
         )
         await db.commit()
 
     # First parse.
-    await parser_worker.process_match(match_id, "/fake/demo.dem")
+    await parser_worker.process_match(match_id)
 
     async with async_session_maker() as db:
         first_kill_count = await db.scalar(
@@ -215,7 +215,7 @@ async def test_reparse_is_idempotent(clean_db, monkeypatch) -> None:
         await db.commit()
 
     # Second parse (re-parse).
-    await parser_worker.process_match(match_id, "/fake/demo.dem")
+    await parser_worker.process_match(match_id)
 
     async with async_session_maker() as db:
         second_kill_count = await db.scalar(
@@ -252,12 +252,12 @@ async def test_pipeline_marks_failed_on_parse_error(clean_db, monkeypatch) -> No
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-                demo_path="/fake/demo.dem",
+
             )
         )
         await db.commit()
 
-    await parser_worker.process_match(match_id, "/fake/demo.dem")
+    await parser_worker.process_match(match_id)
 
     async with async_session_maker() as db:
         match = await db.get(Match, match_id)

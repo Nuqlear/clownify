@@ -23,8 +23,14 @@ from app.ingest.resolver import poll_all_friends
 log = logging.getLogger(__name__)
 
 
-async def run_poll_loop(*, stop_event: asyncio.Event) -> None:
-    """Loop forever (until stop_event), polling every match_fetch_interval_seconds."""
+async def run_poll_loop(
+    *, stop_event: asyncio.Event, wake_event: asyncio.Event | None = None
+) -> None:
+    """Loop forever (until stop_event), polling every match_fetch_interval_seconds.
+
+    If ``wake_event`` is provided, the wait between ticks also wakes early
+    when the event is set (admin "poll now" button via Postgres NOTIFY).
+    """
     log.info("ingest poll loop starting")
     while not stop_event.is_set():
         interval = await _read_interval()
@@ -32,11 +38,33 @@ async def run_poll_loop(*, stop_event: asyncio.Event) -> None:
             await _tick()
         except Exception:
             log.exception("ingest tick raised; continuing")
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+        if not await _wait_or_wake(stop_event, wake_event, interval):
             return
-        except asyncio.TimeoutError:
-            continue
+
+
+async def _wait_or_wake(
+    stop_event: asyncio.Event,
+    wake_event: asyncio.Event | None,
+    timeout: float,
+) -> bool:
+    """Wait for the interval, or wake early on shutdown / admin trigger.
+
+    Returns True to continue looping, False to exit.
+    """
+    waiters: list[asyncio.Task[bool]] = [asyncio.create_task(stop_event.wait())]
+    if wake_event is not None:
+        waiters.append(asyncio.create_task(wake_event.wait()))
+    done, pending = await asyncio.wait(
+        waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+    )
+    for t in pending:
+        t.cancel()
+    if stop_event.is_set():
+        return False
+    if wake_event is not None and wake_event.is_set():
+        wake_event.clear()
+        log.info("ingest poll loop woken by admin trigger")
+    return True
 
 
 async def _tick() -> None:

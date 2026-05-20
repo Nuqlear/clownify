@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "clownify-app",
+      "credentials": [
+        {
+          "accessKey": "clownifydevkey",
+          "secretKey": "clownifydevsecret0123456789abcdef"
+        }
+      ],
+      "actions": ["Admin", "Read", "Write"]
+    }
+  ]
+}

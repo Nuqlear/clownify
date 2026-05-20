@@ -62,14 +62,19 @@ export function useUpdateMyCredentials() {
 
 // ---------- Feed ----------
 
-export function useFeed({ friends, limit }) {
+export function useFeed({ friends, limit, since, until }) {
   return useInfiniteQuery({
-    queryKey: ["feed", { friends, limit }],
+    queryKey: ["feed", { friends, limit, since, until }],
     queryFn: ({ pageParam }) =>
-      api.get("/api/feed", { friends, limit, before: pageParam }),
+      api.get("/api/feed", { friends, limit, since, until, before: pageParam }),
     initialPageParam: undefined,
     getNextPageParam: (lastPage) => lastPage?.next_before ?? undefined,
-    staleTime: 30_000,
+    // Match analysis can complete in the background (parser-worker re-parses,
+    // admin retriggers, ingest catches a new match). Keep the cache short so
+    // navigating back into the feed surfaces the latest numbers within a few
+    // seconds, and refetch on focus for the same reason.
+    staleTime: 5_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -80,7 +85,11 @@ export function useMatch(matchId) {
     queryKey: ["match", matchId],
     queryFn: () => api.get(`/api/match/${matchId}`),
     enabled: !!matchId,
-    staleTime: 5 * 60_000,
+    // Re-parses change every field in this payload (scores, stats, kills,
+    // grenades, highlights). Short staleTime + refetch on focus so reopening
+    // the page after a re-parse shows the new numbers.
+    staleTime: 5_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -90,6 +99,17 @@ export function useTickSnapshot(matchId, tick) {
     queryFn: () => api.get(`/api/match/${matchId}/tick/${tick}`),
     enabled: !!matchId && tick !== undefined && tick !== null,
     staleTime: Infinity,  // immutable per (match,tick)
+  });
+}
+
+// Range of tick snapshots — one fetch covers a whole highlight window for
+// the 2D replay. Backend caps the span at 2000 ticks (~30s at 64 tickrate).
+export function useTickRange(matchId, start, end, enabled = true) {
+  return useQuery({
+    queryKey: ["match-ticks", matchId, start, end],
+    queryFn: () => api.get(`/api/match/${matchId}/ticks`, { start, end }),
+    enabled: !!matchId && enabled && start != null && end != null && end >= start,
+    staleTime: Infinity,
   });
 }
 
@@ -108,28 +128,45 @@ export function usePlayerProfile(steamId, { since, until } = {}) {
     queryKey: ["player", steamId, { since, until }],
     queryFn: () => api.get(`/api/players/${steamId}`, { since, until }),
     enabled: !!steamId,
-    staleTime: 30_000,
+    staleTime: 5_000,
+    refetchOnWindowFocus: true,
+    // Keep the prior payload visible during refetch so changing the date
+    // range doesn't unmount the whole profile while the new fetch is in
+    // flight.
+    placeholderData: (prev) => prev,
   });
 }
 
 // ---------- Leaderboard ----------
 
-export function useLeaderboard({ metric, since, until, map, min_matches }) {
+export function useLeaderboard({ metric, since, until, map, min_matches, friends }) {
   return useQuery({
-    queryKey: ["leaderboard", { metric, since, until, map, min_matches }],
+    queryKey: ["leaderboard", { metric, since, until, map, min_matches, friends }],
     queryFn: () =>
-      api.get("/api/leaderboard", { metric, since, until, map, min_matches }),
+      api.get("/api/leaderboard", {
+        metric,
+        since,
+        until,
+        map,
+        min_matches,
+        friends: friends && friends.length ? friends.join(",") : undefined,
+      }),
     staleTime: 30_000,
+    placeholderData: (prev) => prev,
   });
 }
 
 // ---------- Admin ----------
 
-export function useAdminPlayers() {
+export function useAdminPlayers(params = {}) {
+  const q = new URLSearchParams(
+    Object.entries(params).filter(([_, v]) => v != null && v !== "")
+  ).toString();
   return useQuery({
-    queryKey: ["admin-players"],
-    queryFn: () => api.get("/api/admin/players"),
-    staleTime: 30_000,
+    queryKey: ["admin-players", params],
+    queryFn: () => api.get(`/api/admin/players${q ? "?" + q : ""}`),
+    staleTime: 5_000,
+    keepPreviousData: true,
   });
 }
 
@@ -176,28 +213,43 @@ export function usePatchConfig() {
   });
 }
 
-export function useBackfillJobs() {
+export function useAdminMatches(params = {}) {
+  const q = new URLSearchParams(
+    Object.entries(params).filter(([_, v]) => v != null && v !== "")
+  ).toString();
   return useQuery({
-    queryKey: ["admin-backfill"],
-    queryFn: () => api.get("/api/admin/backfill"),
+    queryKey: ["admin-matches", params],
+    queryFn: () => api.get(`/api/admin/matches${q ? "?" + q : ""}`),
     refetchInterval: 5_000,
   });
 }
 
-export function useStartBackfill() {
+export function useParseMatch() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (payload) => api.post("/api/admin/backfill", payload),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-backfill"] }),
+    mutationFn: (matchId) => api.post(`/api/admin/matches/${matchId}/parse`),
+    onSuccess: (_, matchId) => {
+      qc.invalidateQueries({ queryKey: ["admin-matches"] });
+      qc.invalidateQueries({ queryKey: ["match", matchId] });
+    },
   });
 }
 
-export function useReparseMatch() {
+export function useDeleteMatch() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (matchId) => api.post(`/api/admin/matches/${matchId}/reparse`),
-    onSuccess: (_, matchId) => {
-      qc.invalidateQueries({ queryKey: ["match", matchId] });
+    mutationFn: (matchId) => api.del(`/api/admin/matches/${matchId}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-matches"] }),
+  });
+}
+
+export function useTriggerIngestNow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post("/api/admin/ingest/run"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin-status"] });
+      qc.invalidateQueries({ queryKey: ["admin-matches"] });
     },
   });
 }

@@ -56,6 +56,7 @@ EXPECTED_GRENADE_TYPES = {"smoke", "hegrenade", "molotov", "flashbang", "incendi
 async def test_real_demo_parses_to_plausible_db_state(
     clean_db,
     fixture_demo_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Parse a real `.dem` and assert field-presence invariants.
 
@@ -68,6 +69,12 @@ async def test_real_demo_parses_to_plausible_db_state(
         pytest.skip("Set DEMO_FRIEND_STEAM_ID to a player in sample.dem")
     friend_steam_id = int(fixture_id)
     match_id = TEST_MATCH_ID_BASE + 100
+
+    # Override the autouse stub so awpy actually reads the fixture demo.
+    async def _real_stage(_match_id: int) -> str:
+        return str(fixture_demo_path)
+
+    monkeypatch.setattr(parser_worker, "_stage_demo", _real_stage)
 
     async with async_session_maker() as db:
         db.add(Player(steam_id=friend_steam_id, is_friend=True))
@@ -82,12 +89,11 @@ async def test_real_demo_parses_to_plausible_db_state(
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-                demo_path=str(fixture_demo_path),
             )
         )
         await db.commit()
 
-    await parser_worker.process_match(match_id, str(fixture_demo_path))
+    await parser_worker.process_match(match_id)
 
     async with async_session_maker() as db:
         # 1. Match status -----------------------------------------------------

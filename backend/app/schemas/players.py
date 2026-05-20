@@ -148,13 +148,25 @@ class LeaderboardRow(BaseModel):
     matches_played: int
     metric_value: float | None
 
+    # Strip stats (window-scoped) so the unified Players page can render and
+    # sort by any of these columns. All nullable: a player may have matches
+    # counted but no parsed stats yet.
+    rating_hltv: float | None = None
+    kd_ratio: float | None = None
+    adr: float | None = None
+    kast_percent: float | None = None
+    headshot_percent: float | None = None
+    win_percent: float | None = None
+    last_match_played_at: datetime | None = None
+
 
 class LeaderboardResponse(BaseModel):
     metric: LeaderboardMetric
     since: datetime | None
     until: datetime | None
-    map: str | None
+    maps: list[str] | None  # echoed back map filter (one or more slugs)
     min_matches: int
+    friends: list[str] | None  # if set, ranking was restricted to this subset
     rows: list[LeaderboardRow]
 
 

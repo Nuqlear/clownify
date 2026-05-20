@@ -49,18 +49,8 @@ export function Topbar() {
       <SearchInput />
 
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-        <Button
-          variant="ghost"
-          size="sm"
-          style={{ padding: "6px 8px" }}
-          title="refresh"
-          onClick={() => window.location.reload()}
-        >
-          <Icon name="refresh" size={14} />
-        </Button>
-
         {isAdmin && (
-          <Button variant="secondary" size="sm" as={Link} to="/admin">
+          <Button variant="primary" size="sm" as={Link} to="/admin">
             <Icon name="settings" size={12} />
             admin
           </Button>
@@ -71,7 +61,7 @@ export function Topbar() {
         {user ? (
           <>
             <Link
-              to="/me"
+              to={`/players/${user.steam_id}`}
               onMouseEnter={() => setHoverUser(true)}
               onMouseLeave={() => setHoverUser(false)}
               title="open your profile"
@@ -396,8 +386,6 @@ function crumbsForPath(pathname) {
       return ["feed", parts[1] ? `match · ${parts[1].slice(0, 8)}` : "match"];
     case "players":
       return parts[1] ? ["players", parts[1]] : ["players"];
-    case "leaderboard":
-      return ["leaderboard"];
     case "admin":
       return ["admin"];
     case "me":

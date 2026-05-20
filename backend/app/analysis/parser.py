@@ -101,8 +101,13 @@ def _read_player_blind(parser: Any) -> Any:
 
     Columns produced match what downstream code expects:
       ``round_num``, ``tick``, ``attacker_steamid``, ``flashed_steamid``,
-      ``blind_duration``. (We rename ``user_steamid`` → ``flashed_steamid``
-      for clarity.)
+      ``blind_duration``, ``is_teammate``. (We rename ``user_steamid`` →
+      ``flashed_steamid`` for clarity.)
+
+    ``round_num`` and ``is_teammate`` are placeholders here (0 and False);
+    they get filled in by ``enrich_flashes`` once rounds and rosters are
+    built downstream — demoparser2's player_blind event doesn't carry
+    either natively.
     """
     try:
         df = parser.parse_event("player_blind")
@@ -116,17 +121,92 @@ def _read_player_blind(parser: Any) -> Any:
     pl_df = pl.from_pandas(df)
     if "user_steamid" in pl_df.columns:
         pl_df = pl_df.rename({"user_steamid": "flashed_steamid"})
-    # demoparser2's event tables don't carry round_num by default; we add
-    # round_num=0 so downstream code that filters on it still finds rows.
-    # Per-round attribution for flash effects is best-effort anyway since
-    # they cross round boundaries rarely.
     if "round_num" not in pl_df.columns:
         pl_df = pl_df.with_columns(pl.lit(0).alias("round_num"))
+    if "is_teammate" not in pl_df.columns:
+        pl_df = pl_df.with_columns(pl.lit(False).alias("is_teammate"))
     return pl_df
 
 
+def enrich_flashes(
+    flashes_df: Any,
+    rounds_df: Any,
+    rosters: dict[int, dict[int, str]],
+) -> Any:
+    """Backfill ``round_num`` and ``is_teammate`` on the flashes dataframe.
+
+    The raw ``player_blind`` event doesn't carry either:
+      * ``round_num`` — derived from the flash tick + each round's
+        ``start_tick``/``end_tick`` from awpy's rounds dataframe.
+      * ``is_teammate`` — derived from the attacker/victim sides in the
+        per-round rosters built by ``team_rosters.build_team_rosters``.
+        Self-flashes get ``is_teammate=False`` so downstream code can
+        special-case them by matching steam_ids.
+
+    Both fixes land in one pass so callers (stats computation,
+    persistence) get a self-describing dataframe. If we can't determine
+    a round (tick outside any round window — warm-up, overtime gap) we
+    leave round_num=0; is_teammate then stays False, which keeps the
+    flash classified as "enemy" — same fallback as before.
+    """
+    if flashes_df is None or rounds_df is None:
+        return flashes_df
+
+    import polars as pl
+
+    # Build (start_tick, end_tick, round_num) windows from awpy's rounds df.
+    # We tolerate column-name drift the same way round_meta does.
+    start_col = "start_tick" if "start_tick" in rounds_df.columns else "start"
+    end_col = "end_tick" if "end_tick" in rounds_df.columns else (
+        "official_end" if "official_end" in rounds_df.columns else "end"
+    )
+    round_col = "round_num" if "round_num" in rounds_df.columns else "round_number"
+    if start_col not in rounds_df.columns or end_col not in rounds_df.columns:
+        return flashes_df
+
+    windows = [
+        (int(r[start_col]), int(r[end_col]), int(r[round_col]))
+        for r in rounds_df.iter_rows(named=True)
+        if r.get(start_col) is not None and r.get(end_col) is not None and r.get(round_col) is not None
+    ]
+    windows.sort(key=lambda w: w[0])
+
+    def _round_for_tick(tick: int) -> int:
+        # Linear scan — O(rounds) per flash, but rounds≤30, flashes≤300.
+        for start, end, rn in windows:
+            if start <= tick <= end:
+                return rn
+        return 0
+
+    flash_rows = list(flashes_df.iter_rows(named=True))
+    enriched_rounds: list[int] = []
+    enriched_team: list[bool] = []
+    for row in flash_rows:
+        tick = row.get("tick")
+        rn = _round_for_tick(int(tick)) if tick is not None else 0
+        enriched_rounds.append(rn)
+
+        attacker = row.get("attacker_steamid")
+        victim = row.get("flashed_steamid")
+        roster = rosters.get(rn, {})
+        a_side = roster.get(int(attacker)) if attacker is not None else None
+        v_side = roster.get(int(victim)) if victim is not None else None
+        is_team = (
+            a_side is not None and v_side is not None and a_side == v_side
+            and attacker is not None and victim is not None
+            and int(attacker) != int(victim)  # self-flash is not a teammate flash
+        )
+        enriched_team.append(is_team)
+
+    return flashes_df.with_columns([
+        pl.Series("round_num", enriched_rounds, dtype=pl.Int64),
+        pl.Series("is_teammate", enriched_team, dtype=pl.Boolean),
+    ])
+
+
 def _normalise_grenades(df: Any) -> Any:
-    """Collapse awpy's per-tick grenade rows into one row per throw.
+    """Collapse awpy's per-tick grenade rows into one row per throw, with
+    the full in-flight trajectory + landing position attached.
 
     Strategy:
       1. Filter to ``*Projectile`` rows (the in-flight phase). The
@@ -134,11 +214,15 @@ def _normalise_grenades(df: Any) -> Any:
          player's inventory and inflate the table to ~1.5M rows.
       2. Group by (round_num, entity_id) — each entity_id is one specific
          grenade instance within a round.
-      3. Take the earliest tick per group as the throw moment.
+      3. Per group, take the earliest tick's position as the throw, the
+         latest tick's position as the landing, and the full
+         (tick, x, y, z) sequence as the trajectory.
       4. Normalise ``grenade_type`` from awpy's class names
          (``CFlashbangProjectile`` etc.) to short lowercase tokens.
 
-    Brings ~1.5M rows down to ~700 for a normal match.
+    Brings ~1.5M rows down to ~700 for a normal match. Each row carries a
+    ``trajectory`` column (list of structs) — the persistence layer
+    converts that to a JSON column on the grenades table.
     """
     if df is None:
         return None
@@ -151,23 +235,30 @@ def _normalise_grenades(df: Any) -> Any:
     if df.is_empty():
         return None
 
+    df = df.sort("tick")
     df = (
-        df.sort("tick")
-        .group_by(["round_num", "entity_id"])
+        df.group_by(["round_num", "entity_id"])
         .agg(
             [
-                pl.col("tick").first(),
+                pl.col("tick").first().alias("tick"),
+                pl.col("tick").last().alias("tick_land"),
                 pl.col("grenade_type").first(),
                 pl.col("thrower_steamid").first(),
-                pl.col("X").first(),
-                pl.col("Y").first(),
-                pl.col("Z").first(),
+                pl.col("X").first().alias("throw_x"),
+                pl.col("Y").first().alias("throw_y"),
+                pl.col("Z").first().alias("throw_z"),
+                pl.col("X").last().alias("land_x"),
+                pl.col("Y").last().alias("land_y"),
+                pl.col("Z").last().alias("land_z"),
+                pl.struct(["tick", "X", "Y", "Z"]).alias("trajectory"),
             ]
         )
     )
     df = df.with_columns(
         pl.col("grenade_type").map_elements(_normalise_grenade_type, return_dtype=pl.Utf8)
     )
+    # Forward-compat aliases that downstream code already reads.
+    df = df.rename({"throw_x": "X", "throw_y": "Y", "throw_z": "Z"})
     return df
 
 
@@ -222,4 +313,4 @@ def _header_to_dict(header: Any) -> dict[str, Any]:
     return {}
 
 
-__all__ = ["ParsedDemo", "parse_demo", "EXTRA_PLAYER_PROPS"]
+__all__ = ["ParsedDemo", "parse_demo", "enrich_flashes", "EXTRA_PLAYER_PROPS"]

@@ -145,18 +145,66 @@ class KillRead(BaseModel):
     distance: float | None
     killer_position: dict[str, Any] | None
     victim_position: dict[str, Any] | None
+    # Total damage the killer dealt to the victim in this round (across all
+    # damage events leading up to and including the death blow). Set by
+    # match_detail enrichment; missing if no damages were recorded.
+    damage_dealt: int | None = None
+
+
+class RoundDamageRow(BaseModel):
+    """Per-(round, player) damage rollup — supplies the Rounds detail panel.
+
+    `damage` includes ALL damage the player dealt that round, regardless of
+    whether it led to kills. Useful for "soft" round contributions
+    (clutch-side opening damage, util damage that softened up rotates, etc.).
+    """
+
+    round_number: int
+    steam_id: str
+    damage: int
+    kills: int
+
+
+class DuelRow(BaseModel):
+    """Per-(attacker, victim) summary across the whole match — drives the
+    head-to-head tab. Includes kills + total damage + per-weapon kill counts
+    (keyed by raw awpy weapon slug, frontend categorises for display),
+    plus a small util breakdown: HE / molotov damage and flash effect
+    delivered to this specific victim.
+    """
+
+    attacker_steam_id: str
+    victim_steam_id: str
+    kills: int
+    damage: int
+    weapon_kills: dict[str, int]
+    he_damage: int
+    molotov_damage: int
+    flashes_landed: int          # # of flashbang detonations that blinded this victim
+    blind_seconds: float          # total blind time delivered to this victim
 
 
 class GrenadeRead(BaseModel):
     id: int
     round_number: int
     tick_throw: int
+    tick_detonate: int | None
     thrower_steam_id: str
     grenade_type: str
     throw_position: dict[str, Any] | None
     throw_velocity: dict[str, Any] | None
     trajectory: list[dict[str, Any]] | None
     land_position: dict[str, Any] | None
+
+    # Aggregated effect on the round. Computed in match_detail.get_grenades —
+    # attributed by attacker + round + tick window. None means "no effect data
+    # available" rather than zero. Self-flashes are tracked separately so
+    # flashing yourself doesn't inflate `enemies_flashed`.
+    damage_dealt: int | None = None
+    enemies_flashed: int | None = None
+    teammates_flashed: int | None = None
+    self_flashed: int | None = None
+    flash_duration_total: float | None = None
 
 
 class HighlightRead(BaseModel):
@@ -188,6 +236,12 @@ class MatchDetail(BaseModel):
     kills: list[KillRead]
     grenades: list[GrenadeRead]
     highlights: list[HighlightRead]
+    # Per-(round, player) damage rollup. Empty if the parser ran before this
+    # field was added (older matches).
+    round_damages: list[RoundDamageRow] = []
+    # Per-(attacker, victim) duel rollup for the head-to-head tab. Skipped
+    # if either player_steam_id is null (world / suicide kills).
+    duels: list[DuelRow] = []
 
 
 class TickPlayerSnapshot(BaseModel):
@@ -206,13 +260,33 @@ class TickSnapshotRead(BaseModel):
     players: list[TickPlayerSnapshot]
 
 
+class TickFrame(BaseModel):
+    """One stored tick of all player positions."""
+
+    tick: int
+    players: list[TickPlayerSnapshot]
+
+
+class TickRangeRead(BaseModel):
+    """Range of tick snapshots — used by the 2D replay for a highlight window."""
+
+    match_id: str
+    start_tick: int
+    end_tick: int
+    frames: list[TickFrame]
+
+
 __all__ = [
     "MatchPlayerStatsRead",
     "RoundRead",
+    "RoundDamageRow",
+    "DuelRow",
     "KillRead",
     "GrenadeRead",
     "HighlightRead",
     "MatchDetail",
     "TickPlayerSnapshot",
     "TickSnapshotRead",
+    "TickFrame",
+    "TickRangeRead",
 ]

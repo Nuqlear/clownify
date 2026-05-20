@@ -20,13 +20,14 @@ import {
   AreaChart,
 } from "recharts";
 
-import { usePlayerProfile } from "../api/queries.js";
+import { useCurrentUser, usePlayerProfile } from "../api/queries.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { prettyHighlightType } from "../components/MatchCard.jsx";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Button } from "../components/ui/Button.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
+import { MapIcon } from "../components/ui/MapIcon.jsx";
 import { Chip } from "../components/ui/Chip.jsx";
 import { Empty, ErrorBox, Loading } from "../components/Loading.jsx";
 import { aliasTag, displayName, fmtNumber, fmtPercent, fmtRelativeTime } from "../lib/format.js";
@@ -35,6 +36,8 @@ export function PlayerProfile() {
   const { steamId } = useParams();
   const [range, setRange] = useState({ since: null, until: null });
   const q = usePlayerProfile(steamId, range);
+  const me = useCurrentUser();
+  const isOwnProfile = me.data && String(me.data.steam_id) === String(steamId);
 
   if (q.isLoading) return <Loading label="loading profile…" />;
   if (q.isError) return <ErrorBox error={q.error} />;
@@ -55,7 +58,7 @@ export function PlayerProfile() {
         <Icon name="arrowL" size={12} /> all players
       </Button>
 
-      <Hero player={p} name={name} alias={alias} />
+      <Hero player={p} name={name} alias={alias} isOwnProfile={isOwnProfile} />
 
       <div
         style={{
@@ -88,7 +91,7 @@ export function PlayerProfile() {
   );
 }
 
-function Hero({ player: p, name, alias }) {
+function Hero({ player: p, name, alias, isOwnProfile }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 24, flexWrap: "wrap" }}>
       <Avatar player={p} size={88} style={{ borderRadius: 6 }} />
@@ -105,35 +108,30 @@ function Hero({ player: p, name, alias }) {
         >
           {name}
         </h1>
-        {alias && (
-          <div
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 13,
-              color: "var(--fg-3)",
-              marginTop: 6,
-            }}
-          >
-            aka <span style={{ color: "var(--fg-2)" }}>{alias}</span>
-          </div>
-        )}
-        <div
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            color: "var(--fg-3)",
-            marginTop: alias ? 2 : 8,
-          }}
-        >
-          {p.steam_id}
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 6, flexWrap: "wrap" }}>
+          {alias && (
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 13,
+                color: "var(--fg-3)",
+              }}
+            >
+              aka <span style={{ color: "var(--fg-2)" }}>{alias}</span>
+            </span>
+          )}
           {p.vac_status && p.vac_status !== "clean" && (
-            <Chip tone="loss" style={{ marginLeft: 12 }}>
-              {p.vac_status}
-            </Chip>
+            <Chip tone="loss">{p.vac_status}</Chip>
           )}
         </div>
       </div>
       <div style={{ display: "flex", gap: 8, alignSelf: "flex-start" }}>
+        {isOwnProfile && (
+          <Button variant="secondary" size="sm" as={Link} to="/me">
+            <Icon name="settings" size={12} />
+            settings
+          </Button>
+        )}
         <Button
           variant="secondary"
           size="sm"
@@ -395,7 +393,10 @@ function MapBreakdownCard({ rows }) {
               return (
                 <tr key={r.map}>
                   <td style={{ padding: "8px 14px", fontSize: 13, color: "var(--fg-1)", borderBottom: bottom }}>
-                    {r.map}
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <MapIcon map={r.map} size={20} title={r.map} />
+                      {r.map}
+                    </span>
                   </td>
                   <td style={cell12(bottom, "var(--fg-2)")}>{r.matches_played ?? "—"}</td>
                   <td style={cell12(bottom, winColor)}>{fmtPercent(r.win_percent, 0)}</td>
@@ -455,20 +456,18 @@ function CompactMatchRow({ row: m }) {
       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
       <div
+        title={m.map ?? ""}
         style={{
           width: 56,
           height: 30,
           borderRadius: "var(--radius-sm)",
-          background: "linear-gradient(135deg, #2a2a33, #17171d)",
+          background: "var(--surface-2)",
           display: "flex",
-          alignItems: "flex-end",
-          padding: "3px 5px",
-          fontFamily: "var(--font-mono)",
-          fontSize: 10,
-          color: "var(--fg-2)",
+          alignItems: "center",
+          justifyContent: "center",
         }}
       >
-        {m.map ?? "—"}
+        <MapIcon map={m.map} size={26} title={m.map} />
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <span style={{ fontSize: 13, color: "var(--fg-1)" }}>premier</span>

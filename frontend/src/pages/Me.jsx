@@ -1,4 +1,5 @@
-// /me — links to the friend's own profile + a credentials-rotation form.
+// /me — settings: shows code-on-file status + a credentials-rotation form.
+// Profile lives at /players/:steam_id; this page is settings only.
 
 import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
@@ -61,20 +62,9 @@ export function Me() {
                 aka <span style={{ color: "var(--fg-2)" }}>{aliasTag(u)}</span>
               </div>
             )}
-            <div
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: 12,
-                color: "var(--fg-3)",
-                marginTop: 4,
-              }}
-            >
-              {u.steam_id}
-            </div>
-            <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
               {u.is_admin && <Chip tone="accent">admin</Chip>}
               {u.is_friend && <Chip tone="neutral">friend</Chip>}
-              {u.is_onboarded && <Chip tone="info">onboarded</Chip>}
             </div>
           </div>
           <Button as={Link} to={`/players/${u.steam_id}`} variant="secondary" size="sm">
@@ -85,7 +75,22 @@ export function Me() {
       </Card>
 
       <Card>
-        <CardLabel>rotate your credentials</CardLabel>
+        <CardLabel>your codes</CardLabel>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            marginBottom: 16,
+            fontFamily: "var(--font-mono)",
+            fontSize: 13,
+          }}
+        >
+          <StatusLine ok label="steam linked" />
+          <StatusLine ok={!!u.has_auth_code} label="cs2 auth code on file" />
+          <StatusLine ok={!!u.has_latest_share_code} label="latest share code on file" />
+        </div>
+        <CardLabel>rotate your codes</CardLabel>
         <p style={{ fontSize: 13, color: "var(--fg-2)", marginBottom: 14, lineHeight: 1.5 }}>
           update your cs2 auth code and latest share code — e.g. after
           regenerating the auth code on Steam Support. case-sensitive; paste
@@ -143,6 +148,17 @@ export function Me() {
           </div>
         </form>
       </Card>
+    </div>
+  );
+}
+
+function StatusLine({ ok, label }) {
+  const color = ok ? "var(--positive)" : "var(--fg-3)";
+  const mark = ok ? "✓" : "·";
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, color }}>
+      <span style={{ width: 12, textAlign: "center" }}>{mark}</span>
+      <span>{label}</span>
     </div>
   );
 }

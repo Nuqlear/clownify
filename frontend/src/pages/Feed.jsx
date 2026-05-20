@@ -1,10 +1,12 @@
-// Feed — reverse-chronological match cards with a multi-select friend filter.
-// URL state is in ?friends= so the feed is shareable.
+// Feed — reverse-chronological match cards with a multi-select friend filter
+// and a date-range filter. URL state in ?friends= / ?since= / ?until= so the
+// feed is shareable.
 
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { useFeed } from "../api/queries.js";
+import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { FriendFilter } from "../components/FriendFilter.jsx";
 import { MatchCard } from "../components/MatchCard.jsx";
 import { Empty, ErrorBox, Loading } from "../components/Loading.jsx";
@@ -12,14 +14,24 @@ import { Empty, ErrorBox, Loading } from "../components/Loading.jsx";
 export function Feed() {
   const [search, setSearch] = useSearchParams();
   const friends = parseFriendsParam(search.get("friends"));
+  const since = search.get("since") || null;
+  const until = search.get("until") || null;
   const setFriends = (next) => {
     const sp = new URLSearchParams(search);
     if (next.length === 0) sp.delete("friends");
     else sp.set("friends", next.join(","));
     setSearch(sp, { replace: true });
   };
+  const setRange = ({ since: nextSince, until: nextUntil }) => {
+    const sp = new URLSearchParams(search);
+    if (nextSince) sp.set("since", nextSince);
+    else sp.delete("since");
+    if (nextUntil) sp.set("until", nextUntil);
+    else sp.delete("until");
+    setSearch(sp, { replace: true });
+  };
 
-  const feed = useFeed({ friends, limit: 25 });
+  const feed = useFeed({ friends, limit: 25, since, until });
 
   // Infinite-scroll sentinel.
   const sentinel = useRef(null);
@@ -51,18 +63,6 @@ export function Feed() {
         }}
       >
         <div>
-          <div
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--fg-3)",
-              textTransform: "uppercase",
-              letterSpacing: "0.08em",
-              marginBottom: 6,
-            }}
-          >
-            feed · last 30 days
-          </div>
           <h1
             style={{
               fontSize: 44,
@@ -76,7 +76,10 @@ export function Feed() {
             what we&rsquo;ve been up to.
           </h1>
         </div>
-        <FriendFilter selected={friends} onChange={setFriends} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-end" }}>
+          <FriendFilter selected={friends} onChange={setFriends} />
+          <DateRangePicker value={{ since, until }} onChange={setRange} />
+        </div>
       </div>
 
       {feed.isLoading && <Loading label="counting frags…" />}

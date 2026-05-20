@@ -32,3 +32,10 @@ class PlayerCredentials(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     codes_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+    # False until the ingest-worker has walked the historical chain on the
+    # friend's first poll. While False, the walk inserts rows with
+    # download_status='skipped' (admin must manually trigger backfill).
+    # Once True, steady-state polls insert rows as 'pending' so they
+    # auto-download.
+    onboarding_walked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

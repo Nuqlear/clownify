@@ -37,6 +37,8 @@ async def get_me(
         is_friend=player.is_friend,
         is_onboarded=bool(creds and creds.is_active),
         alias=player.alias,
+        has_auth_code=bool(creds and creds.auth_code_encrypted),
+        has_latest_share_code=bool(creds and creds.latest_share_code_encrypted),
     )
 
 

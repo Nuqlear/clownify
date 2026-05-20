@@ -35,6 +35,7 @@ const PATHS = {
   rounds:     <path d="M3 12h4l3-8 4 16 3-8h4"/>,
   info:       <><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></>,
   logout:     <><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></>,
+  flame:      <path d="M12 2c1 4 4 5 4 9a4 4 0 1 1-8 0c0-2 1-3 2-4-1 3 1 4 2 4 0-3-2-5 0-9z"/>,
 };
 
 export function Icon({ name, size = 16, style, className }) {

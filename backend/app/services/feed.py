@@ -28,7 +28,6 @@ from app.models.match_player import MatchPlayer
 from app.models.player import Player
 from app.models.stats import MatchPlayerStats
 from app.schemas.feed import FeedCard, FeedFriendRow, FeedHighlightTeaser, FeedResponse
-from app.services.highlights import build_play_demo_uri
 
 
 DEFAULT_LIMIT = 25
@@ -39,12 +38,28 @@ def _matches_query(
     *,
     friend_ids: list[int],
     before: datetime | None,
+    since: datetime | None,
+    until: datetime | None,
     limit: int,
 ) -> Select:
-    """Page of `matches` rows, ordered newest-first, with AND-friend filter."""
-    stmt = select(Match).order_by(desc(Match.played_at), desc(Match.steam_match_id)).limit(limit)
+    """Page of `matches` rows, ordered newest-first, with AND-friend filter.
+
+    Only fully-analysed matches surface in the feed; matches in any earlier
+    pipeline state (skipped, pending, running, failed) are an admin concern
+    and live in /api/admin/matches.
+    """
+    stmt = (
+        select(Match)
+        .where(Match.analysis_status == "complete")
+        .order_by(desc(Match.played_at), desc(Match.steam_match_id))
+        .limit(limit)
+    )
     if before is not None:
         stmt = stmt.where(Match.played_at < before)
+    if since is not None:
+        stmt = stmt.where(Match.played_at >= since)
+    if until is not None:
+        stmt = stmt.where(Match.played_at < until)
 
     if friend_ids:
         # AND semantics: a match qualifies only if it has match_players rows
@@ -64,21 +79,35 @@ async def get_feed(
     *,
     friend_ids: list[int],
     before: datetime | None,
+    since: datetime | None = None,
+    until: datetime | None = None,
     limit: int,
 ) -> FeedResponse:
     """Fetch one page of feed cards."""
-    matches = (await db.execute(_matches_query(friend_ids=friend_ids, before=before, limit=limit))).scalars().all()
+    matches = (
+        await db.execute(
+            _matches_query(
+                friend_ids=friend_ids,
+                before=before,
+                since=since,
+                until=until,
+                limit=limit,
+            )
+        )
+    ).scalars().all()
     if not matches:
         return FeedResponse(items=[], next_before=None)
 
     match_ids = [m.steam_match_id for m in matches]
     by_match_friends = await _friend_rows_for_matches(db, match_ids)
     by_match_highlights, by_match_highlight_total = await _highlights_for_matches(db, match_ids)
+    by_match_team_scores = await _team_scores_for_matches(db, match_ids)
 
     cards: list[FeedCard] = []
     for m in matches:
         friend_rows = by_match_friends.get(m.steam_match_id, [])
         teasers = _build_teasers(m, by_match_highlights.get(m.steam_match_id, []))
+        team_t, team_ct = by_match_team_scores.get(m.steam_match_id, (None, None))
         cards.append(
             FeedCard(
                 match_id=str(m.steam_match_id),
@@ -87,6 +116,8 @@ async def get_feed(
                 duration_seconds=m.duration_seconds,
                 final_score_t=m.final_score_t,
                 final_score_ct=m.final_score_ct,
+                team_score_t=team_t,
+                team_score_ct=team_ct,
                 friends=friend_rows,
                 highlights=teasers,
                 highlight_count=by_match_highlight_total.get(m.steam_match_id, 0),
@@ -95,6 +126,33 @@ async def get_feed(
 
     next_before = matches[-1].played_at if len(matches) == limit else None
     return FeedResponse(items=cards, next_before=next_before)
+
+
+async def _team_scores_for_matches(
+    db: AsyncSession,
+    match_ids: list[int],
+) -> dict[int, tuple[int | None, int | None]]:
+    """Return {match_id: (team_t_score, team_ct_score)} from match_players.
+
+    `team_score` is the team-identity score per (match, player) — every
+    player on the same starting side has the same value. We take MAX over
+    each side so the result survives a single rogue NULL row.
+    """
+    if not match_ids:
+        return {}
+    stmt = (
+        select(
+            MatchPlayer.match_id,
+            func.max(MatchPlayer.team_score).filter(MatchPlayer.side_start == "T").label("team_t"),
+            func.max(MatchPlayer.team_score).filter(MatchPlayer.side_start == "CT").label("team_ct"),
+        )
+        .where(MatchPlayer.match_id.in_(match_ids))
+        .group_by(MatchPlayer.match_id)
+    )
+    out: dict[int, tuple[int | None, int | None]] = {}
+    for row in (await db.execute(stmt)).all():
+        out[row.match_id] = (row.team_t, row.team_ct)
+    return out
 
 
 async def _friend_rows_for_matches(
@@ -229,11 +287,10 @@ def _build_teasers(match: Match, highlights: Iterable[HighlightCandidate]) -> li
                 tick_end=h.tick_end,
                 description=h.description,
                 significance_score=h.significance_score,
-                steam_deep_link=(
-                    build_play_demo_uri(match.demo_path, h.tick_start)
-                    if match.demo_path
-                    else None
-                ),
+                # steam:// deep links need a local .dem path, which we no
+                # longer have after the move to S3 storage. Disabled until
+                # we add a demo-fetch flow.
+                steam_deep_link=None,
             )
         )
     return teasers

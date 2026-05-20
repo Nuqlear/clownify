@@ -35,6 +35,15 @@ class AdminPlayerRead(BaseModel):
     last_match_played_at: datetime | None = None
 
 
+class AdminPlayerPage(BaseModel):
+    """Paginated player listing."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[AdminPlayerRead]
+
+
 class ConfigRead(BaseModel):
     match_fetch_interval_seconds: int
 
@@ -68,6 +77,7 @@ __all__ = [
     "AddPlayerRequest",
     "PatchPlayerRequest",
     "AdminPlayerRead",
+    "AdminPlayerPage",
     "ConfigRead",
     "ConfigPatchRequest",
     "FriendPollSummary",

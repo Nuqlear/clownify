@@ -15,7 +15,15 @@ import GlobalOffensive from "globaloffensive";
 import csgoShareCode from "csgo-sharecode";
 
 // csgo-sharecode is CommonJS; pull the named function off the default export.
-const { decodeMatchShareCode } = csgoShareCode;
+// The library renamed `decodeMatchShareCode` to `decode` in 1.x and now
+// returns matchId as a Long-style {low, high} pair instead of a BigInt, so
+// we recombine into a stringifiable BigInt below.
+const { decode: decodeShareCode } = csgoShareCode;
+
+function shareCodeMatchId(shareCode) {
+  const { matchId } = decodeShareCode(shareCode);
+  return ((BigInt(matchId.high) << 32n) | BigInt(matchId.low >>> 0)).toString();
+}
 
 const CS2_APP_ID = 730;
 
@@ -66,6 +74,14 @@ export class GCClient {
       this.log.warn({ reason }, "gc: disconnected");
     });
 
+    this.go.on("debug", (msg) => {
+      this.log.info({ msg }, "gc: debug");
+    });
+
+    this.steamUser.on("appLaunched", (appid) => {
+      this.log.info({ appid }, "steam: appLaunched");
+    });
+
     this.go.on("matchList", (matches) => {
       this.log.debug({ count: matches.length }, "gc: matchList event");
       for (const match of matches) {
@@ -105,8 +121,7 @@ export class GCClient {
   async getMatch(shareCode, { timeoutMs = 30000 } = {}) {
     if (!this.gcReady) throw new Error("GC not ready");
 
-    const { matchId } = decodeMatchShareCode(shareCode);
-    const id = String(matchId);
+    const id = shareCodeMatchId(shareCode);
 
     if (this._pendingMatches.has(id)) {
       throw new Error(`already a pending request for matchId=${id}`);

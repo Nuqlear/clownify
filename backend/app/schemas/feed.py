@@ -59,8 +59,17 @@ class FeedCard(BaseModel):
     map: str
     played_at: datetime
     duration_seconds: int | None
+    # Per-side totals (T-side wins, CT-side wins) — mixed across both halves.
+    # Kept for compatibility / debugging; UI should prefer team_score_t/_ct.
     final_score_t: int | None
     final_score_ct: int | None
+    # Team-identity scores (the "13-7" you see on the in-game scoreboard).
+    # Populated from match_players.team_score, which is the team-identity
+    # score a player belongs to (see persistence._compute_team_identity_scores).
+    # Null if the match hasn't been parsed since team-score persistence
+    # landed.
+    team_score_t: int | None
+    team_score_ct: int | None
 
     friends: list[FeedFriendRow]
     highlights: list[FeedHighlightTeaser]

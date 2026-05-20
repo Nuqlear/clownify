@@ -69,8 +69,12 @@ class Settings(BaseSettings):
     # Steady-state poll interval, in seconds
     match_fetch_interval_seconds: int = 300
 
-    # Demo archive on disk
-    demo_archive_path: str = "/var/lib/clownify/demos"
+    # S3-compatible object storage for demo archive (SeaweedFS in dev).
+    s3_endpoint_url: str = "http://seaweedfs:8333"
+    s3_access_key: str = "clownifydevkey"
+    s3_secret_key: str = "clownifydevsecret0123456789abcdef"
+    s3_bucket: str = "clownify-demos"
+    s3_region: str = "us-east-1"
 
     # Base URL of the gc-bridge Node sidecar (the only piece that talks to
     # the Steam Game Coordinator). Defaults to the docker-compose service.
@@ -79,6 +83,12 @@ class Settings(BaseSettings):
     # If False, the steady-state poll loop does not run. Useful for UI/API
     # development without a throwaway Steam account.
     ingest_enabled: bool = True
+
+    # If True (default), the chain walk only ingests matches reported as
+    # Premier by gc-bridge. Set False to also ingest competitive/wingman/
+    # unknown matches — useful for development against accounts that
+    # haven't played Premier recently.
+    ingest_premier_only: bool = True
 
     @property
     def is_ingest_runnable(self) -> bool:

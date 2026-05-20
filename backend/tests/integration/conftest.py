@@ -72,6 +72,26 @@ async def _truncate_everything() -> None:
         await db.commit()
 
 
+@pytest.fixture(autouse=True)
+def _stub_stage_demo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Bypass S3 in integration tests.
+
+    `parser_worker._stage_demo` normally streams the demo from S3 to a
+    tempfile. Most tests monkey-patch `parse_demo` to skip the file read
+    entirely, so any empty path works. The real-demo test overrides this
+    fixture to return the actual fixture path.
+    """
+    from app.workers import parser_worker
+
+    fake = tmp_path / "fake.dem"
+    fake.write_bytes(b"")
+
+    async def _fake_stage(match_id: int) -> str:
+        return str(fake)
+
+    monkeypatch.setattr(parser_worker, "_stage_demo", _fake_stage)
+
+
 @pytest.fixture
 def fixture_demo_path() -> Path:
     """Path to a real CS2 demo for end-to-end parsing tests.

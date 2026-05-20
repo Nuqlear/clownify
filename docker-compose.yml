@@ -8,11 +8,10 @@ x-py-base: &py-base
   env_file:
     - .env
   environment:
-    # Override host-targeted .env defaults so docker uses service names
-    # and container-internal volume paths.
+    # Override host-targeted .env defaults so docker uses service names.
     DATABASE_URL: postgresql+psycopg://clownify:clownify@postgres:5432/clownify
     GC_BRIDGE_URL: http://gc-bridge:9001
-    DEMO_ARCHIVE_PATH: /var/lib/clownify/demos
+    S3_ENDPOINT_URL: http://seaweedfs:8333
 
 services:
   postgres:
@@ -60,9 +59,10 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
     volumes:
       - ./backend:/app
-      - demo-archive:/var/lib/clownify/demos
     command: python -m app.workers.ingest_worker
 
   parser-worker:
@@ -70,10 +70,29 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      seaweedfs:
+        condition: service_healthy
     volumes:
       - ./backend:/app
-      - demo-archive:/var/lib/clownify/demos
     command: python -m app.workers.parser_worker
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.69
+    volumes:
+      - ./seaweedfs/s3config.json:/etc/seaweedfs/s3config.json:ro
+      - seaweedfs-data:/data
+    ports:
+      - "8333:8333"
+    command: >
+      server -dir=/data
+             -master.volumeSizeLimitMB=128
+             -s3
+             -s3.config=/etc/seaweedfs/s3config.json
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   gc-bridge:
     build:
@@ -84,7 +103,8 @@ services:
       PORT: "9001"
       LOG_LEVEL: info
     volumes:
-      - ./gc-bridge/src:/app/src
+      - ./gc-bridge:/app
+      - gc-bridge-node-modules:/app/node_modules
     ports:
       - "9001:9001"
 
@@ -102,5 +122,6 @@ services:
 
 volumes:
   postgres-data:
-  demo-archive:
+  seaweedfs-data:
   frontend-node-modules:
+  gc-bridge-node-modules:

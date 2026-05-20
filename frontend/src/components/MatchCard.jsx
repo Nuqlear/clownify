@@ -16,6 +16,8 @@ import { Chip } from "./ui/Chip.jsx";
 import { Avatar } from "./ui/Avatar.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { aliasTag, displayName, fmtNumber, fmtRelativeTime } from "../lib/format.js";
+import { mapMeta } from "../lib/maps.js";
+import { MapIcon } from "./ui/MapIcon.jsx";
 
 const TYPE_PRETTY = {
   ace: "ace",
@@ -45,10 +47,15 @@ export function prettyHighlightType(t) {
 
 function deriveOutcome(card) {
   const headline = card.friends?.[0];
-  if (!headline || card.final_score_t == null || card.final_score_ct == null) return null;
-  const mine = headline.side_start === "T" ? card.final_score_t : card.final_score_ct;
-  const opp = headline.side_start === "T" ? card.final_score_ct : card.final_score_t;
-  if (mine == null || opp == null) return null;
+  if (!headline) return null;
+  // Prefer team-identity scores (the in-game scoreboard "13-3" numbers).
+  // Fall back to side scores for older matches that haven't been re-parsed
+  // since team_score persistence landed.
+  const tScore = card.team_score_t ?? card.final_score_t;
+  const ctScore = card.team_score_ct ?? card.final_score_ct;
+  if (tScore == null || ctScore == null) return null;
+  const mine = headline.side_start === "T" ? tScore : ctScore;
+  const opp = headline.side_start === "T" ? ctScore : tScore;
   if (mine > opp) return { tone: "win", label: "win", mine, opp };
   if (mine < opp) return { tone: "loss", label: "loss", mine, opp };
   return { tone: "draw", label: "draw", mine, opp };
@@ -120,22 +127,21 @@ function Header({ card, outcome }) {
 }
 
 function MapTile({ map }) {
+  const meta = mapMeta(map);
   return (
     <div
+      title={meta.label}
       style={{
         width: 56,
         height: 32,
         borderRadius: "var(--radius-sm)",
-        background: "linear-gradient(135deg, #2a2a33, #17171d)",
+        background: "var(--surface-2)",
         display: "flex",
-        alignItems: "flex-end",
-        padding: "3px 5px",
-        fontFamily: "var(--font-mono)",
-        fontSize: 10,
-        color: "var(--fg-2)",
+        alignItems: "center",
+        justifyContent: "center",
       }}
     >
-      {map ?? "—"}
+      <MapIcon map={map} size={28} title={meta.label} />
     </div>
   );
 }

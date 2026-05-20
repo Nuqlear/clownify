@@ -12,6 +12,7 @@ All routes require the admin role.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
+import sqlalchemy as sa
 from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +20,7 @@ from app.auth.dependencies import require_admin
 from app.auth.session import delete_sessions_for_player
 from app.auth.steam_api import resolve_steam_id
 from app.db import get_session
-from app.ingest import backfill as backfill_service
+from app.ingest.wake import signal_wake
 from app.models.credentials import PlayerCredentials
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
@@ -27,6 +28,7 @@ from app.models.player import Player
 from app.models.poll_log import PollLog
 from app.schemas.admin import (
     AddPlayerRequest,
+    AdminPlayerPage,
     AdminPlayerRead,
     AdminStatus,
     ConfigPatchRequest,
@@ -34,21 +36,24 @@ from app.schemas.admin import (
     FriendPollSummary,
     PatchPlayerRequest,
 )
-from app.schemas.backfill import BackfillRequest, BackfillStatus
 from app.services.config import get_match_fetch_interval, set_match_fetch_interval
 from app.services.players import ensure_player
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
-@router.get("/players", response_model=list[AdminPlayerRead])
+@router.get("/players", response_model=AdminPlayerPage)
 async def list_players(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
-) -> list[AdminPlayerRead]:
-    """Every player ever encountered, friend or not, with per-friend onboarding/status."""
-    # We want one row per player; LEFT JOIN credentials so non-friends still appear.
-    # Plus a per-player "last match played at" via a correlated subquery.
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> AdminPlayerPage:
+    """Paginated list of every player ever seen, with an optional substring search.
+
+    ``q`` matches case-insensitively against display_name, alias, or steam_id.
+    """
     last_match_subq = (
         select(func.max(Match.played_at))
         .join(MatchPlayer, MatchPlayer.match_id == Match.steam_match_id)
@@ -57,7 +62,7 @@ async def list_players(
         .scalar_subquery()
     )
 
-    stmt = (
+    base = (
         select(
             Player,
             PlayerCredentials.is_active,
@@ -65,24 +70,44 @@ async def list_players(
             last_match_subq.label("last_match_played_at"),
         )
         .outerjoin(PlayerCredentials, PlayerCredentials.steam_id == Player.steam_id)
-        .order_by(desc(Player.is_friend), desc(Player.last_seen_at))
     )
-    rows = (await db.execute(stmt)).all()
-
-    return [
-        AdminPlayerRead(
-            steam_id=str(player.steam_id),
-            display_name=player.display_name,
-            avatar_url=player.avatar_url,
-            alias=player.alias,
-            is_friend=player.is_friend,
-            is_active=bool(is_active),
-            onboarded_at=onboarded_at,
-            last_seen_at=player.last_seen_at,
-            last_match_played_at=last_match,
+    if q:
+        pattern = f"%{q.strip()}%"
+        base = base.where(
+            (Player.display_name.ilike(pattern))
+            | (Player.alias.ilike(pattern))
+            | (func.cast(Player.steam_id, sa.String).ilike(pattern))
         )
-        for player, is_active, onboarded_at, last_match in rows
-    ]
+
+    # Count uses the SAME filter set; clone before pagination + ordering.
+    total = await db.scalar(select(func.count()).select_from(base.subquery()))
+
+    page_stmt = (
+        base.order_by(desc(Player.is_friend), desc(Player.last_seen_at))
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = (await db.execute(page_stmt)).all()
+
+    return AdminPlayerPage(
+        total=int(total or 0),
+        limit=limit,
+        offset=offset,
+        items=[
+            AdminPlayerRead(
+                steam_id=str(player.steam_id),
+                display_name=player.display_name,
+                avatar_url=player.avatar_url,
+                alias=player.alias,
+                is_friend=player.is_friend,
+                is_active=bool(is_active),
+                onboarded_at=onboarded_at,
+                last_seen_at=player.last_seen_at,
+                last_match_played_at=last_match,
+            )
+            for player, is_active, onboarded_at, last_match in rows
+        ],
+    )
 
 
 @router.post("/players", response_model=AdminPlayerRead, status_code=status.HTTP_201_CREATED)
@@ -242,62 +267,128 @@ async def admin_status(
     )
 
 
-@router.post("/backfill", response_model=BackfillStatus, status_code=status.HTTP_202_ACCEPTED)
-async def trigger_backfill(
-    payload: BackfillRequest,
+@router.get("/matches")
+async def list_matches(
     _admin: Player = Depends(require_admin),
-) -> BackfillStatus:
-    """Spawn a backfill job for the selected friends and day-window.
+    db: AsyncSession = Depends(get_session),
+    download_status: str | None = None,
+    analysis_status: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, object]:
+    """Paginated match list for the admin dashboard."""
+    base = select(Match)
+    if download_status:
+        base = base.where(Match.download_status == download_status)
+    if analysis_status:
+        base = base.where(Match.analysis_status == analysis_status)
 
-    Backfill walks each friend's share-code chain forward from their
-    current `latest_share_code` via the Steam Web API and resolves demo
-    URLs through the gc-bridge sidecar. The job runs asynchronously; poll
-    `GET /api/admin/backfill/:id` for status.
-    """
-    job = await backfill_service.start_backfill(friends=payload.friends, days=payload.days)
-    return BackfillStatus(**job.status())
+    total = await db.scalar(
+        select(func.count()).select_from(base.subquery())
+    )
+
+    page_stmt = base.order_by(Match.played_at.desc()).limit(limit).offset(offset)
+    rows = (await db.execute(page_stmt)).scalars().all()
+    return {
+        "total": int(total or 0),
+        "limit": limit,
+        "offset": offset,
+        "items": [
+            {
+                "match_id": str(m.steam_match_id),
+                "share_code": m.share_code,
+                "match_type": m.match_type,
+                "map": m.map,
+                "played_at": m.played_at.isoformat(),
+                "duration_seconds": m.duration_seconds,
+                "final_score_t": m.final_score_t,
+                "final_score_ct": m.final_score_ct,
+                "download_status": m.download_status,
+                "analysis_status": m.analysis_status,
+                "error_message": m.error_message,
+            }
+            for m in rows
+        ],
+    }
 
 
-@router.get("/backfill/{job_id}", response_model=BackfillStatus)
-async def get_backfill_status(
-    job_id: str,
-    _admin: Player = Depends(require_admin),
-) -> BackfillStatus:
-    job = backfill_service.get_job(job_id)
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="job not found")
-    return BackfillStatus(**job.status())
-
-
-@router.get("/backfill", response_model=list[BackfillStatus])
-async def list_backfill_jobs(_admin: Player = Depends(require_admin)) -> list[BackfillStatus]:
-    return [BackfillStatus(**j.status()) for j in backfill_service.list_jobs()]
-
-
-@router.post("/matches/{match_id}/reparse", status_code=status.HTTP_202_ACCEPTED)
-async def reparse_match(
+@router.post("/matches/{match_id}/parse", status_code=status.HTTP_202_ACCEPTED)
+async def trigger_parse(
     match_id: int,
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
-    """Queue one match for re-parsing.
+    """Trigger parse for one match (downloading first if needed).
 
-    Sets ``analysis_status='pending'``; the parser-worker picks it up via
-    its SKIP-LOCKED claim on the next tick. Idempotent — the persist layer
-    deletes prior events/stats/highlights for the match before inserting.
+    - download_status='complete' → flips analysis_status='pending'; parser-
+      worker picks it up.
+    - download_status in {'skipped', 'failed'} → flips download_status=
+      'requested' so the ingest-worker download-queue runs the fetch,
+      then parser-worker takes it from there.
+    - any other state is a no-op with 400.
     """
     match = await db.get(Match, match_id)
     if match is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
-    if match.download_status != "complete":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"cannot re-parse: download_status is {match.download_status!r}",
-        )
-    match.analysis_status = "pending"
-    match.error_message = None
+
+    if match.download_status == "complete":
+        match.analysis_status = "pending"
+        match.error_message = None
+        await db.commit()
+        return {"status": "queued_for_parse", "match_id": str(match_id)}
+
+    if match.download_status in ("skipped", "failed"):
+        if not match.share_code:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="cannot download: match row has no share_code",
+            )
+        match.download_status = "requested"
+        match.analysis_status = "pending"
+        match.error_message = None
+        await db.commit()
+        return {"status": "queued_for_download_then_parse", "match_id": str(match_id)}
+
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=(
+            f"cannot trigger parse: download_status={match.download_status!r}, "
+            f"analysis_status={match.analysis_status!r}"
+        ),
+    )
+
+
+@router.delete("/matches/{match_id}")
+async def delete_match(
+    match_id: int,
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    """Cascade-delete a match and every related event/stat row.
+
+    Does NOT delete the demo objects from S3 — those live independently
+    and can be GC'd separately if needed.
+    """
+    match = await db.get(Match, match_id)
+    if match is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
+    await db.delete(match)
     await db.commit()
-    return {"status": "queued", "match_id": str(match_id)}
+    return {"status": "deleted", "match_id": str(match_id)}
+
+
+@router.post("/ingest/run", status_code=status.HTTP_202_ACCEPTED)
+async def trigger_ingest_now(
+    _admin: Player = Depends(require_admin),
+) -> dict[str, object]:
+    """Wake the ingest-worker immediately, bypassing its sleep timer.
+
+    Sends a Postgres NOTIFY on ``clownify_ingest_wake``. The worker holds a
+    persistent LISTEN connection and sets an asyncio event the poll loop
+    races against its interval timer.
+    """
+    await signal_wake()
+    return {"status": "woken"}
 
 
 @router.post("/reparse-all", status_code=status.HTTP_202_ACCEPTED)

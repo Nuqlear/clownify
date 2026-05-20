@@ -15,11 +15,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, insert
+import httpx
+from sqlalchemy import delete, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis.highlights import HighlightCandidateDetected
+from app.auth.steam_api import SteamAPIError, get_player_bans, get_player_summaries
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
 from app.analysis.stats import PlayerStats, adr
@@ -56,9 +58,29 @@ async def persist_match(
     its FK relationships intact).
     """
     await _delete_prior(db, match_id)
+    # Backfill columns the GC didn't give us at ingest time. The CS2 GC no
+    # longer surfaces the map name in match-info responses (roundstatsall[0].
+    # map is now null), nor halftime scores or the match duration; we derive
+    # everything we need from the parsed rounds here.
+    map_name = parsed.header.get("map_name") if parsed.header else None
+    final_score_t = sum(1 for r in rounds_meta if r.winner_side == "T")
+    final_score_ct = sum(1 for r in rounds_meta if r.winner_side == "CT")
+    duration = sum((r.duration_seconds or 0) for r in rounds_meta) or None
+    match_row = await db.get(Match, match_id)
+    if match_row is not None:
+        if isinstance(map_name, str) and map_name and (
+            match_row.map == "unknown" or not match_row.map
+        ):
+            match_row.map = map_name[:32]
+        match_row.final_score_t = final_score_t
+        match_row.final_score_ct = final_score_ct
+        if duration is not None:
+            match_row.duration_seconds = int(duration)
     await _ensure_player_rows(db, list(counting_stats.keys()))
     await _insert_rounds(db, match_id, rounds_meta)
-    await _insert_match_players(db, match_id, counting_stats, side_per_player or {})
+    await _insert_match_players(
+        db, match_id, counting_stats, side_per_player or {}, rounds_meta,
+    )
     await _insert_kills(db, match_id, parsed.kills)
     await _insert_damages(db, match_id, parsed.damages)
     await _insert_grenades(db, match_id, parsed.grenades)
@@ -119,22 +141,55 @@ async def _delete_prior(db: AsyncSession, match_id: int) -> None:
 
 
 async def _ensure_player_rows(db: AsyncSession, steam_ids: list[int]) -> None:
-    """Insert minimal players rows for any SteamIDs we haven't seen before.
+    """Insert player rows for newly-seen SteamIDs and backfill their profiles.
 
     The parser sees ~10 SteamIDs per match. Most will already be in the
     `players` table from a previous match; the rest are inserted with bare
-    SteamID values via ON CONFLICT DO NOTHING. Steam Web API profile
-    refresh happens lazily in ``app.services.players.ensure_player`` when
-    those rows are touched by the UI or sign-in.
+    SteamID values via ON CONFLICT DO NOTHING, then we fetch their Steam
+    Web API summary + ban data in one bulk call so the UI has display
+    names and avatars even for non-friends who appear in a match.
 
-    Without this step, the foreign-key constraint on `match_players.steam_id`
-    would reject the insert.
+    Steam API failures are swallowed — profile data will be refreshed the
+    next time the row is touched.
     """
     if not steam_ids:
         return
     stmt = pg_insert(Player).values([{"steam_id": sid} for sid in steam_ids])
     stmt = stmt.on_conflict_do_nothing(index_elements=[Player.steam_id])
     await db.execute(stmt)
+    await db.flush()
+
+    # Find rows that still lack a cached profile and refresh them in one batch.
+    stale_stmt = select(Player).where(
+        Player.steam_id.in_(steam_ids),
+        Player.last_summary_refresh.is_(None),
+    )
+    stale_rows = (await db.execute(stale_stmt)).scalars().all()
+    if not stale_rows:
+        return
+
+    stale_ids = [int(r.steam_id) for r in stale_rows]
+    try:
+        summaries = await get_player_summaries(stale_ids)
+        bans = await get_player_bans(stale_ids)
+    except (SteamAPIError, httpx.HTTPError):
+        return
+
+    now = datetime.now(timezone.utc)
+    for row in stale_rows:
+        summary = summaries.get(int(row.steam_id))
+        if summary is not None:
+            row.display_name = summary.get("personaname")
+            row.avatar_url = summary.get("avatarfull") or summary.get("avatarmedium")
+        ban = bans.get(int(row.steam_id))
+        if ban is not None:
+            if ban.get("VACBanned"):
+                row.vac_status = f"VAC ({ban.get('NumberOfVACBans', 1)})"
+            elif ban.get("NumberOfGameBans"):
+                row.vac_status = f"Game-banned ({ban['NumberOfGameBans']})"
+            else:
+                row.vac_status = "clean"
+        row.last_summary_refresh = now
 
 
 async def _insert_rounds(db: AsyncSession, match_id: int, rounds: list[RoundMeta]) -> None:
@@ -172,20 +227,78 @@ async def _insert_match_players(
     match_id: int,
     stats: dict[int, PlayerStats],
     side_per_player: dict[int, str],
+    rounds: list[RoundMeta],
 ) -> None:
-    """Populate the (match_id, steam_id) join rows so per-player UIs have hits."""
+    """Populate the (match_id, steam_id) join rows so per-player UIs have hits.
+
+    Also computes each player's team-identity score by walking the rounds
+    list with the standard MR12 halftime + OT side-swap logic (matches the
+    frontend `lib/teams.js::computeTeamScores`). Players that started on T
+    get the same team_score; same for CT. Players with no recorded
+    side_start get None (best effort).
+    """
     if not stats:
         return
+    team_t_score, team_ct_score = _compute_team_identity_scores(rounds)
     rows = [
         {
             "match_id": match_id,
             "steam_id": steam_id,
             "side_start": side_per_player.get(steam_id),
-            "team_score": None,  # populated in Phase B once we extract halftime scores
+            "team_score": _team_score_for_side(
+                side_per_player.get(steam_id), team_t_score, team_ct_score,
+            ),
         }
         for steam_id in stats
     ]
     await db.execute(insert(MatchPlayer), rows)
+
+
+def _compute_team_identity_scores(rounds: list[RoundMeta]) -> tuple[int, int]:
+    """Walk rounds with MR12 halftime + OT swap logic; return (team_t, team_ct).
+
+    CS2 Premier swaps sides after round 12, then every 3 OT rounds.
+    The "team T" identity = the squad that started on T. After halftime
+    they're on CT; a CT-side round win counts for team T.
+    """
+    team_t = 0
+    team_ct = 0
+    for r in rounds:
+        if r.winner_side not in ("T", "CT"):
+            continue
+        flipped = _team_t_is_on_ct_at(r.round_number)
+        team_t_won = r.winner_side == ("CT" if flipped else "T")
+        if team_t_won:
+            team_t += 1
+        else:
+            team_ct += 1
+    return team_t, team_ct
+
+
+def _team_t_is_on_ct_at(round_number: int) -> bool:
+    """Side-swap predicate for MR12 + OT. R1-12 first half; R13-24 second
+    half; OT halves are 3 rounds each starting at R25."""
+    halftime_after = 12
+    ot_half_length = 3
+    if round_number <= halftime_after:
+        return False
+    if round_number <= halftime_after * 2:
+        return True
+    ot_round = round_number - halftime_after * 2  # 1, 2, 3, …
+    ot_half = (ot_round + ot_half_length - 1) // ot_half_length  # ceil-div
+    return ot_half % 2 == 0
+
+
+def _team_score_for_side(
+    side_start: str | None,
+    team_t_score: int,
+    team_ct_score: int,
+) -> int | None:
+    if side_start == "T":
+        return team_t_score
+    if side_start == "CT":
+        return team_ct_score
+    return None
 
 
 async def _insert_kills(db: AsyncSession, match_id: int, df: Any) -> None:
@@ -219,7 +332,15 @@ async def _insert_kills(db: AsyncSession, match_id: int, df: Any) -> None:
 async def _insert_damages(db: AsyncSession, match_id: int, df: Any) -> None:
     if df is None:
         return
-    dmg_col = _pick(df, "dmg_health", "damage", "hp_damage")
+    # awpy exposes two damage columns:
+    #   dmg_health      — raw weapon damage, NOT clamped to remaining HP. An
+    #                     AWP headshot on a 100-HP target reports ~451 here.
+    #   dmg_health_real — actual HP removed, clamped to remaining HP. Sums
+    #                     across a round are bounded by 100 per (attacker,
+    #                     victim), which is what the per-round damage rollup
+    #                     and per-kill total expect.
+    # Older awpy versions only had dmg_health, so we fall back to it.
+    dmg_col = _pick(df, "dmg_health_real", "dmg_health", "damage", "hp_damage")
     armor_col = _pick(df, "dmg_armor", "armor_damage")
     if dmg_col is None:
         return
@@ -243,20 +364,21 @@ async def _insert_damages(db: AsyncSession, match_id: int, df: Any) -> None:
 
 
 async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
-    """Persist one row per grenade throw.
+    """Persist one row per grenade throw — with full trajectory.
 
-    The dataframe is already deduped + normalised by
-    ``parser._normalise_grenades`` (see that function for the why). We just
-    map the columns to the table.
+    The dataframe is deduped + normalised by ``parser._normalise_grenades``,
+    which attaches a ``trajectory`` column (list of structs) and ``land_x/y/z``
+    per row. We serialise both into JSONB columns on the grenades table so
+    the frontend Nades tab can render the in-flight path + landing point
+    without re-parsing the demo.
     """
     if df is None:
         return
     rows = []
     for r in df.iter_rows(named=True):
-        throw_pos = None
-        x, y, z = r.get("X"), r.get("Y"), r.get("Z")
-        if x is not None and y is not None and z is not None:
-            throw_pos = {"x": float(x), "y": float(y), "z": float(z)}
+        throw_pos = _xyz_from(r.get("X"), r.get("Y"), r.get("Z"))
+        land_pos = _xyz_from(r.get("land_x"), r.get("land_y"), r.get("land_z"))
+        trajectory = _serialise_trajectory(r.get("trajectory"))
         rows.append(
             {
                 "match_id": match_id,
@@ -266,12 +388,46 @@ async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
                 "grenade_type": str(r.get("grenade_type") or "unknown")[:32],
                 "throw_position": throw_pos,
                 "throw_velocity": None,
-                "trajectory": None,
-                "land_position": None,
+                "trajectory": trajectory,
+                "land_position": land_pos,
             }
         )
     if rows:
         await db.execute(insert(Grenade), rows)
+
+
+def _xyz_from(x: Any, y: Any, z: Any) -> dict[str, float] | None:
+    if x is None or y is None or z is None:
+        return None
+    try:
+        return {"x": float(x), "y": float(y), "z": float(z)}
+    except (TypeError, ValueError):
+        return None
+
+
+def _serialise_trajectory(raw: Any) -> list[dict[str, float]] | None:
+    """Convert the polars list-of-structs trajectory into plain JSON.
+
+    Each entry becomes ``{"tick": int, "x": float, "y": float, "z": float}``;
+    rows with missing positions are dropped (defensively).
+    """
+    if raw is None:
+        return None
+    out: list[dict[str, float]] = []
+    try:
+        for p in raw:
+            if p is None:
+                continue
+            tick = p.get("tick") if isinstance(p, dict) else getattr(p, "tick", None)
+            x = p.get("X") if isinstance(p, dict) else getattr(p, "X", None)
+            y = p.get("Y") if isinstance(p, dict) else getattr(p, "Y", None)
+            z = p.get("Z") if isinstance(p, dict) else getattr(p, "Z", None)
+            if tick is None or x is None or y is None or z is None:
+                continue
+            out.append({"tick": int(tick), "x": float(x), "y": float(y), "z": float(z)})
+    except TypeError:
+        return None
+    return out or None
 
 
 async def _insert_smokes(db: AsyncSession, match_id: int, df: Any) -> None:

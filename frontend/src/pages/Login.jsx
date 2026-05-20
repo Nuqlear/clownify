@@ -53,30 +53,17 @@ export function Login() {
           🤡
         </span>
 
-        <div>
-          <h1
-            style={{
-              fontSize: 32,
-              fontWeight: 600,
-              color: "var(--fg-0)",
-              letterSpacing: "-0.02em",
-              margin: 0,
-            }}
-          >
-            sign in to clownify
-          </h1>
-          <p
-            style={{
-              fontSize: 14,
-              color: "var(--fg-2)",
-              marginTop: 8,
-              lineHeight: 1.5,
-            }}
-          >
-            reads are public — feed, matches, profiles, leaderboard. you only
-            need this to edit your own codes or run admin actions.
-          </p>
-        </div>
+        <h1
+          style={{
+            fontSize: 32,
+            fontWeight: 600,
+            color: "var(--fg-0)",
+            letterSpacing: "-0.02em",
+            margin: 0,
+          }}
+        >
+          sign in to clownify
+        </h1>
 
         {error && (
           <div

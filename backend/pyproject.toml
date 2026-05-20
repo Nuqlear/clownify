@@ -17,6 +17,8 @@ dependencies = [
     "python3-openid==3.2.0",
     "itsdangerous==2.2.0",
     "anyio==4.7.0",
+    # S3-compatible object storage for the demo archive (SeaweedFS in dev).
+    "aioboto3==13.2.0",
     # CS demo parsing — awpy pulls demoparser2 transitively at the right version
     "awpy==2.0.2",
     # GC interaction lives in the `gc-bridge` Node sidecar (see /gc-bridge);
@@ -34,6 +36,7 @@ dev = [
     "ruff==0.8.4",
     "respx==0.21.1",
     "mypy==1.13.0",
+    "moto[s3,server]==5.0.18",
 ]
 
 [build-system]
@@ -67,5 +70,5 @@ module = "tests.*"
 disallow_untyped_defs = false
 # Third-party libraries without type stubs we depend on.
 [[tool.mypy.overrides]]
-module = ["awpy.*", "demoparser2.*", "openid.*"]
+module = ["awpy.*", "demoparser2.*", "openid.*", "aioboto3.*", "aiobotocore.*", "botocore.*"]
 ignore_missing_imports = true

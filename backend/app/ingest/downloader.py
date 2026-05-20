@@ -1,9 +1,14 @@
 """Demo file downloader.
 
-Downloads `.dem.bz2` from Valve's CDN, decompresses to `.dem`, and stores
-both copies under `DEMO_ARCHIVE_PATH/<match_id>.{dem.bz2,dem}`. Pure I/O —
-no Steam, no GC — so this layer is straightforward to unit-test with httpx
-mocks.
+Downloads ``.dem.bz2`` from Valve's CDN and uploads both the compressed
+archive and the decompressed demo into the S3 demo bucket. Pure I/O — no
+Steam, no GC — so this layer is straightforward to unit-test with httpx
++ moto mocks.
+
+Idempotency: if the compressed object already exists in S3, the Valve
+download is skipped; if the decompressed object already exists, the
+bz2 step is skipped. So re-running ``download_demo`` for an already-archived
+match is essentially a HEAD-only no-op.
 """
 
 from __future__ import annotations
@@ -11,11 +16,17 @@ from __future__ import annotations
 import asyncio
 import bz2
 import logging
-from pathlib import Path
 
 import httpx
 
 from app.settings import get_settings
+from app.storage import (
+    compressed_key,
+    decompressed_key,
+    ensure_bucket,
+    object_exists,
+    s3_client,
+)
 
 log = logging.getLogger(__name__)
 
@@ -29,34 +40,39 @@ async def download_demo(
     steam_match_id: int,
     demo_url: str,
     http_client: httpx.AsyncClient | None = None,
-) -> tuple[Path, Path]:
-    """Download a demo from Valve, decompress, and return both paths.
+) -> None:
+    """Fetch a demo from Valve, decompress, and persist both forms to S3."""
+    bucket = get_settings().s3_bucket
+    c_key = compressed_key(steam_match_id)
+    d_key = decompressed_key(steam_match_id)
 
-    Returns ``(path_compressed, path_decompressed)``. If the compressed file
-    already exists on disk, the download is skipped and only decompression
-    runs (idempotent).
-    """
-    archive_root = Path(get_settings().demo_archive_path)
-    archive_root.mkdir(parents=True, exist_ok=True)
+    async with s3_client() as s3:
+        await ensure_bucket(s3, bucket)
 
-    path_compressed = archive_root / f"{steam_match_id}.dem.bz2"
-    path_decompressed = archive_root / f"{steam_match_id}.dem"
+        compressed_bytes: bytes | None = None
 
-    if not path_compressed.exists():
-        log.info("downloading demo for match=%s", steam_match_id)
-        if http_client is not None:
-            data = await _fetch(http_client, demo_url)
+        if not await object_exists(s3, bucket, c_key):
+            log.info("downloading demo for match=%s", steam_match_id)
+            if http_client is not None:
+                compressed_bytes = await _fetch(http_client, demo_url)
+            else:
+                async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+                    compressed_bytes = await _fetch(client, demo_url)
+            await s3.put_object(Bucket=bucket, Key=c_key, Body=compressed_bytes)  # type: ignore[attr-defined]
         else:
-            async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
-                data = await _fetch(client, demo_url)
-        path_compressed.write_bytes(data)
-    else:
-        log.debug("compressed demo already present for match=%s; skipping download", steam_match_id)
+            log.debug("compressed demo already in S3 for match=%s; skipping fetch", steam_match_id)
 
-    if not path_decompressed.exists():
-        await asyncio.to_thread(_decompress, path_compressed, path_decompressed)
-
-    return path_compressed, path_decompressed
+        if not await object_exists(s3, bucket, d_key):
+            if compressed_bytes is None:
+                obj = await s3.get_object(Bucket=bucket, Key=c_key)  # type: ignore[attr-defined]
+                compressed_bytes = await obj["Body"].read()
+            decompressed = await asyncio.to_thread(bz2.decompress, compressed_bytes)
+            await s3.put_object(Bucket=bucket, Key=d_key, Body=decompressed)  # type: ignore[attr-defined]
+        else:
+            log.debug(
+                "decompressed demo already in S3 for match=%s; skipping decompress",
+                steam_match_id,
+            )
 
 
 async def _fetch(client: httpx.AsyncClient, url: str) -> bytes:
@@ -68,16 +84,6 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> bytes:
         # Demos are at least tens of KB even for the shortest matches.
         raise DownloadError(f"GET {url} returned suspiciously small body ({len(body)} bytes)")
     return body
-
-
-def _decompress(src: Path, dst: Path) -> None:
-    with bz2.open(src, "rb") as zf, open(dst, "wb") as out:
-        # Stream in modest chunks rather than slurping the whole demo into RAM.
-        while True:
-            chunk = zf.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
 
 
 __all__ = ["DownloadError", "download_demo"]

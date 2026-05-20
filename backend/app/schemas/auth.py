@@ -15,6 +15,8 @@ class CurrentUser(BaseModel):
     is_friend: bool
     is_onboarded: bool
     alias: str | None
+    has_auth_code: bool
+    has_latest_share_code: bool
 
 
 __all__ = ["CurrentUser"]

@@ -1,20 +1,88 @@
-// Players page — one-row-per-friend cards. Full row is clickable; opens
-// /players/:steam_id. Mirrors the design kit's PlayersGrid layout.
+// Players — sortable table of the regulars, with map / window / min-matches
+// / friend-subset filters. Click any column header to sort by that stat.
+//
+// URL state in ?sort / ?dir / ?map (CSV) / ?min_matches / ?since / ?until /
+// ?friends so views are shareable.
 
-import { Link } from "react-router-dom";
-import { usePlayers } from "../api/queries.js";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+
+import { useLeaderboard } from "../api/queries.js";
+import { DateRangePicker } from "../components/DateRangePicker.jsx";
+import { FriendFilter } from "../components/FriendFilter.jsx";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { ErrorBox, Loading } from "../components/Loading.jsx";
 import { aliasTag, displayName, fmtNumber, fmtRelativeTime } from "../lib/format.js";
+import { MAP_SLUGS, mapMeta } from "../lib/maps.js";
+
+const COLUMNS = [
+  { key: "rank",         label: "#",          width: 36,  align: "left",  sortable: false },
+  { key: "player",       label: "player",     width: null, align: "left",  sortable: true },
+  { key: "matches",      label: "matches",    width: 80,  align: "right", sortable: true },
+  { key: "rating_hltv",  label: "rating",     width: 80,  align: "right", sortable: true, fmt: (v) => fmtNumber(v, 2) },
+  { key: "kd_ratio",     label: "k/d",        width: 70,  align: "right", sortable: true, fmt: (v) => fmtNumber(v, 2) },
+  { key: "adr",          label: "adr",        width: 70,  align: "right", sortable: true, fmt: (v) => fmtNumber(v, 0) },
+  { key: "kast_percent", label: "kast",       width: 70,  align: "right", sortable: true, fmt: (v) => pct(v) },
+  { key: "headshot_percent", label: "hs%",    width: 70,  align: "right", sortable: true, fmt: (v) => pct(v) },
+  { key: "win_percent",  label: "win%",       width: 70,  align: "right", sortable: true, fmt: (v) => pct(v) },
+  { key: "last_match_played_at", label: "last played", width: 120, align: "right", sortable: true,
+    fmt: (v) => (v ? fmtRelativeTime(v) : "—") },
+];
+
+const DEFAULT_SORT = "rating_hltv";
+const DEFAULT_DIR = "desc";
 
 export function Players() {
-  const q = usePlayers();
-  if (q.isLoading) return <Loading label="loading players…" />;
-  if (q.isError) return <ErrorBox error={q.error} />;
+  const [search, setSearch] = useSearchParams();
+  const maps = parseCsv(search.get("map"));
+  const minMatches = clampInt(search.get("min_matches"), 1, 1000, 1);
+  const since = search.get("since") || null;
+  const until = search.get("until") || null;
+  const friends = parseCsv(search.get("friends"));
+  const sortKey = search.get("sort") || DEFAULT_SORT;
+  const sortDir = search.get("dir") === "asc" ? "asc" : "desc";
 
-  const friends = q.data.filter((p) => p.is_friend !== false);
+  const setParam = (key, value) => {
+    const sp = new URLSearchParams(search);
+    if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) {
+      sp.delete(key);
+    } else if (Array.isArray(value)) {
+      sp.set(key, value.join(","));
+    } else {
+      sp.set(key, String(value));
+    }
+    setSearch(sp, { replace: true });
+  };
+
+  const toggleSort = (key) => {
+    const sp = new URLSearchParams(search);
+    if (key === sortKey) {
+      sp.set("dir", sortDir === "desc" ? "asc" : "desc");
+    } else {
+      sp.set("sort", key);
+      // Sensible default direction per column: numeric stats default desc
+      // (higher is better); player name defaults asc (A→Z).
+      sp.set("dir", key === "player" ? "asc" : "desc");
+    }
+    setSearch(sp, { replace: true });
+  };
+
+  // Always fetch with a stable backend metric; we re-sort on the client so
+  // any column header is clickable without round-tripping. The response
+  // already carries the strip stats per row.
+  const q = useLeaderboard({
+    metric: "rating_hltv",
+    since,
+    until,
+    map: maps.length ? maps.join(",") : undefined,
+    min_matches: minMatches,
+    friends,
+  });
+
+  const rows = q.data?.rows ?? [];
+  const sortedRows = sortRows(rows, sortKey, sortDir);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -38,14 +106,50 @@ export function Players() {
             marginTop: 4,
           }}
         >
-          the regulars · {friends.length} friend{friends.length === 1 ? "" : "s"}
+          {sortedRows.length} qualify · click any column to sort
         </div>
       </div>
 
-      {friends.length === 0 ? (
+      <Card
+        style={{
+          display: "grid",
+          gridTemplateColumns: "auto auto auto 1fr auto",
+          gap: 18,
+          alignItems: "end",
+          padding: "12px 16px",
+        }}
+      >
+        <MapMultiSelect
+          selected={maps}
+          onChange={(v) => setParam("map", v)}
+        />
+        <NumberField
+          label="min matches"
+          value={minMatches}
+          onChange={(v) => setParam("min_matches", v)}
+        />
+        <div>
+          <Eyebrow>window</Eyebrow>
+          <DateRangePicker
+            value={{ since, until }}
+            onChange={({ since: s, until: u }) => {
+              const sp = new URLSearchParams(search);
+              if (s) sp.set("since", s); else sp.delete("since");
+              if (u) sp.set("until", u); else sp.delete("until");
+              setSearch(sp, { replace: true });
+            }}
+          />
+        </div>
+        <div />
+        <FriendFilter selected={friends} onChange={(v) => setParam("friends", v)} />
+      </Card>
+
+      {q.isLoading && <Loading label="loading…" />}
+      {q.isError && <ErrorBox error={q.error} />}
+      {q.isSuccess && sortedRows.length === 0 && (
         <div
           style={{
-            padding: 60,
+            padding: 40,
             textAlign: "center",
             color: "var(--fg-3)",
             fontSize: 13,
@@ -53,235 +157,375 @@ export function Players() {
             borderRadius: "var(--radius-lg)",
           }}
         >
-          no registered friends yet. ask the admin to add some.
-        </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {friends.map((p) => (
-            <PlayerCard key={p.steam_id} player={p} />
-          ))}
+          no one meets these filters yet. lower the bar.
         </div>
       )}
-    </div>
-  );
-}
 
-function PlayerCard({ player: p }) {
-  const winPct =
-    p.win_percent != null ? Math.round(p.win_percent) : null;
-
-  return (
-    <Link
-      to={`/players/${p.steam_id}`}
-      style={{
-        textDecoration: "none",
-        borderBottom: "none",
-        color: "inherit",
-      }}
-    >
-      <Card
-        padded={false}
-        style={{
-          cursor: "pointer",
-          transition: "all var(--dur-fast) var(--ease-out)",
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = "var(--surface-2)";
-          e.currentTarget.style.borderColor = "var(--border-strong)";
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = "var(--surface-1)";
-          e.currentTarget.style.borderColor = "var(--border)";
-        }}
-      >
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "auto 1fr auto auto auto",
-            gap: 20,
-            alignItems: "center",
-            padding: 18,
-          }}
-        >
-          <Identity player={p} />
-          <StatStrip player={p} />
-          <WinLoss matches={p.matches_played} winPct={winPct} />
-          <span style={{ display: "flex", alignItems: "center", color: "var(--fg-3)" }}>
-            <Icon name="chevronR" size={16} />
-          </span>
-        </div>
-      </Card>
-    </Link>
-  );
-}
-
-function Identity({ player: p }) {
-  const name = displayName(p);
-  const alias = aliasTag(p);
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
-      <Avatar player={p} size={56} />
-      <div style={{ minWidth: 0 }}>
-        <div
-          style={{
-            fontSize: 22,
-            fontWeight: 600,
-            color: "var(--fg-0)",
-            letterSpacing: "-0.01em",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {name}
-        </div>
-        {alias && (
-          <div
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--fg-3)",
-              marginTop: 2,
-            }}
-          >
-            aka {alias}
+      {q.isSuccess && sortedRows.length > 0 && (
+        <Card padded={false} style={{ overflow: "hidden" }}>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+              <thead>
+                <tr>
+                  {COLUMNS.map((c) => (
+                    <ColumnHeader
+                      key={c.key}
+                      col={c}
+                      active={sortKey === c.key}
+                      dir={sortDir}
+                      onClick={() => c.sortable && toggleSort(c.key)}
+                    />
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {sortedRows.map((r, i) => (
+                  <Row key={r.steam_id} row={r} rank={i + 1} />
+                ))}
+              </tbody>
+            </table>
           </div>
-        )}
-        <div
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            color: "var(--fg-3)",
-            marginTop: 4,
-            whiteSpace: "nowrap",
-          }}
-        >
-          {p.matches_played != null
-            ? `${p.matches_played} match${p.matches_played === 1 ? "" : "es"}`
-            : "no matches yet"}
-          {p.last_match_played_at && (
-            <> · last match {fmtRelativeTime(p.last_match_played_at)}</>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function StatStrip({ player: p }) {
-  return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(4, minmax(76px, 1fr))",
-        gap: 6,
-        minWidth: 360,
-      }}
-    >
-      <MiniStat
-        label="rating"
-        value={fmtNumber(p.rating_hltv, 2)}
-        tone={
-          p.rating_hltv == null
-            ? "neutral"
-            : p.rating_hltv >= 1.2
-              ? "pos"
-              : p.rating_hltv < 0.9
-                ? "neg"
-                : "neutral"
-        }
-      />
-      <MiniStat label="adr" value={fmtNumber(p.adr, 0)} />
-      <MiniStat label="kast" value={p.kast_percent != null ? `${Math.round(p.kast_percent)}%` : "—"} />
-      <MiniStat label="hs%" value={p.headshot_percent != null ? `${Math.round(p.headshot_percent)}%` : "—"} />
-    </div>
-  );
-}
-
-function MiniStat({ label, value, tone = "neutral" }) {
-  const color =
-    tone === "pos" ? "var(--positive)" : tone === "neg" ? "var(--negative)" : "var(--fg-0)";
-  return (
-    <div
-      style={{
-        background: "var(--surface-2)",
-        padding: "8px 10px",
-        borderRadius: "var(--radius-sm)",
-      }}
-    >
-      <div
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 10,
-          color: "var(--fg-3)",
-          textTransform: "uppercase",
-          letterSpacing: "0.06em",
-        }}
-      >
-        {label}
-      </div>
-      <div
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 16,
-          fontVariantNumeric: "tabular-nums",
-          color,
-          marginTop: 2,
-        }}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function WinLoss({ matches, winPct }) {
-  if (matches == null) {
-    return (
-      <span
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          color: "var(--fg-3)",
-          minWidth: 120,
-          textAlign: "right",
-        }}
-      >
-        no record yet
-      </span>
-    );
-  }
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "flex-end",
-        gap: 4,
-        minWidth: 120,
-      }}
-    >
-      <span
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 13,
-          color: "var(--fg-1)",
-        }}
-      >
-        {matches} match{matches === 1 ? "" : "es"}
-      </span>
-      {winPct != null && (
-        <span
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            color: "var(--fg-3)",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {winPct}% win rate
-        </span>
+        </Card>
       )}
     </div>
   );
+}
+
+function ColumnHeader({ col, active, dir, onClick }) {
+  return (
+    <th
+      onClick={col.sortable ? onClick : undefined}
+      style={{
+        textAlign: col.align,
+        padding: "10px 14px",
+        fontFamily: "var(--font-mono)",
+        fontSize: 10,
+        color: active ? "var(--fg-1)" : "var(--fg-3)",
+        textTransform: "uppercase",
+        letterSpacing: "0.08em",
+        fontWeight: 500,
+        borderBottom: "1px solid var(--border)",
+        whiteSpace: "nowrap",
+        cursor: col.sortable ? "pointer" : "default",
+        userSelect: "none",
+        width: col.width ?? undefined,
+      }}
+    >
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+        <span>{col.label}</span>
+        {active && <SortArrow dir={dir} />}
+      </span>
+    </th>
+  );
+}
+
+function SortArrow({ dir }) {
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        fontSize: 9,
+        color: "var(--accent)",
+        lineHeight: 1,
+      }}
+    >
+      {dir === "desc" ? "▼" : "▲"}
+    </span>
+  );
+}
+
+function Row({ row, rank }) {
+  const name = displayName(row);
+  const alias = aliasTag(row);
+  return (
+    <tr
+      style={{
+        cursor: "pointer",
+        transition: "background var(--dur-fast) var(--ease-out)",
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+    >
+      <td style={cell({ color: rank <= 3 ? "var(--accent)" : "var(--fg-3)" })}>
+        {rank}
+      </td>
+      <td style={cell({ align: "left" })}>
+        <Link
+          to={`/players/${row.steam_id}`}
+          style={{ display: "flex", alignItems: "center", gap: 10, textDecoration: "none", borderBottom: "none", color: "inherit" }}
+        >
+          <Avatar player={row} size={28} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13, color: "var(--fg-1)", whiteSpace: "nowrap" }}>{name}</div>
+            {alias && (
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--fg-3)" }}>
+                aka {alias}
+              </div>
+            )}
+          </div>
+        </Link>
+      </td>
+      <td style={cellMono()}>{row.matches_played ?? "—"}</td>
+      <td style={cellMono({ color: ratingColor(row.rating_hltv) })}>
+        {fmtNumber(row.rating_hltv, 2)}
+      </td>
+      <td style={cellMono()}>{fmtNumber(row.kd_ratio, 2)}</td>
+      <td style={cellMono()}>{fmtNumber(row.adr, 0)}</td>
+      <td style={cellMono()}>{pct(row.kast_percent)}</td>
+      <td style={cellMono()}>{pct(row.headshot_percent)}</td>
+      <td style={cellMono()}>{pct(row.win_percent)}</td>
+      <td style={cellMono({ color: "var(--fg-3)" })}>
+        {row.last_match_played_at ? fmtRelativeTime(row.last_match_played_at) : "—"}
+      </td>
+    </tr>
+  );
+}
+
+function cell({ align = "left", color = "var(--fg-1)" } = {}) {
+  return {
+    padding: "10px 14px",
+    fontSize: 13,
+    color,
+    borderBottom: "1px solid var(--border)",
+    textAlign: align,
+  };
+}
+
+function cellMono({ color = "var(--fg-1)" } = {}) {
+  return {
+    padding: "10px 14px",
+    fontFamily: "var(--font-mono)",
+    fontVariantNumeric: "tabular-nums",
+    fontSize: 13,
+    color,
+    borderBottom: "1px solid var(--border)",
+    textAlign: "right",
+    whiteSpace: "nowrap",
+  };
+}
+
+function MapMultiSelect({ selected, onChange }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+
+  const toggle = (slug) => {
+    onChange(selected.includes(slug) ? selected.filter((s) => s !== slug) : [...selected, slug]);
+  };
+
+  const label = selected.length === 0
+    ? "any map"
+    : selected.length === 1
+      ? selected[0]
+      : `${selected.length} maps`;
+
+  return (
+    <div ref={rootRef} style={{ position: "relative", display: "flex", flexDirection: "column", gap: 4 }}>
+      <Eyebrow>maps</Eyebrow>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        style={{
+          ...selectStyle,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          minWidth: 130,
+          textAlign: "left",
+        }}
+      >
+        <span>{label}</span>
+        <Icon name="chevronD" size={12} style={{ color: "var(--fg-3)" }} />
+      </button>
+      {open && (
+        <div
+          style={{
+            position: "absolute",
+            top: "calc(100% + 4px)",
+            left: 0,
+            background: "var(--surface-1)",
+            border: "1px solid var(--border-strong)",
+            borderRadius: "var(--radius-md)",
+            boxShadow: "var(--shadow-overlay)",
+            padding: 6,
+            zIndex: 20,
+            minWidth: 180,
+          }}
+        >
+          {selected.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              style={{
+                width: "100%",
+                background: "none",
+                border: "none",
+                padding: "6px 8px",
+                fontFamily: "var(--font-mono)",
+                fontSize: 10,
+                color: "var(--fg-3)",
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                cursor: "pointer",
+                textAlign: "left",
+              }}
+            >
+              clear ({selected.length})
+            </button>
+          )}
+          {MAP_SLUGS.map((slug) => {
+            const meta = mapMeta(slug);
+            const checked = selected.includes(slug);
+            return (
+              <div
+                key={slug}
+                onClick={() => toggle(slug)}
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "16px 1fr",
+                  gap: 10,
+                  alignItems: "center",
+                  padding: "6px 8px",
+                  borderRadius: "var(--radius-sm)",
+                  cursor: "pointer",
+                  background: checked ? "var(--surface-2)" : "transparent",
+                }}
+                onMouseEnter={(e) => {
+                  if (!checked) e.currentTarget.style.background = "var(--surface-2)";
+                }}
+                onMouseLeave={(e) => {
+                  if (!checked) e.currentTarget.style.background = "transparent";
+                }}
+              >
+                <div
+                  style={{
+                    width: 14,
+                    height: 14,
+                    borderRadius: 3,
+                    border: "1.5px solid " + (checked ? "var(--accent)" : "var(--border-strong)"),
+                    background: checked ? "var(--accent)" : "transparent",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {checked && (
+                    <svg viewBox="0 0 12 12" width="10" height="10">
+                      <path d="M2 6.5 L5 9 L10 3.5" fill="none" stroke="var(--on-accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </div>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: meta.color }}>
+                  {slug}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NumberField({ label, value, onChange }) {
+  return (
+    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <Eyebrow>{label}</Eyebrow>
+      <input
+        type="number"
+        min="1"
+        value={value}
+        onChange={(e) => {
+          const n = Number(e.target.value);
+          if (Number.isFinite(n) && n >= 1) onChange(n);
+        }}
+        style={{ ...selectStyle, width: 80 }}
+      />
+    </label>
+  );
+}
+
+function Eyebrow({ children }) {
+  return (
+    <div
+      style={{
+        fontFamily: "var(--font-mono)",
+        fontSize: 10,
+        color: "var(--fg-3)",
+        textTransform: "uppercase",
+        letterSpacing: "0.08em",
+        marginBottom: 4,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+const selectStyle = {
+  appearance: "none",
+  WebkitAppearance: "none",
+  background: "var(--surface-2)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius-xs)",
+  color: "var(--fg-1)",
+  fontFamily: "var(--font-mono)",
+  fontSize: 12,
+  padding: "6px 10px",
+  cursor: "pointer",
+  outline: "none",
+};
+
+function sortRows(rows, key, dir) {
+  if (!rows.length) return rows;
+  const mult = dir === "desc" ? -1 : 1;
+  const get = (r) => {
+    if (key === "matches") return r.matches_played ?? -Infinity;
+    if (key === "player") {
+      const n = (r.display_name || r.alias || r.steam_id || "").toLowerCase();
+      return n;
+    }
+    if (key === "last_match_played_at") {
+      return r.last_match_played_at ? new Date(r.last_match_played_at).getTime() : -Infinity;
+    }
+    return r[key] ?? -Infinity;
+  };
+  return [...rows].sort((a, b) => {
+    const av = get(a);
+    const bv = get(b);
+    if (typeof av === "string" && typeof bv === "string") return av.localeCompare(bv) * mult;
+    return (av < bv ? -1 : av > bv ? 1 : 0) * mult;
+  });
+}
+
+function ratingColor(r) {
+  if (r == null) return "var(--fg-3)";
+  if (r >= 1.2) return "var(--positive)";
+  if (r < 0.9) return "var(--negative)";
+  return "var(--fg-1)";
+}
+
+function pct(v) {
+  return v != null ? `${Math.round(v)}%` : "—";
+}
+
+function parseCsv(raw) {
+  if (!raw) return [];
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function clampInt(raw, lo, hi, fallback) {
+  if (raw == null || raw === "") return fallback;
+  const n = parseInt(raw, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, n));
 }

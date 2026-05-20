@@ -14,10 +14,12 @@ match size, not with corpus size.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.event import Grenade, Kill
+from app.models.event import Damage, Flash, Grenade, Kill
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
@@ -26,16 +28,19 @@ from app.models.round import Round
 from app.models.stats import MatchPlayerStats
 from app.models.tick import TickSnapshot
 from app.schemas.match import (
+    DuelRow,
     GrenadeRead,
     HighlightRead,
     KillRead,
     MatchDetail,
     MatchPlayerStatsRead,
+    RoundDamageRow,
     RoundRead,
+    TickFrame,
     TickPlayerSnapshot,
+    TickRangeRead,
     TickSnapshotRead,
 )
-from app.services.highlights import build_play_demo_uri
 
 
 def _opt_str(value: int | None) -> str | None:
@@ -48,11 +53,26 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     if match is None:
         return None
 
+    # Pull damages + flashes once and pass them into the kill / grenade /
+    # round-damage / duel builders — they all need them for attribution.
+    damages = (
+        (await db.execute(select(Damage).where(Damage.match_id == match_id)))
+        .scalars()
+        .all()
+    )
+    flashes = (
+        (await db.execute(select(Flash).where(Flash.match_id == match_id)))
+        .scalars()
+        .all()
+    )
+
     players = await _player_rows(db, match_id)
     rounds = await _rounds(db, match_id)
-    kills = await _kills(db, match_id)
-    grenades = await _grenades(db, match_id)
-    highlights = await _highlights(db, match, match.demo_path)
+    kills = await _kills(db, match_id, damages)
+    grenades = await _grenades(db, match_id, damages, flashes)
+    highlights = await _highlights(db, match)
+    round_damages = _round_damage_rollup(damages, kills)
+    duels = _duel_rollup(damages, kills, flashes)
 
     return MatchDetail(
         match_id=str(match.steam_match_id),
@@ -68,6 +88,8 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
         kills=kills,
         grenades=grenades,
         highlights=highlights,
+        round_damages=round_damages,
+        duels=duels,
     )
 
 
@@ -203,7 +225,11 @@ async def _rounds(db: AsyncSession, match_id: int) -> list[RoundRead]:
     ]
 
 
-async def _kills(db: AsyncSession, match_id: int) -> list[KillRead]:
+async def _kills(
+    db: AsyncSession,
+    match_id: int,
+    damages: Sequence[Damage],
+) -> list[KillRead]:
     rows = (
         (await db.execute(
             select(Kill).where(Kill.match_id == match_id).order_by(Kill.round_number, Kill.tick)
@@ -211,29 +237,208 @@ async def _kills(db: AsyncSession, match_id: int) -> list[KillRead]:
         .scalars()
         .all()
     )
-    return [
-        KillRead(
-            id=k.id,
-            round_number=k.round_number,
-            tick=k.tick,
-            killer_steam_id=_opt_str(k.killer_steam_id),
-            victim_steam_id=str(k.victim_steam_id),
-            assister_steam_id=_opt_str(k.assister_steam_id),
-            flash_assister_steam_id=_opt_str(k.flash_assister_steam_id),
-            weapon=k.weapon,
-            headshot=k.headshot,
-            wallbang=k.wallbang,
-            through_smoke=k.through_smoke,
-            no_scope=k.no_scope,
-            distance=k.distance,
-            killer_position=k.killer_position,
-            victim_position=k.victim_position,
+
+    # Pre-bucket damages by (round, attacker, victim) — for each kill we sum
+    # the damage the killer dealt to the victim in that round up to and
+    # including the death tick. The damage event tagged with the death tick
+    # would by itself give a single hit's damage; summing the whole round
+    # gives the realistic "how much hp did the killer take off this victim
+    # before securing the kill" figure.
+    by_key: dict[tuple[int, int, int], list[Damage]] = {}
+    for d in damages:
+        if d.attacker_steam_id is None or d.victim_steam_id is None:
+            continue
+        key = (d.round_number, d.attacker_steam_id, d.victim_steam_id)
+        by_key.setdefault(key, []).append(d)
+
+    out: list[KillRead] = []
+    for k in rows:
+        damage_dealt: int | None = None
+        if k.killer_steam_id is not None:
+            bucket = by_key.get((k.round_number, k.killer_steam_id, k.victim_steam_id))
+            if bucket is not None:
+                damage_dealt = sum(d.damage for d in bucket if d.tick <= k.tick)
+        out.append(
+            KillRead(
+                id=k.id,
+                round_number=k.round_number,
+                tick=k.tick,
+                killer_steam_id=_opt_str(k.killer_steam_id),
+                victim_steam_id=str(k.victim_steam_id),
+                assister_steam_id=_opt_str(k.assister_steam_id),
+                flash_assister_steam_id=_opt_str(k.flash_assister_steam_id),
+                weapon=k.weapon,
+                headshot=k.headshot,
+                wallbang=k.wallbang,
+                through_smoke=k.through_smoke,
+                no_scope=k.no_scope,
+                distance=k.distance,
+                killer_position=k.killer_position,
+                victim_position=k.victim_position,
+                damage_dealt=damage_dealt,
+            )
         )
-        for k in rows
-    ]
+    return out
 
 
-async def _grenades(db: AsyncSession, match_id: int) -> list[GrenadeRead]:
+def _round_damage_rollup(
+    damages: Sequence[Damage],
+    kills: list[KillRead],
+) -> list[RoundDamageRow]:
+    """Per-(round, attacker) damage + kill rollup.
+
+    Used by the Rounds detail panel to show "X dealt N damage" even when
+    the player didn't get a kill themselves (util damage, opening hits that
+    got traded, etc.).
+    """
+    totals: dict[tuple[int, int], int] = {}
+    for d in damages:
+        if d.attacker_steam_id is None:
+            continue
+        key = (d.round_number, d.attacker_steam_id)
+        totals[key] = totals.get(key, 0) + d.damage
+
+    # Kill counts are keyed by (round, int steam_id) — KillRead.killer_steam_id
+    # is stringified on the wire, so we re-parse to int for the join key.
+    kill_counts: dict[tuple[int, int], int] = {}
+    for k in kills:
+        if k.killer_steam_id is None:
+            continue
+        try:
+            kid = int(k.killer_steam_id)
+        except (TypeError, ValueError):
+            continue
+        kkey = (k.round_number, kid)
+        kill_counts[kkey] = kill_counts.get(kkey, 0) + 1
+
+    rows: list[RoundDamageRow] = []
+    for (round_number, steam_id), dmg in totals.items():
+        rows.append(
+            RoundDamageRow(
+                round_number=round_number,
+                steam_id=str(steam_id),
+                damage=dmg,
+                kills=kill_counts.get((round_number, steam_id), 0),
+            )
+        )
+    rows.sort(key=lambda r: (r.round_number, -r.damage))
+    return rows
+
+
+def _duel_rollup(
+    damages: Sequence[Damage],
+    kills: list[KillRead],
+    flashes: Sequence[Flash],
+) -> list[DuelRow]:
+    """Per-(attacker, victim) rollup across the whole match.
+
+    Combines total damage from the damages table (HP-clamped — see
+    persistence._insert_damages) with kill counts, per-weapon kill
+    breakdowns, and a small util breakdown (HE / molotov damage + flashbang
+    blind delivered). World/suicide kills (killer_steam_id is None) and
+    self-damage are skipped. Output is sorted by (kills desc, damage desc)
+    so the heaviest duels surface first on the head-to-head tab.
+    """
+    damage_by_pair: dict[tuple[int, int], int] = {}
+    he_dmg_by_pair: dict[tuple[int, int], int] = {}
+    molotov_dmg_by_pair: dict[tuple[int, int], int] = {}
+    for d in damages:
+        if d.attacker_steam_id is None or d.victim_steam_id is None:
+            continue
+        if d.attacker_steam_id == d.victim_steam_id:
+            continue
+        key = (d.attacker_steam_id, d.victim_steam_id)
+        damage_by_pair[key] = damage_by_pair.get(key, 0) + d.damage
+        weapon = (d.weapon or "").lower()
+        if weapon in ("hegrenade", "he"):
+            he_dmg_by_pair[key] = he_dmg_by_pair.get(key, 0) + d.damage
+        elif weapon in ("inferno", "molotov", "incgrenade"):
+            molotov_dmg_by_pair[key] = molotov_dmg_by_pair.get(key, 0) + d.damage
+
+    kill_counts: dict[tuple[int, int], int] = {}
+    weapon_kills: dict[tuple[int, int], dict[str, int]] = {}
+    for k in kills:
+        if k.killer_steam_id is None:
+            continue
+        try:
+            killer = int(k.killer_steam_id)
+            victim = int(k.victim_steam_id)
+        except (TypeError, ValueError):
+            continue
+        if killer == victim:
+            continue
+        key = (killer, victim)
+        kill_counts[key] = kill_counts.get(key, 0) + 1
+        if k.weapon:
+            wbucket = weapon_kills.setdefault(key, {})
+            wbucket[k.weapon] = wbucket.get(k.weapon, 0) + 1
+
+    # Flashes: each Flash row is a single player_blind event (one affected
+    # player per row — see persistence._insert_flashes). Self-flashes
+    # (attacker == victim) are skipped.
+    flash_counts: dict[tuple[int, int], int] = {}
+    blind_secs: dict[tuple[int, int], float] = {}
+    for f in flashes:
+        if f.thrower_steam_id is None:
+            continue
+        for p in (f.affected_players or []):
+            victim_id = p.get("steam_id")
+            if victim_id is None or victim_id == f.thrower_steam_id:
+                continue
+            key = (int(f.thrower_steam_id), int(victim_id))
+            flash_counts[key] = flash_counts.get(key, 0) + 1
+            blind_secs[key] = blind_secs.get(key, 0.0) + float(p.get("blind_duration_seconds") or 0.0)
+
+    pairs = (
+        set(damage_by_pair.keys())
+        | set(kill_counts.keys())
+        | set(flash_counts.keys())
+    )
+    duels: list[DuelRow] = []
+    for (attacker, victim) in pairs:
+        duels.append(
+            DuelRow(
+                attacker_steam_id=str(attacker),
+                victim_steam_id=str(victim),
+                kills=kill_counts.get((attacker, victim), 0),
+                damage=damage_by_pair.get((attacker, victim), 0),
+                weapon_kills=weapon_kills.get((attacker, victim), {}),
+                he_damage=he_dmg_by_pair.get((attacker, victim), 0),
+                molotov_damage=molotov_dmg_by_pair.get((attacker, victim), 0),
+                flashes_landed=flash_counts.get((attacker, victim), 0),
+                blind_seconds=blind_secs.get((attacker, victim), 0.0),
+            )
+        )
+    duels.sort(key=lambda d: (-d.kills, -d.damage))
+    return duels
+
+
+# Tick window for attributing damages / flashes back to the throw that
+# caused them. Grenades fuse in ~1.5s; smokes/molotovs linger up to 18s.
+# Use a generous 20-second window — the (attacker, weapon, round) filter
+# is strong enough to keep cross-grenade collisions rare.
+_GRENADE_EFFECT_WINDOW_TICKS = 20 * 64
+
+# Tighter window for flash attribution: flashbangs fuse in ~1.5s and the
+# player_blind events fire on the same tick as detonation. Flash rows are
+# stored with round_number=0 (demoparser2's event tables don't carry round_num
+# — see parser._read_player_blind), so we can't filter by round; the tight
+# tick window + thrower match is strong enough.
+_FLASH_ATTRIBUTION_WINDOW_TICKS = 3 * 64
+
+_DAMAGE_WEAPONS_BY_TYPE = {
+    "hegrenade":  ("hegrenade", "he"),
+    "molotov":    ("inferno", "molotov", "incgrenade"),
+    "incendiary": ("inferno", "molotov", "incgrenade"),
+}
+
+
+async def _grenades(
+    db: AsyncSession,
+    match_id: int,
+    damages: Sequence[Damage],
+    flashes: Sequence[Flash],
+) -> list[GrenadeRead]:
     rows = (
         (await db.execute(
             select(Grenade)
@@ -243,26 +448,120 @@ async def _grenades(db: AsyncSession, match_id: int) -> list[GrenadeRead]:
         .scalars()
         .all()
     )
-    return [
-        GrenadeRead(
-            id=g.id,
-            round_number=g.round_number,
-            tick_throw=g.tick_throw,
-            thrower_steam_id=str(g.thrower_steam_id),
-            grenade_type=g.grenade_type,
-            throw_position=g.throw_position,
-            throw_velocity=g.throw_velocity,
-            trajectory=g.trajectory,
-            land_position=g.land_position,
+    # Pre-resolve which flashbang each player_blind event belongs to. A
+    # chain-throw of two flashbangs by the same player within the attribution
+    # window would otherwise have both events credited to *both* grenades —
+    # the same enemy ends up "flashed" twice and the duration doubles.
+    # Assignment rule: each Flash row belongs to the single grenade whose
+    # detonation tick is closest, within the window.
+    flashbang_grenades = [g for g in rows if g.grenade_type == "flashbang"]
+    flash_owner: dict[int, int] = {}
+    for f in flashes:
+        if f.tick_detonated is None:
+            continue
+        best_g_id: int | None = None
+        best_delta = _FLASH_ATTRIBUTION_WINDOW_TICKS + 1
+        for g in flashbang_grenades:
+            if f.thrower_steam_id != g.thrower_steam_id:
+                continue
+            detonate = _detonation_tick(g)
+            if detonate is None:
+                continue
+            delta = abs(f.tick_detonated - detonate)
+            if delta < best_delta:
+                best_delta = delta
+                best_g_id = g.id
+        if best_g_id is not None:
+            flash_owner[f.id] = best_g_id
+
+    out: list[GrenadeRead] = []
+    for g in rows:
+        detonate = _detonation_tick(g)
+        damage_total: int | None = None
+        if g.grenade_type in _DAMAGE_WEAPONS_BY_TYPE and detonate is not None:
+            weapons = _DAMAGE_WEAPONS_BY_TYPE[g.grenade_type]
+            damage_total = sum(
+                d.damage
+                for d in damages
+                if d.round_number == g.round_number
+                and d.attacker_steam_id == g.thrower_steam_id
+                and (d.weapon or "").lower() in weapons
+                and abs(d.tick - detonate) <= _GRENADE_EFFECT_WINDOW_TICKS
+            )
+
+        enemies_flashed: int | None = None
+        teammates_flashed: int | None = None
+        self_flashed: int | None = None
+        blind_total: float | None = None
+        if g.grenade_type == "flashbang":
+            enemies_flashed = 0
+            teammates_flashed = 0
+            self_flashed = 0
+            blind_total = 0.0
+            for f in flashes:
+                if flash_owner.get(f.id) != g.id:
+                    continue
+                for p in (f.affected_players or []):
+                    duration = float(p.get("blind_duration_seconds") or 0.0)
+                    victim_id = p.get("steam_id")
+                    # Self-flash (thrower walked into their own flash). awpy
+                    # leaves `is_teammate=false` for self-flashes — without
+                    # this guard the thrower would be counted as an enemy.
+                    if victim_id is not None and victim_id == g.thrower_steam_id:
+                        self_flashed = (self_flashed or 0) + 1
+                        blind_total = (blind_total or 0.0) + duration
+                        continue
+                    blind_total = (blind_total or 0.0) + duration
+                    if p.get("is_teammate"):
+                        teammates_flashed = (teammates_flashed or 0) + 1
+                    else:
+                        enemies_flashed = (enemies_flashed or 0) + 1
+
+        out.append(
+            GrenadeRead(
+                id=g.id,
+                round_number=g.round_number,
+                tick_throw=g.tick_throw,
+                tick_detonate=detonate,
+                thrower_steam_id=str(g.thrower_steam_id),
+                grenade_type=g.grenade_type,
+                throw_position=g.throw_position,
+                throw_velocity=g.throw_velocity,
+                trajectory=g.trajectory,
+                land_position=g.land_position,
+                damage_dealt=damage_total,
+                self_flashed=self_flashed,
+                enemies_flashed=enemies_flashed,
+                teammates_flashed=teammates_flashed,
+                flash_duration_total=blind_total,
+            )
         )
-        for g in rows
-    ]
+    return out
+
+
+def _detonation_tick(g: Grenade) -> int | None:
+    """Last tick of the trajectory, or fallback to tick_throw + 1.5s.
+
+    Trajectory carries one entry per active in-flight tick (see
+    parser._normalise_grenades). The last entry is the moment the projectile
+    stopped being a projectile — i.e. detonation for HE/flash, landing for
+    smoke/molotov.
+    """
+    traj = g.trajectory or []
+    if traj:
+        last = traj[-1]
+        try:
+            return int(last["tick"])
+        except (KeyError, TypeError, ValueError):
+            pass
+    if g.tick_throw is not None:
+        return int(g.tick_throw) + 96  # ~1.5s @ 64 tickrate
+    return None
 
 
 async def _highlights(
     db: AsyncSession,
     match: Match,
-    demo_path: str | None,
 ) -> list[HighlightRead]:
     rows = (
         (await db.execute(
@@ -286,9 +585,8 @@ async def _highlights(
             tick_end=h.tick_end,
             description=h.description,
             significance_score=h.significance_score,
-            steam_deep_link=(
-                build_play_demo_uri(demo_path, h.tick_start) if demo_path else None
-            ),
+            # See feed.py: steam:// deep links disabled post-S3 migration.
+            steam_deep_link=None,
         )
         for h in rows
     ]
@@ -348,4 +646,55 @@ async def get_tick_snapshot(
     )
 
 
-__all__ = ["get_match_detail", "get_tick_snapshot"]
+async def get_tick_range(
+    db: AsyncSession,
+    match_id: int,
+    start_tick: int,
+    end_tick: int,
+) -> TickRangeRead | None:
+    """All stored snapshots within [start_tick, end_tick].
+
+    Snapshots are downsampled to 8 Hz (every 8th tick at 64 tickrate). For a
+    typical 10-second highlight window that's ~80 frames × 10 players = 800
+    rows — one round-trip, indexed lookup on (match_id, tick).
+    """
+    match = await db.get(Match, match_id)
+    if match is None:
+        return None
+    if end_tick < start_tick:
+        start_tick, end_tick = end_tick, start_tick
+
+    stmt = (
+        select(TickSnapshot)
+        .where(TickSnapshot.match_id == match_id)
+        .where(TickSnapshot.tick >= start_tick)
+        .where(TickSnapshot.tick <= end_tick)
+        .order_by(TickSnapshot.tick, TickSnapshot.steam_id)
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    frames_by_tick: dict[int, list[TickPlayerSnapshot]] = {}
+    for r in rows:
+        frames_by_tick.setdefault(int(r.tick), []).append(
+            TickPlayerSnapshot(
+                steam_id=str(r.steam_id),
+                x=r.x,
+                y=r.y,
+                z=r.z,
+                yaw=r.yaw,
+                pitch=r.pitch,
+            )
+        )
+    frames = [
+        TickFrame(tick=tick, players=players)
+        for tick, players in sorted(frames_by_tick.items())
+    ]
+    return TickRangeRead(
+        match_id=str(match_id),
+        start_tick=start_tick,
+        end_tick=end_tick,
+        frames=frames,
+    )
+
+
+__all__ = ["get_match_detail", "get_tick_snapshot", "get_tick_range"]
