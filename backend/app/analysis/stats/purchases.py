@@ -13,6 +13,7 @@ from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 
 # Defuser substring match. demoparser2's `item_purchase` event uses
 # human-readable names ("Defuse Kit"); other code paths might surface
@@ -57,4 +58,11 @@ def compute_purchases(
         rec.defuse_kits_purchased += count
 
 
-__all__ = ["compute_purchases", "DEFUSER_SUBSTRING"]
+__all__ = ["DEFUSER_SUBSTRING", "PurchasesComputer", "compute_purchases"]
+
+
+class PurchasesComputer(StatComputer):
+    name = "purchases"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_purchases(ctx.parsed, ctx.stats.as_dict())

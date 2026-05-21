@@ -39,16 +39,12 @@ from app.storage import decompressed_key, delete_demo, s3_client
 
 from dataclasses import replace as dataclass_replace
 
-from app.analysis.alive_time import compute_alive_time
-from app.analysis.clutches import compute_clutches
-from app.analysis.drops import compute_drops
-from app.analysis.economy import compute_economy
-from app.analysis.purchases import compute_purchases
+from app.analysis.core.side import parse_side
 from app.analysis.highlights import HighlightCandidateDetected, detect_highlights
-from app.analysis.kast import compute_kast
-from app.analysis.parser import (
+from app.analysis.parsing.awpy_loader import parse_demo
+from app.analysis.parsing.flashes import enrich_flashes
+from app.analysis.parsing.premier import (
     PremierRatingProbe,
-    parse_demo,
     read_match_type,
     read_premier_ratings,
 )
@@ -58,19 +54,15 @@ from app.analysis.persistence import (
     persist_match,
     refresh_player_profiles,
 )
-from app.analysis.round_meta import RoundMeta, compute_round_meta
-from app.analysis.stats import compute_counting_stats
-from app.analysis.core.side import parse_side
-from app.analysis.parser import enrich_flashes
-from app.analysis.team_rosters import build_team_rosters, starting_sides
+from app.analysis.rounds.round_meta import RoundMeta, compute_round_meta
+from app.analysis.rounds.rosters import build_team_rosters, starting_sides
+from app.analysis.stats import ComputeContext, run_all_computers
 from app.analysis.weights import (
     STREAK_BREAKER_THRESHOLD,
     match_weight,
     play_weight,
     team_losing_streak,
 )
-from app.analysis.trades import compute_trades
-from app.analysis.utility import compute_utility
 from app.db import async_session_maker
 from app.ingest import gc_bridge
 from app.ingest.downloader import DownloadError, download_demo
@@ -379,7 +371,6 @@ async def process_match(match_id: int) -> None:
 
     try:
         rounds = compute_round_meta(parsed)
-        num_rounds = len(rounds)
         rosters = build_team_rosters(parsed)
         # demoparser2's player_blind event has neither round_num nor
         # is_teammate. Backfill both now that we have rounds + rosters, so
@@ -388,33 +379,16 @@ async def process_match(match_id: int) -> None:
             parsed.flashes, parsed.rounds, rosters, parsed.grenades
         )
 
-        mvp_per_round = {r.round_number: r.mvp_steam_id for r in rounds if r.mvp_steam_id}
-        opening_killer = {r.round_number: r.opening_kill_steam_id for r in rounds}
-        opening_victim = {r.round_number: r.opening_death_steam_id for r in rounds}
-        round_winner_sides = {r.round_number: r.winner_side for r in rounds}
-
-        stats = compute_counting_stats(
-            parsed,
-            num_rounds=num_rounds,
-            mvp_steam_ids_per_round=mvp_per_round,
-            opening_killer_per_round=opening_killer,
-            opening_victim_per_round=opening_victim,
+        ctx = ComputeContext(
+            parsed=parsed,
+            rounds=rounds,
             rosters=rosters,
-            round_winner_sides=round_winner_sides,
+            mvp_per_round={r.round_number: r.mvp_steam_id for r in rounds if r.mvp_steam_id},
+            opening_killer_per_round={r.round_number: r.opening_kill_steam_id for r in rounds},
+            opening_victim_per_round={r.round_number: r.opening_death_steam_id for r in rounds},
+            round_winner_sides={r.round_number: r.winner_side for r in rounds},
         )
-
-        # Phase B pipeline. Order matters: trades must run before KAST so
-        # the "T" in K/A/S/T can look up traded deaths.
-        trades = compute_trades(parsed, stats)
-        compute_kast(parsed, stats, rosters=rosters, trades=trades)
-        compute_clutches(parsed, stats, rounds=rounds, rosters=rosters)
-        compute_utility(parsed, stats, rosters=rosters)
-        compute_economy(parsed, stats, rounds=rounds)
-        # v2 badge signals: alive time, weapon drops, defuse-kit purchases.
-        # All three silently no-op when their source data isn't available.
-        compute_alive_time(parsed, stats)
-        compute_purchases(parsed, stats)
-        compute_drops(parsed, stats)
+        stats = run_all_computers(ctx)
 
         # Phase C: highlight detection. We need the friend allow-list so the
         # rules only emit candidates for registered friends as primary actor.
@@ -452,7 +426,7 @@ async def process_match(match_id: int) -> None:
                 parsed=parsed,
                 rounds_meta=rounds,
                 counting_stats=stats,
-                num_rounds=num_rounds,
+                num_rounds=ctx.num_rounds,
                 highlights=highlights,
                 side_per_player=side_per_player,
                 premier_ratings=premier_ratings,
@@ -466,9 +440,9 @@ async def process_match(match_id: int) -> None:
         log.info(
             "parser: match=%s complete (rounds=%d players=%d trades=%d highlights=%d)",
             match_id,
-            num_rounds,
+            ctx.num_rounds,
             len(stats),
-            len(trades),
+            len(ctx.trades),
             len(highlights),
         )
 

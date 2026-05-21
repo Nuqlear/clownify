@@ -21,6 +21,7 @@ from app.analysis.core.pick import pick_dmg_col
 from app.analysis.core.side import Side
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 from app.analysis.stats.base import get_or_create
 
 
@@ -138,4 +139,11 @@ def _count_flash_assists(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> N
         get_or_create(stats, flasher).flash_assist_count += 1
 
 
-__all__ = ["compute_utility"]
+__all__ = ["UtilityComputer", "compute_utility"]
+
+
+class UtilityComputer(StatComputer):
+    name = "utility"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_utility(ctx.parsed, ctx.stats.as_dict(), rosters=ctx.rosters)

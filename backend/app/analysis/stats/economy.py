@@ -32,6 +32,7 @@ from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.rounds.round_meta import RoundMeta
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 from app.analysis.stats.base import get_or_create
 
 PISTOL_ROUNDS: tuple[int, ...] = (1, 13, 25, 31)  # incl. OT pistols if 30+ rounds
@@ -161,4 +162,11 @@ def _first_expr(col: str) -> Any:
     return pl.col(col).first()
 
 
-__all__ = ["compute_economy", "PISTOL_ROUNDS"]
+__all__ = ["EconomyComputer", "PISTOL_ROUNDS", "compute_economy"]
+
+
+class EconomyComputer(StatComputer):
+    name = "economy"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_economy(ctx.parsed, ctx.stats.as_dict(), rounds=ctx.rounds)

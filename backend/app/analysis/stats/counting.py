@@ -18,6 +18,7 @@ from app.analysis.core.pick import pick_dmg_col
 from app.analysis.core.side import Side, parse_side
 from app.analysis.core.weapons import is_knife
 from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.stats.base import ComputeContext, StatComputer
 from app.analysis.stats.player_stats import PlayerStats
 
 
@@ -307,4 +308,26 @@ def _finalize_side_fields(rec: PlayerStats) -> None:
             setattr(rec, attr, 0)
 
 
-__all__ = ["compute_counting_stats"]
+__all__ = ["CountingStatsComputer", "compute_counting_stats"]
+
+
+class CountingStatsComputer(StatComputer):
+    """Phase-A counting pass (K/D/A, multi-kills, openings, MVPs, specialties).
+
+    Must run first: per-side counters are read by downstream computers via
+    ``ctx.stats``, and trades / kast depend on these being populated.
+    """
+
+    name = "counting"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        out = compute_counting_stats(
+            ctx.parsed,
+            num_rounds=ctx.num_rounds,
+            mvp_steam_ids_per_round=ctx.mvp_per_round,
+            opening_killer_per_round=ctx.opening_killer_per_round,
+            opening_victim_per_round=ctx.opening_victim_per_round,
+            rosters=ctx.rosters,
+            round_winner_sides=ctx.round_winner_sides,
+        )
+        ctx.stats.replace_with(out)

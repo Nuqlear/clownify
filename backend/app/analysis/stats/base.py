@@ -35,6 +35,11 @@ class StatsAccumulator:
     def as_dict(self) -> dict[int, PlayerStats]:
         return self._d
 
+    def replace_with(self, mapping: dict[int, PlayerStats]) -> None:
+        """Replace the backing dict — used by ``CountingStatsComputer`` which
+        returns the full set of new records in one batch."""
+        self._d = mapping
+
     def __iter__(self) -> Iterator[PlayerStats]:
         return iter(self._d.values())
 

@@ -20,10 +20,12 @@ from app.analysis.stats.economy import compute_economy
 from app.analysis.stats.kast import compute_kast
 from app.analysis.stats.player_stats import PlayerStats, adr
 from app.analysis.stats.purchases import compute_purchases
+from app.analysis.stats.registry import ALL_COMPUTERS, run_all_computers
 from app.analysis.stats.trades import TradeEvent, compute_trades
 from app.analysis.stats.utility import compute_utility
 
 __all__ = [
+    "ALL_COMPUTERS",
     "ComputeContext",
     "PlayerStats",
     "StatComputer",
@@ -40,4 +42,5 @@ __all__ = [
     "compute_trades",
     "compute_utility",
     "get_or_create",
+    "run_all_computers",
 ]

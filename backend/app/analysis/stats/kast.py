@@ -24,6 +24,7 @@ from app.analysis.core.coerce import to_int
 from app.analysis.core.side import Side
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 from app.analysis.stats.base import get_or_create
 from app.analysis.stats.trades import TradeEvent
 
@@ -73,4 +74,18 @@ def compute_kast(
                 get_or_create(stats, steam_id).kast_rounds += 1
 
 
-__all__ = ["compute_kast"]
+__all__ = ["KastComputer", "compute_kast"]
+
+
+class KastComputer(StatComputer):
+    """K/A/S/T per-round counting. Must run after ``TradesComputer``."""
+
+    name = "kast"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_kast(
+            ctx.parsed,
+            ctx.stats.as_dict(),
+            rosters=ctx.rosters,
+            trades=ctx.trades,
+        )

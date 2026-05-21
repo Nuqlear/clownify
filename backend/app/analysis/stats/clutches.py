@@ -20,6 +20,7 @@ from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.rounds.round_meta import RoundMeta
 from app.analysis.core.side import Side, parse_side
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 from app.analysis.stats.base import get_or_create
 
 
@@ -119,4 +120,16 @@ def _bump_win(rec: PlayerStats, n: int) -> None:
         rec.clutch_1v5_won += 1
 
 
-__all__ = ["compute_clutches"]
+__all__ = ["ClutchesComputer", "compute_clutches"]
+
+
+class ClutchesComputer(StatComputer):
+    name = "clutches"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_clutches(
+            ctx.parsed,
+            ctx.stats.as_dict(),
+            rounds=ctx.rounds,
+            rosters=ctx.rosters,
+        )

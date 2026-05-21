@@ -32,6 +32,7 @@ from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 
 
 # Drop-worthy items — see purchases.py for the matching pickup-slug list.
@@ -209,4 +210,11 @@ def _normalise_item(item: str) -> str:
     return _PURCHASE_TO_PICKUP_SLUG.get(s, s)
 
 
-__all__ = ["compute_drops"]
+__all__ = ["DropsComputer", "compute_drops"]
+
+
+class DropsComputer(StatComputer):
+    name = "drops"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_drops(ctx.parsed, ctx.stats.as_dict())

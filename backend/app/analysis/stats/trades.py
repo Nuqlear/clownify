@@ -21,6 +21,7 @@ from app.analysis.core.coerce import to_int
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.core.side import parse_side
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 from app.analysis.stats.base import get_or_create
 
 TICKRATE_DEFAULT = 64
@@ -115,4 +116,19 @@ def compute_trades(
     return events
 
 
-__all__ = ["TradeEvent", "TICKRATE_DEFAULT", "TRADE_WINDOW_SECONDS", "compute_trades"]
+__all__ = ["TICKRATE_DEFAULT", "TRADE_WINDOW_SECONDS", "TradeEvent", "TradesComputer", "compute_trades"]
+
+
+class TradesComputer(StatComputer):
+    """Detect trade kills (kill within ``TRADE_WINDOW_SECONDS`` of teammate's death).
+
+    Writes the full ``TradeEvent`` list to ``ctx.trades`` for ``KastComputer``
+    to consume — KASTComputer's ``T`` (traded death) component reads it.
+    """
+
+    name = "trades"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        ctx.trades = compute_trades(
+            ctx.parsed, ctx.stats.as_dict(), tickrate=ctx.tickrate
+        )

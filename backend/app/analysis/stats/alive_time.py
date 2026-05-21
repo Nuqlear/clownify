@@ -20,6 +20,7 @@ from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats.player_stats import PlayerStats
+from app.analysis.stats.base import ComputeContext, StatComputer
 
 
 def compute_alive_time(
@@ -95,4 +96,11 @@ def compute_alive_time(
         rec.seconds_alive += ticks // 64
 
 
-__all__ = ["compute_alive_time"]
+__all__ = ["AliveTimeComputer", "compute_alive_time"]
+
+
+class AliveTimeComputer(StatComputer):
+    name = "alive_time"
+
+    def compute(self, ctx: ComputeContext) -> None:
+        compute_alive_time(ctx.parsed, ctx.stats.as_dict())
