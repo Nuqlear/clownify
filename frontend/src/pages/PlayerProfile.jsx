@@ -111,14 +111,19 @@ function useUrlDateRange() {
   const since = search.get("since");
   const until = search.get("until");
 
-  let range;
-  if (explicit) {
-    range = { since: null, until: null };
-  } else if (since || until) {
-    range = { since: since || null, until: until || null };
-  } else {
-    range = { since: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(), until: null };
-  }
+  // Stable default: computed once per mount. Recomputing on every render
+  // produced a fresh ISO timestamp (millisecond drift) which churned the
+  // query key and re-fetched the profile in a loop.
+  const defaultSince = useMemo(
+    () => new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
+    [],
+  );
+
+  const range = useMemo(() => {
+    if (explicit) return { since: null, until: null };
+    if (since || until) return { since: since || null, until: until || null };
+    return { since: defaultSince, until: null };
+  }, [explicit, since, until, defaultSince]);
 
   const setRange = ({ since: nextSince, until: nextUntil }) => {
     const sp = new URLSearchParams(search);

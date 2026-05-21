@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import Any, TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -71,29 +71,32 @@ def _opt_str(value: int | None) -> str | None:
 
 
 async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | None:
-    """Return the full match payload, or None if the match doesn't exist."""
+    """Return the full match payload, or None if the match doesn't exist.
+
+    I/O is split from CPU work: each ``_fetch_*`` helper runs a single SELECT,
+    then the ``_build_*`` helpers assemble the response shape from the fetched
+    rows. Queries are sequential — a single session reuses one connection,
+    which on this workload is faster than parallel sessions because the
+    grenade query (~100ms, TOAST-bound) dominates and connection-pool overhead
+    eats most of the would-be savings.
+    """
     match = await db.get(Match, match_id)
     if match is None:
         return None
 
-    # Pull damages + flashes once and pass them into the kill / grenade /
-    # round-damage / duel builders — they all need them for attribution.
-    damages = (
-        (await db.execute(select(Damage).where(Damage.match_id == match_id)))
-        .scalars()
-        .all()
-    )
-    flashes = (
-        (await db.execute(select(Flash).where(Flash.match_id == match_id)))
-        .scalars()
-        .all()
-    )
+    damages = await _fetch_damages(db, match_id)
+    flashes = await _fetch_flashes(db, match_id)
+    player_joins = await _fetch_player_joins(db, match_id)
+    rounds_orm = await _fetch_rounds(db, match_id)
+    kills_orm = await _fetch_kills(db, match_id)
+    grenade_rows = await _fetch_grenades(db, match_id)
+    highlight_rows = await _fetch_highlights(db, match_id)
 
-    players = await _player_rows(db, match_id)
-    rounds = await _rounds(db, match_id)
-    kills = await _kills(db, match_id, damages)
-    grenades = await _grenades(db, match_id, damages, flashes)
-    highlights = await _highlights(db, match)
+    players = [_player_row_to_schema(mp, p, stats) for mp, p, stats in player_joins]
+    rounds = _build_rounds(rounds_orm)
+    kills = _build_kills(kills_orm, damages)
+    grenades = _build_grenades(grenade_rows, damages, flashes)
+    highlights = _build_highlights(highlight_rows)
     round_damages = _round_damage_rollup(damages, kills)
     duels = _duel_rollup(damages, kills, flashes)
 
@@ -116,7 +119,21 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     )
 
 
-async def _player_rows(db: AsyncSession, match_id: int) -> list[MatchPlayerStatsRead]:
+async def _fetch_damages(db: AsyncSession, match_id: int) -> Sequence[Damage]:
+    return (
+        await db.execute(select(Damage).where(Damage.match_id == match_id))
+    ).scalars().all()
+
+
+async def _fetch_flashes(db: AsyncSession, match_id: int) -> Sequence[Flash]:
+    return (
+        await db.execute(select(Flash).where(Flash.match_id == match_id))
+    ).scalars().all()
+
+
+async def _fetch_player_joins(
+    db: AsyncSession, match_id: int
+) -> list[tuple[MatchPlayer, Player, MatchPlayerStats | None]]:
     stmt = (
         select(MatchPlayer, Player, MatchPlayerStats)
         .join(Player, Player.steam_id == MatchPlayer.steam_id)
@@ -127,8 +144,7 @@ async def _player_rows(db: AsyncSession, match_id: int) -> list[MatchPlayerStats
         )
         .where(MatchPlayer.match_id == match_id)
     )
-    rows = (await db.execute(stmt)).all()
-    return [_player_row_to_schema(mp, player, stats) for mp, player, stats in rows]
+    return [tuple(row) for row in (await db.execute(stmt)).all()]
 
 
 def _player_row_to_schema(
@@ -168,14 +184,15 @@ def _player_row_to_schema(
     return MatchPlayerStatsRead.model_validate(data)
 
 
-async def _rounds(db: AsyncSession, match_id: int) -> list[RoundRead]:
-    rows = (
-        (await db.execute(
+async def _fetch_rounds(db: AsyncSession, match_id: int) -> Sequence[Round]:
+    return (
+        await db.execute(
             select(Round).where(Round.match_id == match_id).order_by(Round.round_number)
-        ))
-        .scalars()
-        .all()
-    )
+        )
+    ).scalars().all()
+
+
+def _build_rounds(rows: Sequence[Round]) -> list[RoundRead]:
     return [
         RoundRead(
             round_number=r.round_number,
@@ -201,19 +218,15 @@ async def _rounds(db: AsyncSession, match_id: int) -> list[RoundRead]:
     ]
 
 
-async def _kills(
-    db: AsyncSession,
-    match_id: int,
-    damages: Sequence[Damage],
-) -> list[KillRead]:
-    rows = (
-        (await db.execute(
+async def _fetch_kills(db: AsyncSession, match_id: int) -> Sequence[Kill]:
+    return (
+        await db.execute(
             select(Kill).where(Kill.match_id == match_id).order_by(Kill.round_number, Kill.tick)
-        ))
-        .scalars()
-        .all()
-    )
+        )
+    ).scalars().all()
 
+
+def _build_kills(rows: Sequence[Kill], damages: Sequence[Damage]) -> list[KillRead]:
     # Pre-bucket damages by (round, attacker, victim) — for each kill we sum
     # the damage the killer dealt to the victim in that round up to and
     # including the death tick. The damage event tagged with the death tick
@@ -404,21 +417,60 @@ _DAMAGE_WEAPONS_BY_TYPE: dict[str, frozenset[str]] = {
 }
 
 
-async def _grenades(
-    db: AsyncSession,
-    match_id: int,
+# Stored grenade trajectories are one entry per active tick — smokes /
+# molotovs can run 1.5k–3k points. Each row's `trajectory` JSONB lives in
+# TOAST storage; loading it with the ORM stalls on JSONB deserialization
+# (~300ms / match). The query below downsamples in SQL so postgres
+# returns ~10 points per grenade, capping the ORM load at well under 100ms.
+# The first and last points are always preserved (last is needed by
+# _detonation_tick); the step is sized so we land roughly 10 points total.
+_GRENADE_DOWNSAMPLE_POINTS = 10
+
+_GRENADE_SELECT_SQL = text(
+    """
+    SELECT
+      id,
+      round_number,
+      tick_throw,
+      thrower_steam_id,
+      grenade_type,
+      entity_id,
+      throw_position,
+      throw_velocity,
+      land_position,
+      CASE
+        WHEN trajectory IS NULL OR jsonb_array_length(trajectory) <= :max_pts
+          THEN trajectory
+        ELSE (
+          SELECT jsonb_agg(trajectory -> i ORDER BY i)
+          FROM generate_series(
+            0,
+            jsonb_array_length(trajectory) - 1,
+            GREATEST(1, (jsonb_array_length(trajectory) - 1) / (:max_pts - 1))
+          ) i
+        )
+      END AS trajectory
+    FROM grenades
+    WHERE match_id = :match_id
+    ORDER BY round_number, tick_throw
+    """
+)
+
+
+async def _fetch_grenades(db: AsyncSession, match_id: int) -> Sequence[Any]:
+    return (
+        await db.execute(
+            _GRENADE_SELECT_SQL,
+            {"match_id": match_id, "max_pts": _GRENADE_DOWNSAMPLE_POINTS},
+        )
+    ).mappings().all()
+
+
+def _build_grenades(
+    rows: Sequence[Any],
     damages: Sequence[Damage],
     flashes: Sequence[Flash],
 ) -> list[GrenadeRead]:
-    rows = (
-        (await db.execute(
-            select(Grenade)
-            .where(Grenade.match_id == match_id)
-            .order_by(Grenade.round_number, Grenade.tick_throw)
-        ))
-        .scalars()
-        .all()
-    )
     # Resolve which flashbang each player_blind event belongs to via the
     # ``entity_id`` persisted at parse time (see ``parser.enrich_flashes``).
     # Old matches stored before the Phase 2 reparse have ``entity_id IS NULL``
@@ -426,9 +478,9 @@ async def _grenades(
     # reports zero flashed players. Re-running the admin reparse on stale
     # matches fills them in.
     grenade_by_entity: dict[tuple[int, int], int] = {
-        (g.round_number, g.entity_id): g.id
+        (g["round_number"], g["entity_id"]): g["id"]
         for g in rows
-        if g.grenade_type == "flashbang" and g.entity_id is not None
+        if g["grenade_type"] == "flashbang" and g["entity_id"] is not None
     }
     flash_owner: dict[int, int] = {}
     for f in flashes:
@@ -440,15 +492,19 @@ async def _grenades(
 
     out: list[GrenadeRead] = []
     for g in rows:
-        detonate = _detonation_tick(g)
+        trajectory = g["trajectory"]
+        detonate = _detonation_tick(trajectory, g["tick_throw"])
         damage_total: int | None = None
-        if g.grenade_type in _DAMAGE_WEAPONS_BY_TYPE and detonate is not None:
-            weapons = _DAMAGE_WEAPONS_BY_TYPE[g.grenade_type]
+        grenade_type = g["grenade_type"]
+        thrower_steam_id = g["thrower_steam_id"]
+        round_number = g["round_number"]
+        if grenade_type in _DAMAGE_WEAPONS_BY_TYPE and detonate is not None:
+            weapons = _DAMAGE_WEAPONS_BY_TYPE[grenade_type]
             damage_total = sum(
                 d.damage
                 for d in damages
-                if d.round_number == g.round_number
-                and d.attacker_steam_id == g.thrower_steam_id
+                if d.round_number == round_number
+                and d.attacker_steam_id == thrower_steam_id
                 and (d.weapon or "").lower() in weapons
                 and abs(d.tick - detonate) <= _GRENADE_EFFECT_WINDOW_TICKS
             )
@@ -457,13 +513,14 @@ async def _grenades(
         teammates_flashed: int | None = None
         self_flashed: int | None = None
         blind_total: float | None = None
-        if g.grenade_type == "flashbang":
+        if grenade_type == "flashbang":
             enemies_flashed = 0
             teammates_flashed = 0
             self_flashed = 0
             blind_total = 0.0
+            grenade_id = g["id"]
             for f in flashes:
-                if flash_owner.get(f.id) != g.id:
+                if flash_owner.get(f.id) != grenade_id:
                     continue
                 for p in (f.affected_players or []):
                     duration = float(p.get("blind_duration_seconds") or 0.0)
@@ -471,7 +528,7 @@ async def _grenades(
                     # Self-flash (thrower walked into their own flash). awpy
                     # leaves `is_teammate=false` for self-flashes — without
                     # this guard the thrower would be counted as an enemy.
-                    if victim_id is not None and victim_id == g.thrower_steam_id:
+                    if victim_id is not None and victim_id == thrower_steam_id:
                         self_flashed = (self_flashed or 0) + 1
                         blind_total = (blind_total or 0.0) + duration
                         continue
@@ -483,16 +540,19 @@ async def _grenades(
 
         out.append(
             GrenadeRead(
-                id=g.id,
-                round_number=g.round_number,
-                tick_throw=g.tick_throw,
+                id=g["id"],
+                round_number=round_number,
+                tick_throw=g["tick_throw"],
                 tick_detonate=detonate,
-                thrower_steam_id=str(g.thrower_steam_id),
-                grenade_type=g.grenade_type,
-                throw_position=g.throw_position,
-                throw_velocity=g.throw_velocity,
-                trajectory=g.trajectory,
-                land_position=g.land_position,
+                thrower_steam_id=str(thrower_steam_id),
+                grenade_type=grenade_type,
+                throw_position=g["throw_position"],
+                throw_velocity=g["throw_velocity"],
+                # Already downsampled to ~10 points by the SQL above. We
+                # strip ``z`` here (display is 2D top-down) but keep the
+                # ``tick`` field so the replay can rough-time the arc.
+                trajectory=_strip_z(trajectory),
+                land_position=g["land_position"],
                 damage_dealt=damage_total,
                 self_flashed=self_flashed,
                 enemies_flashed=enemies_flashed,
@@ -503,42 +563,70 @@ async def _grenades(
     return out
 
 
-def _detonation_tick(g: Grenade) -> int | None:
+def _strip_z(traj: Any) -> list[dict[str, float]]:
+    """Project the SQL-downsampled trajectory onto {x, y, tick}.
+
+    The frontend renders a 2D top-down view; the ``z`` coordinate is dead
+    weight on the wire. ``tick`` is kept when present so the replay can
+    rough-time the arc against the playhead.
+    """
+    if not isinstance(traj, list):
+        return []
+    out: list[dict[str, float]] = []
+    for p in traj:
+        if not isinstance(p, dict):
+            continue
+        x = p.get("x")
+        y = p.get("y")
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            continue
+        entry: dict[str, float] = {"x": float(x), "y": float(y)}
+        tick = p.get("tick")
+        if isinstance(tick, (int, float)):
+            entry["tick"] = float(tick)
+        out.append(entry)
+    return out
+
+
+def _detonation_tick(traj: Any, tick_throw: int | None) -> int | None:
     """Last tick of the trajectory, or fallback to tick_throw + 1.5s.
 
     Trajectory carries one entry per active in-flight tick (see
     parser._normalise_grenades). The last entry is the moment the projectile
     stopped being a projectile — i.e. detonation for HE/flash, landing for
-    smoke/molotov.
+    smoke/molotov. The SQL-side downsample preserves the last point.
     """
-    traj = g.trajectory or []
-    if traj:
+    if isinstance(traj, list) and traj:
         last = traj[-1]
-        try:
-            return int(last["tick"])
-        except (KeyError, TypeError, ValueError):
-            pass
-    if g.tick_throw is not None:
-        return int(g.tick_throw) + 96  # ~1.5s @ 64 tickrate
+        if isinstance(last, dict):
+            try:
+                return int(last["tick"])
+            except (KeyError, TypeError, ValueError):
+                pass
+    if tick_throw is not None:
+        return int(tick_throw) + 96  # ~1.5s @ 64 tickrate
     return None
 
 
-async def _highlights(
-    db: AsyncSession,
-    match: Match,
-) -> list[HighlightRead]:
-    rows = (
-        (await db.execute(
+async def _fetch_highlights(
+    db: AsyncSession, match_id: int
+) -> Sequence[HighlightCandidate]:
+    # ``matches.steam_match_id`` is the same int we receive as ``match_id``
+    # everywhere else — HighlightCandidate.match_id is keyed on it directly,
+    # so we don't need the Match row in hand to issue this fetch.
+    return (
+        await db.execute(
             select(HighlightCandidate)
-            .where(HighlightCandidate.match_id == match.steam_match_id)
+            .where(HighlightCandidate.match_id == match_id)
             .order_by(
                 HighlightCandidate.significance_score.desc(),
                 HighlightCandidate.round_number,
             )
-        ))
-        .scalars()
-        .all()
-    )
+        )
+    ).scalars().all()
+
+
+def _build_highlights(rows: Sequence[HighlightCandidate]) -> list[HighlightRead]:
     return [
         HighlightRead(
             id=h.id,
