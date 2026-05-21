@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from app.analysis.core.awpy import PURCHASE_ITEM_VARIANTS, PURCHASE_USER_VARIANTS
 from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.stats.base import ComputeContext, StatComputer, get_or_create
 from app.analysis.stats.player_stats import PlayerStats
-from app.analysis.stats.base import ComputeContext, StatComputer
 
 # Defuser substring match. demoparser2's `item_purchase` event uses
 # human-readable names ("Defuse Kit"); other code paths might surface
@@ -33,8 +34,8 @@ def compute_purchases(
     if parsed.item_purchases is None:
         return
     purchases = parsed.item_purchases
-    user_col = pick_col(purchases, "user_steamid", "steamid", "player_steamid")
-    item_col = pick_col(purchases, "item", "weapon", "item_name")
+    user_col = pick_col(purchases, *PURCHASE_USER_VARIANTS)
+    item_col = pick_col(purchases, *PURCHASE_ITEM_VARIANTS)
     if user_col is None or item_col is None:
         return
 
@@ -51,11 +52,7 @@ def compute_purchases(
         kit_counts[sid] += 1
 
     for sid, count in kit_counts.items():
-        rec = stats.get(sid)
-        if rec is None:
-            rec = PlayerStats(steam_id=sid)
-            stats[sid] = rec
-        rec.defuse_kits_purchased += count
+        get_or_create(stats, sid).defuse_kits_purchased += count
 
 
 __all__ = ["DEFUSER_SUBSTRING", "PurchasesComputer", "compute_purchases"]

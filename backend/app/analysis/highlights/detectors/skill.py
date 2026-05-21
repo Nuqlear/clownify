@@ -15,17 +15,15 @@ from app.analysis.highlights.detectors.base import (
     DetectionContext,
     HighlightCandidateDetected,
 )
-from app.analysis.highlights.types import HighlightType
 from app.analysis.core.weapons import WeaponKind, classify_weapon, is_explosive_or_fire
+from app.analysis.highlights.types import HighlightType
+from app.analysis.highlights.weights import PISTOL_ROUND_NUMBERS
 
 # 5-second multi-kill window in 64-tick units.
 MULTI_KILL_WINDOW_TICKS = 5 * 64
 
 # Threshold: ≥ this much grenade damage in one round → util-heavy.
 UTIL_HEAVY_DAMAGE_THRESHOLD = 50
-
-# Pistol round numbers (incl. OT pistols).
-PISTOL_ROUND_NUMBERS: tuple[int, ...] = (1, 13, 25, 31)
 
 
 class AceDetector(Detector):
@@ -304,7 +302,6 @@ __all__ = [
     "CleanRoundDetector",
     "MultiKillBurstDetector",
     "MULTI_KILL_WINDOW_TICKS",
-    "PISTOL_ROUND_NUMBERS",
     "PistolRoundMvpDetector",
     "UTIL_HEAVY_DAMAGE_THRESHOLD",
     "UtilHeavyRoundDetector",

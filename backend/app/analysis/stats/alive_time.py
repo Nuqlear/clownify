@@ -16,6 +16,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from app.analysis.core.awpy import (
+    ROUND_END_TICK_VARIANTS,
+    ROUND_NUM_VARIANTS,
+    ROUND_START_TICK_VARIANTS,
+)
 from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
@@ -36,9 +41,9 @@ def compute_alive_time(
         return
 
     rounds_df = parsed.rounds
-    start_col = pick_col(rounds_df, "start_tick", "start")
-    end_col = pick_col(rounds_df, "end_tick", "official_end", "end")
-    round_col = pick_col(rounds_df, "round_num", "round_number")
+    start_col = pick_col(rounds_df, *ROUND_START_TICK_VARIANTS)
+    end_col = pick_col(rounds_df, *ROUND_END_TICK_VARIANTS)
+    round_col = pick_col(rounds_df, *ROUND_NUM_VARIANTS)
     if start_col is None or end_col is None or round_col is None:
         return
 

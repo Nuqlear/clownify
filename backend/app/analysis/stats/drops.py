@@ -28,6 +28,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from app.analysis.core.awpy import (
+    PURCHASE_ITEM_VARIANTS,
+    PURCHASE_USER_VARIANTS,
+    ROUND_END_TICK_VARIANTS,
+    ROUND_NUM_VARIANTS,
+    ROUND_START_TICK_VARIANTS,
+    AwpyColumn,
+)
 from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
@@ -95,9 +103,9 @@ def compute_drops(
 
     # Per-round (start, end) tick windows.
     rounds_df = parsed.rounds
-    start_col = pick_col(rounds_df, "start_tick", "start")
-    end_col = pick_col(rounds_df, "end_tick", "official_end", "end")
-    round_col = pick_col(rounds_df, "round_num", "round_number")
+    start_col = pick_col(rounds_df, *ROUND_START_TICK_VARIANTS)
+    end_col = pick_col(rounds_df, *ROUND_END_TICK_VARIANTS)
+    round_col = pick_col(rounds_df, *ROUND_NUM_VARIANTS)
     if start_col is None or end_col is None or round_col is None:
         return
 
@@ -121,12 +129,12 @@ def compute_drops(
     # Collect purchase + pickup events tagged with their round.
     purchases = parsed.item_purchases
     pickups = parsed.item_pickups
-    p_user = pick_col(purchases, "user_steamid", "steamid", "player_steamid")
-    p_item = pick_col(purchases, "item", "weapon", "item_name")
-    p_tick = pick_col(purchases, "tick")
-    u_user = pick_col(pickups, "user_steamid", "steamid", "player_steamid")
-    u_item = pick_col(pickups, "item", "weapon", "item_name")
-    u_tick = pick_col(pickups, "tick")
+    p_user = pick_col(purchases, *PURCHASE_USER_VARIANTS)
+    p_item = pick_col(purchases, *PURCHASE_ITEM_VARIANTS)
+    p_tick = pick_col(purchases, AwpyColumn.TICK.value)
+    u_user = pick_col(pickups, *PURCHASE_USER_VARIANTS)
+    u_item = pick_col(pickups, *PURCHASE_ITEM_VARIANTS)
+    u_tick = pick_col(pickups, AwpyColumn.TICK.value)
     if None in (p_user, p_item, p_tick, u_user, u_item, u_tick):
         return
 

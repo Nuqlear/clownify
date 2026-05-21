@@ -261,41 +261,21 @@ META: dict[HighlightType, HighlightTypeMeta] = {
 }
 
 
-# --- Derived views (used by detectors + persistence) ----------------------
-# These are derived from META so the registry is the single source of truth.
-# Keys are the .value strings so existing code that indexes by string keeps
-# working without churn.
-
+# Used by test_highlights.py to lock the per-type score constants.
 BASE_SCORES: dict[str, int] = {t.value: m.base_score for t, m in META.items()}
-POLARITY: dict[str, Polarity] = {t.value: m.polarity for t, m in META.items()}
-LOWLIGHT_TYPES: frozenset[str] = frozenset(
-    t.value for t, m in META.items() if m.polarity == "lowlight"
-)
-NEUTRAL_TYPES: frozenset[str] = frozenset(
-    t.value for t, m in META.items() if m.polarity == "neutral"
-)
 
 
-# Assert consistency at import time — catches "added enum member but forgot
-# META entry" mistakes before they hit production.
-def _check_completeness() -> None:
-    missing = set(HighlightType) - set(META)
-    if missing:
-        raise RuntimeError(
-            f"highlight_types.py: META is missing entries for {sorted(missing)}"
-        )
-
-
-_check_completeness()
+# Catches "added a HighlightType member but forgot the META entry" at import time.
+_missing = set(HighlightType) - set(META)
+if _missing:
+    raise RuntimeError(f"highlights.types: META is missing entries for {sorted(_missing)}")
+del _missing
 
 
 __all__ = [
     "BASE_SCORES",
     "HighlightType",
     "HighlightTypeMeta",
-    "LOWLIGHT_TYPES",
     "META",
-    "NEUTRAL_TYPES",
-    "POLARITY",
     "Polarity",
 ]

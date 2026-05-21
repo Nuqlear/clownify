@@ -27,6 +27,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.analysis.core.awpy import (
+    EQUIP_STATE_VARIANTS,
+    STEAMID_TICK_VARIANTS,
+    AwpyColumn,
+)
 from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
 from app.analysis.parsing.parsed_demo import ParsedDemo
@@ -59,18 +64,12 @@ def compute_economy(
     # across every tick in a round so first() trivially gives us the right
     # answer. Fall back to current_equip_value (which decreases as the
     # round plays out) only when round_start_equip_value isn't surfaced.
-    state_col = pick_col(
-        ticks,
-        "round_start_equip_value",
-        "current_equip_value",
-        "equip_value",
-        "equipment_value",
-    )
+    state_col = pick_col(ticks, *EQUIP_STATE_VARIANTS)
     if state_col is None:
         return
-    round_col = pick_col(ticks, "round_num", "round")
-    tick_col = pick_col(ticks, "tick")
-    steam_col = pick_col(ticks, "steamid", "player_steamid")
+    round_col = pick_col(ticks, AwpyColumn.ROUND_NUM.value, "round")
+    tick_col = pick_col(ticks, AwpyColumn.TICK.value)
+    steam_col = pick_col(ticks, *STEAMID_TICK_VARIANTS)
     if round_col is None or tick_col is None or steam_col is None:
         return
 
