@@ -20,15 +20,25 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analysis._awpy import (
+    pick_col,
+    to_float,
+    to_int,
+    to_str,
+    xyz_from,
+    xyz_from_row,
+)
 from app.analysis.highlights import HighlightCandidateDetected
 from app.auth.steam_api import SteamAPIError, get_player_bans, get_player_summaries
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
+from app.analysis.side import is_round_flipped
 from app.analysis.stats import PlayerStats, adr
 from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
+from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.player import Player
 from app.models.round import Round
 from app.models.stats import MatchPlayerStats
@@ -275,27 +285,13 @@ def _compute_team_identity_scores(rounds: list[RoundMeta]) -> tuple[int, int]:
     for r in rounds:
         if r.winner_side not in ("T", "CT"):
             continue
-        flipped = _team_t_is_on_ct_at(r.round_number)
+        flipped = is_round_flipped(r.round_number)
         team_t_won = r.winner_side == ("CT" if flipped else "T")
         if team_t_won:
             team_t += 1
         else:
             team_ct += 1
     return team_t, team_ct
-
-
-def _team_t_is_on_ct_at(round_number: int) -> bool:
-    """Side-swap predicate for MR12 + OT. R1-12 first half; R13-24 second
-    half; OT halves are 3 rounds each starting at R25."""
-    halftime_after = 12
-    ot_half_length = 3
-    if round_number <= halftime_after:
-        return False
-    if round_number <= halftime_after * 2:
-        return True
-    ot_round = round_number - halftime_after * 2  # 1, 2, 3, …
-    ot_half = (ot_round + ot_half_length - 1) // ot_half_length  # ceil-div
-    return ot_half % 2 == 0
 
 
 def _team_score_for_side(
@@ -318,20 +314,20 @@ async def _insert_kills(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
-                "tick": _int(r.get("tick")) or 0,
-                "killer_steam_id": _int(r.get("attacker_steamid")),
-                "victim_steam_id": _int(r.get("victim_steamid")) or 0,
-                "assister_steam_id": _int(r.get("assister_steamid")),
-                "flash_assister_steam_id": _int(r.get("flash_assister_steamid")),
-                "weapon": _str(r.get("weapon")),
+                "round_number": to_int(r.get("round_num")) or 0,
+                "tick": to_int(r.get("tick")) or 0,
+                "killer_steam_id": to_int(r.get("attacker_steamid")),
+                "victim_steam_id": to_int(r.get("victim_steamid")) or 0,
+                "assister_steam_id": to_int(r.get("assister_steamid")),
+                "flash_assister_steam_id": to_int(r.get("flash_assister_steamid")),
+                "weapon": to_str(r.get("weapon")),
                 "headshot": bool(r.get("headshot")),
                 "wallbang": bool(r.get("penetrated") or r.get("is_wallbang")),
                 "through_smoke": bool(r.get("thrusmoke") or r.get("through_smoke")),
                 "no_scope": bool(r.get("noscope") or r.get("is_no_scope")),
-                "distance": _float(r.get("distance")),
-                "killer_position": _xyz(r, prefix="attacker_"),
-                "victim_position": _xyz(r, prefix="victim_"),
+                "distance": to_float(r.get("distance")),
+                "killer_position": xyz_from_row(r, prefix="attacker_"),
+                "victim_position": xyz_from_row(r, prefix="victim_"),
             }
         )
     if rows:
@@ -349,8 +345,8 @@ async def _insert_damages(db: AsyncSession, match_id: int, df: Any) -> None:
     #                     victim), which is what the per-round damage rollup
     #                     and per-kill total expect.
     # Older awpy versions only had dmg_health, so we fall back to it.
-    dmg_col = _pick(df, "dmg_health_real", "dmg_health", "damage", "hp_damage")
-    armor_col = _pick(df, "dmg_armor", "armor_damage")
+    dmg_col = pick_col(df, "dmg_health_real", "dmg_health", "damage", "hp_damage")
+    armor_col = pick_col(df, "dmg_armor", "armor_damage")
     if dmg_col is None:
         return
     rows = []
@@ -358,14 +354,14 @@ async def _insert_damages(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
-                "tick": _int(r.get("tick")) or 0,
-                "attacker_steam_id": _int(r.get("attacker_steamid")),
-                "victim_steam_id": _int(r.get("victim_steamid")) or 0,
-                "weapon": _str(r.get("weapon")),
-                "damage": _int(r.get(dmg_col)) or 0,
-                "armor_damage": _int(r.get(armor_col)) if armor_col else 0,
-                "hitgroup": _str(r.get("hitgroup")),
+                "round_number": to_int(r.get("round_num")) or 0,
+                "tick": to_int(r.get("tick")) or 0,
+                "attacker_steam_id": to_int(r.get("attacker_steamid")),
+                "victim_steam_id": to_int(r.get("victim_steamid")) or 0,
+                "weapon": to_str(r.get("weapon")),
+                "damage": to_int(r.get(dmg_col)) or 0,
+                "armor_damage": to_int(r.get(armor_col)) if armor_col else 0,
+                "hitgroup": to_str(r.get("hitgroup")),
             }
         )
     if rows:
@@ -385,15 +381,15 @@ async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
         return
     rows = []
     for r in df.iter_rows(named=True):
-        throw_pos = _xyz_from(r.get("X"), r.get("Y"), r.get("Z"))
-        land_pos = _xyz_from(r.get("land_x"), r.get("land_y"), r.get("land_z"))
+        throw_pos = xyz_from(r.get("X"), r.get("Y"), r.get("Z"))
+        land_pos = xyz_from(r.get("land_x"), r.get("land_y"), r.get("land_z"))
         trajectory = _serialise_trajectory(r.get("trajectory"))
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
-                "tick_throw": _int(r.get("tick")) or 0,
-                "thrower_steam_id": _int(r.get("thrower_steamid")) or 0,
+                "round_number": to_int(r.get("round_num")) or 0,
+                "tick_throw": to_int(r.get("tick")) or 0,
+                "thrower_steam_id": to_int(r.get("thrower_steamid")) or 0,
                 "grenade_type": str(r.get("grenade_type") or "unknown")[:32],
                 "throw_position": throw_pos,
                 "throw_velocity": None,
@@ -403,15 +399,6 @@ async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
         )
     if rows:
         await db.execute(insert(Grenade), rows)
-
-
-def _xyz_from(x: Any, y: Any, z: Any) -> dict[str, float] | None:
-    if x is None or y is None or z is None:
-        return None
-    try:
-        return {"x": float(x), "y": float(y), "z": float(z)}
-    except (TypeError, ValueError):
-        return None
 
 
 def _serialise_trajectory(raw: Any) -> list[dict[str, float]] | None:
@@ -447,12 +434,12 @@ async def _insert_smokes(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
+                "round_number": to_int(r.get("round_num")) or 0,
                 "grenade_id": None,
-                "thrower_steam_id": _int(r.get("thrower_steamid")),
-                "tick_deployed": _int(r.get("start_tick") or r.get("tick")),
-                "tick_expired": _int(r.get("end_tick")),
-                "center": _xyz(r, prefix="x", flat=True),
+                "thrower_steam_id": to_int(r.get("thrower_steamid")),
+                "tick_deployed": to_int(r.get("start_tick") or r.get("tick")),
+                "tick_expired": to_int(r.get("end_tick")),
+                "center": xyz_from_row(r, prefix="x", flat=True),
             }
         )
     if rows:
@@ -467,11 +454,11 @@ async def _insert_infernos(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
+                "round_number": to_int(r.get("round_num")) or 0,
                 "grenade_id": None,
-                "thrower_steam_id": _int(r.get("thrower_steamid")),
-                "tick_started": _int(r.get("start_tick") or r.get("tick")),
-                "tick_ended": _int(r.get("end_tick")),
+                "thrower_steam_id": to_int(r.get("thrower_steamid")),
+                "tick_started": to_int(r.get("start_tick") or r.get("tick")),
+                "tick_ended": to_int(r.get("end_tick")),
                 "area": None,
             }
         )
@@ -487,14 +474,14 @@ async def _insert_flashes(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
+                "round_number": to_int(r.get("round_num")) or 0,
                 "grenade_id": None,
-                "thrower_steam_id": _int(r.get("attacker_steamid") or r.get("thrower_steamid")),
-                "tick_detonated": _int(r.get("tick")),
+                "thrower_steam_id": to_int(r.get("attacker_steamid") or r.get("thrower_steamid")),
+                "tick_detonated": to_int(r.get("tick")),
                 "affected_players": [
                     {
-                        "steam_id": _int(r.get("flashed_steamid") or r.get("victim_steamid")),
-                        "blind_duration_seconds": _float(r.get("blind_duration")),
+                        "steam_id": to_int(r.get("flashed_steamid") or r.get("victim_steamid")),
+                        "blind_duration_seconds": to_float(r.get("blind_duration")),
                         "is_teammate": bool(r.get("is_teammate")),
                     }
                 ],
@@ -512,12 +499,12 @@ async def _insert_shots(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
-                "tick": _int(r.get("tick")) or 0,
-                "shooter_steam_id": _int(r.get("player_steamid") or r.get("attacker_steamid")) or 0,
-                "weapon": _str(r.get("weapon")),
-                "origin": _xyz(r, prefix="player_"),
-                "direction": _xyz(r, prefix="view_"),
+                "round_number": to_int(r.get("round_num")) or 0,
+                "tick": to_int(r.get("tick")) or 0,
+                "shooter_steam_id": to_int(r.get("player_steamid") or r.get("attacker_steamid")) or 0,
+                "weapon": to_str(r.get("weapon")),
+                "origin": xyz_from_row(r, prefix="player_"),
+                "direction": xyz_from_row(r, prefix="view_"),
             }
         )
     if rows:
@@ -532,10 +519,10 @@ async def _insert_footsteps(db: AsyncSession, match_id: int, df: Any) -> None:
         rows.append(
             {
                 "match_id": match_id,
-                "round_number": _int(r.get("round_num")) or 0,
-                "tick": _int(r.get("tick")) or 0,
-                "player_steam_id": _int(r.get("player_steamid")) or 0,
-                "position": _xyz(r, prefix="player_"),
+                "round_number": to_int(r.get("round_num")) or 0,
+                "tick": to_int(r.get("tick")) or 0,
+                "player_steam_id": to_int(r.get("player_steamid")) or 0,
+                "position": xyz_from_row(r, prefix="player_"),
             }
         )
     if rows:
@@ -548,10 +535,10 @@ async def _insert_tick_snapshots(db: AsyncSession, match_id: int, df: Any) -> No
         return
     rows = []
     for r in df.iter_rows(named=True):
-        tick = _int(r.get("tick"))
+        tick = to_int(r.get("tick"))
         if tick is None or tick % TICK_STRIDE != 0:
             continue
-        steam_id = _int(r.get("steamid") or r.get("player_steamid"))
+        steam_id = to_int(r.get("steamid") or r.get("player_steamid"))
         if steam_id is None:
             continue
         rows.append(
@@ -559,11 +546,11 @@ async def _insert_tick_snapshots(db: AsyncSession, match_id: int, df: Any) -> No
                 "match_id": match_id,
                 "tick": tick,
                 "steam_id": steam_id,
-                "x": _float(r.get("X") or r.get("x")) or 0.0,
-                "y": _float(r.get("Y") or r.get("y")) or 0.0,
-                "z": _float(r.get("Z") or r.get("z")) or 0.0,
-                "yaw": _float(r.get("yaw")) or 0.0,
-                "pitch": _float(r.get("pitch")) or 0.0,
+                "x": to_float(r.get("X") or r.get("x")) or 0.0,
+                "y": to_float(r.get("Y") or r.get("y")) or 0.0,
+                "z": to_float(r.get("Z") or r.get("z")) or 0.0,
+                "yaw": to_float(r.get("yaw")) or 0.0,
+                "pitch": to_float(r.get("pitch")) or 0.0,
                 # ``is_alive`` is a demoparser2 boolean. Default to alive
                 # if the column is missing (older demos / awpy quirks) so
                 # the replay still renders the player.
@@ -690,7 +677,7 @@ async def mark_complete(db: AsyncSession, match_id: int) -> None:
     match = await db.get(Match, match_id)
     if match is None:
         return
-    match.analysis_status = "complete"
+    match.analysis_status = AnalysisStatus.COMPLETE
     match.analysis_completed_at = datetime.now(timezone.utc)
     match.error_message = None
     await db.commit()
@@ -701,7 +688,7 @@ async def mark_failed(db: AsyncSession, match_id: int, error: str) -> None:
     match = await db.get(Match, match_id)
     if match is None:
         return
-    match.analysis_status = "failed"
+    match.analysis_status = AnalysisStatus.FAILED
     match.error_message = error[:1024]
     await db.commit()
 
@@ -719,66 +706,13 @@ async def mark_cancelled(
     match = await db.get(Match, match_id)
     if match is None:
         return
-    match.download_status = "cancelled"
-    match.analysis_status = "cancelled"
+    match.download_status = DownloadStatus.CANCELLED
+    match.analysis_status = AnalysisStatus.CANCELLED
     match.analysis_completed_at = datetime.now(timezone.utc)
     if match_type is not None:
         match.match_type = match_type
     match.error_message = None
     await db.commit()
-
-
-# ------------------------------------------------------------------ helpers
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _str(value: Any) -> str | None:
-    if value is None:
-        return None
-    s = str(value)
-    return s if s else None
-
-
-def _xyz(row: dict[str, Any], *, prefix: str, flat: bool = False) -> dict[str, float] | None:
-    """Pull a 3-vector out of a row using a column-name prefix.
-
-    awpy uses naming like ``attacker_X``, ``attacker_Y``, ``attacker_Z`` for
-    positional fields; pass ``prefix="attacker_"``. The ``flat=True`` form
-    is for cases like the smoke center where columns are just X/Y/Z.
-    """
-    if flat:
-        x, y, z = row.get("X") or row.get("x"), row.get("Y") or row.get("y"), row.get("Z") or row.get("z")
-    else:
-        x, y, z = row.get(f"{prefix}X"), row.get(f"{prefix}Y"), row.get(f"{prefix}Z")
-        if x is None:
-            x, y, z = row.get(f"{prefix}x"), row.get(f"{prefix}y"), row.get(f"{prefix}z")
-    if x is None or y is None or z is None:
-        return None
-    return {"x": float(x), "y": float(y), "z": float(z)}
-
-
-def _pick(df: Any, *names: str) -> str | None:
-    for n in names:
-        if n in df.columns:
-            return n
-    return None
 
 
 __all__ = ["persist_match", "mark_complete", "mark_failed", "mark_cancelled"]

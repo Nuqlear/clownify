@@ -19,8 +19,8 @@ make a kill — surviving without any kill/assist still counts.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
 
+from app.analysis._awpy import to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 from app.analysis.trades import TradeEvent
@@ -46,10 +46,10 @@ def compute_kast(
     deaths_by_round: dict[int, set[int]] = defaultdict(set)
 
     for row in parsed.kills.iter_rows(named=True):
-        round_num = _int(row.get("round_num"))
-        attacker = _int(row.get("attacker_steamid"))
-        victim = _int(row.get("victim_steamid"))
-        assister = _int(row.get("assister_steamid"))
+        round_num = to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
+        assister = to_int(row.get("assister_steamid"))
         if round_num is None:
             continue
         if attacker is not None and attacker != victim:
@@ -75,15 +75,6 @@ def _ensure(stats: dict[int, PlayerStats], steam_id: int) -> PlayerStats:
     if steam_id not in stats:
         stats[steam_id] = PlayerStats(steam_id=steam_id)
     return stats[steam_id]
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["compute_kast"]

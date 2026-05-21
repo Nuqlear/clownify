@@ -15,8 +15,8 @@ needed — the window comes back out of awpy on every re-parse.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
 
+from app.analysis._awpy import pick_col, to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 
@@ -34,18 +34,18 @@ def compute_alive_time(
         return
 
     rounds_df = parsed.rounds
-    start_col = _pick(rounds_df, "start_tick", "start")
-    end_col = _pick(rounds_df, "end_tick", "official_end", "end")
-    round_col = _pick(rounds_df, "round_num", "round_number")
+    start_col = pick_col(rounds_df, "start_tick", "start")
+    end_col = pick_col(rounds_df, "end_tick", "official_end", "end")
+    round_col = pick_col(rounds_df, "round_num", "round_number")
     if start_col is None or end_col is None or round_col is None:
         return
 
     # (round_num) -> (start_tick, end_tick)
     round_windows: dict[int, tuple[int, int]] = {}
     for row in rounds_df.iter_rows(named=True):
-        rn = _int(row.get(round_col))
-        s = _int(row.get(start_col))
-        e = _int(row.get(end_col))
+        rn = to_int(row.get(round_col))
+        s = to_int(row.get(start_col))
+        e = to_int(row.get(end_col))
         if rn is None or s is None or e is None:
             continue
         round_windows[rn] = (s, e)
@@ -57,10 +57,10 @@ def compute_alive_time(
     # count survivors too — they earn full round duration of alive time.
     appeared: dict[int, set[int]] = defaultdict(set)
     for row in parsed.kills.iter_rows(named=True):
-        rn = _int(row.get("round_num"))
-        attacker = _int(row.get("attacker_steamid"))
-        victim = _int(row.get("victim_steamid"))
-        tick = _int(row.get("tick"))
+        rn = to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
+        tick = to_int(row.get("tick"))
         if rn is None:
             continue
         if attacker is not None:
@@ -92,22 +92,6 @@ def compute_alive_time(
             rec = PlayerStats(steam_id=sid)
             stats[sid] = rec
         rec.seconds_alive += ticks // 64
-
-
-def _pick(df: Any, *names: str) -> str | None:
-    for n in names:
-        if n in df.columns:
-            return n
-    return None
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["compute_alive_time"]

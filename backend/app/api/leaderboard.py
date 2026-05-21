@@ -17,7 +17,7 @@ from fastapi import HTTPException, status
 
 from app.db import get_session
 from app.schemas.players import LeaderboardMetric, LeaderboardResponse
-from app.services.player_stats import get_leaderboard
+from app.services.leaderboard import get_leaderboard
 
 router = APIRouter(prefix="/api/leaderboard", tags=["leaderboard"])
 

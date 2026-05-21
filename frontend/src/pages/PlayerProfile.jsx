@@ -267,13 +267,13 @@ function AggregateStrip({ stats }) {
       label: "clutches",
       value:
         stats.clutches_won != null
-          ? stats.clutches_total != null
-            ? `${stats.clutches_won}/${stats.clutches_total}`
+          ? stats.clutches_attempted != null
+            ? `${stats.clutches_won}/${stats.clutches_attempted}`
             : String(stats.clutches_won)
           : "—",
       sub:
-        stats.clutches_won != null && stats.clutches_total
-          ? `${Math.round((stats.clutches_won / stats.clutches_total) * 100)}% won`
+        stats.clutches_won != null && stats.clutches_attempted
+          ? `${Math.round((stats.clutches_won / stats.clutches_attempted) * 100)}% won`
           : null,
     },
     { label: "multi-k", value: stats.multi_kill_rounds ?? "—", sub: "3k+ rounds" },
@@ -656,7 +656,7 @@ function HighlightRow({ h, last }) {
   return (
     <Link
       key={h.id}
-      to={`/match/${h.match_id}`}
+      to={`/match/${h.match_id}/highlights?highlight=${h.id}`}
       title={meta.description || undefined}
       style={{
         display: "grid",

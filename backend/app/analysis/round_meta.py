@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.analysis._awpy import to_int
 from app.analysis.parser import ParsedDemo
 
 
@@ -159,14 +160,14 @@ def _annotate_openings_and_winning_kills(rounds: list[RoundMeta], parsed: Parsed
         # Opening kill = earliest kill in the round.
         try:
             first = group.sort("tick").row(0, named=True)
-            meta.opening_kill_steam_id = _to_int(first.get("attacker_steamid"))
-            meta.opening_death_steam_id = _to_int(first.get("victim_steamid"))
+            meta.opening_kill_steam_id = to_int(first.get("attacker_steamid"))
+            meta.opening_death_steam_id = to_int(first.get("victim_steamid"))
         except Exception:
             pass
         # Round-winning kill = last kill in the round.
         try:
             last = group.sort("tick").row(-1, named=True)
-            meta.round_winning_kill_steam_id = _to_int(last.get("attacker_steamid"))
+            meta.round_winning_kill_steam_id = to_int(last.get("attacker_steamid"))
         except Exception:
             pass
 
@@ -190,7 +191,7 @@ def _annotate_mvps(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         try:
             agg = group.group_by("attacker_steamid").agg(_dmg_col(group).sum().alias("total"))
             top = agg.sort("total", descending=True).row(0, named=True)
-            meta.mvp_steam_id = _to_int(top.get("attacker_steamid"))
+            meta.mvp_steam_id = to_int(top.get("attacker_steamid"))
         except Exception:
             pass
 
@@ -267,8 +268,8 @@ def _annotate_bomb_events(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         meta = rounds_by_num.get(int(event_row.get("round_num") or 0))
         if meta is None:
             continue
-        meta.bomb_plant_tick = _to_int(event_row.get("tick"))
-        meta.bomb_plant_steam_id = _to_int(
+        meta.bomb_plant_tick = to_int(event_row.get("tick"))
+        meta.bomb_plant_steam_id = to_int(
             event_row.get("user_steamid") or event_row.get("steamid") or event_row.get("player_steamid")
         )
         x = event_row.get("X") or event_row.get("x")
@@ -281,8 +282,8 @@ def _annotate_bomb_events(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         meta = rounds_by_num.get(int(event_row.get("round_num") or 0))
         if meta is None:
             continue
-        meta.defuse_tick = _to_int(event_row.get("tick"))
-        meta.bomb_defuse_steam_id = _to_int(
+        meta.defuse_tick = to_int(event_row.get("tick"))
+        meta.bomb_defuse_steam_id = to_int(
             event_row.get("user_steamid") or event_row.get("steamid") or event_row.get("player_steamid")
         )
 
@@ -312,15 +313,6 @@ def _dmg_col(df: Any) -> Any:
         if name in df.columns:
             return pl.col(name)
     return pl.lit(0)
-
-
-def _to_int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["RoundMeta", "compute_round_meta"]

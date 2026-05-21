@@ -1,9 +1,10 @@
 """Steady-state ingest poll loop.
 
-Single async task started by the FastAPI lifespan. Every tick it reads the
-current poll interval from the `config` table (so admin changes take effect
-on the next tick without a restart), enumerates active friends, and polls
-them concurrently via the resolver.
+Single async task started by the ``ingest-worker`` process (see
+``app.workers.ingest_worker``). Every tick it reads the current poll
+interval from the ``config`` table (so admin changes take effect on the
+next tick without a restart), enumerates active friends, and polls them
+concurrently via the resolver.
 """
 
 from __future__ import annotations

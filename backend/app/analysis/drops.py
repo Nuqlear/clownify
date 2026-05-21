@@ -27,8 +27,8 @@ bounded — at most one false credit per slug per round.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
 
+from app.analysis._awpy import pick_col, to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 
@@ -93,17 +93,17 @@ def compute_drops(
 
     # Per-round (start, end) tick windows.
     rounds_df = parsed.rounds
-    start_col = _pick(rounds_df, "start_tick", "start")
-    end_col = _pick(rounds_df, "end_tick", "official_end", "end")
-    round_col = _pick(rounds_df, "round_num", "round_number")
+    start_col = pick_col(rounds_df, "start_tick", "start")
+    end_col = pick_col(rounds_df, "end_tick", "official_end", "end")
+    round_col = pick_col(rounds_df, "round_num", "round_number")
     if start_col is None or end_col is None or round_col is None:
         return
 
     windows: list[tuple[int, int, int]] = []  # (start, end, round_num)
     for row in rounds_df.iter_rows(named=True):
-        rn = _int(row.get(round_col))
-        s = _int(row.get(start_col))
-        e = _int(row.get(end_col))
+        rn = to_int(row.get(round_col))
+        s = to_int(row.get(start_col))
+        e = to_int(row.get(end_col))
         if rn is None or s is None or e is None:
             continue
         windows.append((s, e, rn))
@@ -119,12 +119,12 @@ def compute_drops(
     # Collect purchase + pickup events tagged with their round.
     purchases = parsed.item_purchases
     pickups = parsed.item_pickups
-    p_user = _pick(purchases, "user_steamid", "steamid", "player_steamid")
-    p_item = _pick(purchases, "item", "weapon", "item_name")
-    p_tick = _pick(purchases, "tick")
-    u_user = _pick(pickups, "user_steamid", "steamid", "player_steamid")
-    u_item = _pick(pickups, "item", "weapon", "item_name")
-    u_tick = _pick(pickups, "tick")
+    p_user = pick_col(purchases, "user_steamid", "steamid", "player_steamid")
+    p_item = pick_col(purchases, "item", "weapon", "item_name")
+    p_tick = pick_col(purchases, "tick")
+    u_user = pick_col(pickups, "user_steamid", "steamid", "player_steamid")
+    u_item = pick_col(pickups, "item", "weapon", "item_name")
+    u_tick = pick_col(pickups, "tick")
     if None in (p_user, p_item, p_tick, u_user, u_item, u_tick):
         return
 
@@ -132,8 +132,8 @@ def compute_drops(
     # event tuple: (tick, kind, user_steamid)
     events_by_round: dict[int, list[tuple[int, str, int, str]]] = defaultdict(list)
     for row in purchases.iter_rows(named=True):
-        t = _int(row.get(p_tick))
-        sid = _int(row.get(p_user))
+        t = to_int(row.get(p_tick))
+        sid = to_int(row.get(p_user))
         item = row.get(p_item)
         if t is None or sid is None or item is None:
             continue
@@ -145,8 +145,8 @@ def compute_drops(
             continue
         events_by_round[rn].append((t, slug, sid, "purchase"))
     for row in pickups.iter_rows(named=True):
-        t = _int(row.get(u_tick))
-        sid = _int(row.get(u_user))
+        t = to_int(row.get(u_tick))
+        sid = to_int(row.get(u_user))
         item = row.get(u_item)
         if t is None or sid is None or item is None:
             continue
@@ -206,22 +206,6 @@ def _normalise_item(item: str) -> str:
             s = s[len(prefix):]
     s = s.replace(" ", "").replace("-", "").replace("&", "").replace(".", "")
     return _PURCHASE_TO_PICKUP_SLUG.get(s, s)
-
-
-def _pick(df: Any, *names: str) -> str | None:
-    for n in names:
-        if n in df.columns:
-            return n
-    return None
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["compute_drops"]

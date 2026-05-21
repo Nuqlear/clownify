@@ -8,6 +8,7 @@ from sqlalchemy import BigInteger, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
+from app.models.match_status import AnalysisStatus, DownloadStatus
 
 
 class Match(Base):
@@ -29,11 +30,16 @@ class Match(Base):
     final_score_t: Mapped[int | None] = mapped_column(Integer, nullable=True)
     final_score_ct: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    # Lifecycle status. See specs/match-ingest and match-analysis for valid values.
-    # download_status: pending | requested | complete | failed | skipped
-    # analysis_status: pending | running | complete | failed | skipped
-    download_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
-    analysis_status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    # Lifecycle status. Allowed values live in ``models.match_status`` as
+    # ``DownloadStatus`` / ``AnalysisStatus`` StrEnums; the DB column is a
+    # plain ``VARCHAR(16)`` with a ``CHECK`` constraint enforcing the
+    # enum membership at write time.
+    download_status: Mapped[str] = mapped_column(
+        String(16), default=DownloadStatus.PENDING.value, nullable=False
+    )
+    analysis_status: Mapped[str] = mapped_column(
+        String(16), default=AnalysisStatus.PENDING.value, nullable=False
+    )
     download_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
 

@@ -19,15 +19,41 @@ import { MAP_SLUGS, mapMeta } from "../lib/maps.js";
 
 const COLUMNS = [
   { key: "rank",         label: "#",          width: 36,  align: "left",  sortable: false },
-  { key: "player",       label: "player",     width: null, align: "left",  sortable: true },
-  { key: "matches",      label: "matches",    width: 80,  align: "right", sortable: true },
-  { key: "rating_hltv",  label: "rating",     width: 80,  align: "right", sortable: true, fmt: (v) => fmtNumber(v, 2) },
-  { key: "kd_ratio",     label: "k/d",        width: 70,  align: "right", sortable: true, fmt: (v) => fmtNumber(v, 2) },
-  { key: "adr",          label: "adr",        width: 70,  align: "right", sortable: true, fmt: (v) => fmtNumber(v, 0) },
-  { key: "kast_percent", label: "kast",       width: 70,  align: "right", sortable: true, fmt: (v) => pct(v) },
-  { key: "headshot_percent", label: "hs%",    width: 70,  align: "right", sortable: true, fmt: (v) => pct(v) },
-  { key: "win_percent",  label: "win%",       width: 70,  align: "right", sortable: true, fmt: (v) => pct(v) },
+  { key: "player",       label: "player",     width: null, align: "left",  sortable: true,
+    title: "display name (click to sort A→Z)" },
+  { key: "matches",      label: "matches",    width: 80,  align: "right", sortable: true,
+    title: "matches played in the selected window" },
+  { key: "rating_hltv",  label: "rating",     width: 80,  align: "right", sortable: true,
+    title: "HLTV 2.1 rating averaged per match",
+    fmt: (v) => fmtNumber(v, 2) },
+  { key: "kd_ratio",     label: "k/d",        width: 70,  align: "right", sortable: true,
+    title: "kills ÷ deaths, averaged per match",
+    fmt: (v) => fmtNumber(v, 2) },
+  { key: "adr",          label: "adr",        width: 70,  align: "right", sortable: true,
+    title: "average HP damage per round (HP-clamped)",
+    fmt: (v) => fmtNumber(v, 0) },
+  { key: "kast_percent", label: "kast",       width: 70,  align: "right", sortable: true,
+    title: "% of rounds with a kill, assist, survival, or trade",
+    fmt: (v) => pct(v) },
+  { key: "headshot_percent", label: "hs%",    width: 70,  align: "right", sortable: true,
+    title: "% of kills that were headshots",
+    fmt: (v) => pct(v) },
+  { key: "opening_duel_win_percent", label: "open%", width: 70, align: "right", sortable: true,
+    title: "opening-duel win % — fraction of round-opening duels you came out of alive",
+    fmt: (v) => pct(v) },
+  { key: "util_damage_per_round", label: "util/r", width: 70, align: "right", sortable: true,
+    title: "utility damage per round (HE + molotov + incendiary)",
+    fmt: (v) => fmtNumber(v, 1) },
+  { key: "enemies_flashed_per_round", label: "flash/r", width: 80, align: "right", sortable: true,
+    title: "enemies blinded per round (across all flashbangs)",
+    fmt: (v) => fmtNumber(v, 2) },
+  { key: "clutches", label: "cl", width: 80, align: "right", sortable: true,
+    title: "clutches won / attempted across 1v1–1v5 (sorts by win rate)" },
+  { key: "win_percent",  label: "win%",       width: 70,  align: "right", sortable: true,
+    title: "match win rate (ties excluded)",
+    fmt: (v) => pct(v) },
   { key: "last_match_played_at", label: "last played", width: 120, align: "right", sortable: true,
+    title: "when this player last appeared in a match",
     fmt: (v) => (v ? fmtRelativeTime(v) : "—") },
 ];
 
@@ -164,7 +190,7 @@ export function Players() {
       {q.isSuccess && sortedRows.length > 0 && (
         <Card padded={false} style={{ overflow: "hidden" }}>
           <div style={{ overflowX: "auto" }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 1200 }}>
               <thead>
                 <tr>
                   {COLUMNS.map((c) => (
@@ -192,9 +218,13 @@ export function Players() {
 }
 
 function ColumnHeader({ col, active, dir, onClick }) {
+  const title = col.title
+    ? (col.sortable ? `${col.title} · click to sort` : col.title)
+    : (col.sortable ? "click to sort" : undefined);
   return (
     <th
       onClick={col.sortable ? onClick : undefined}
+      title={title}
       style={{
         textAlign: col.align,
         padding: "10px 14px",
@@ -273,6 +303,10 @@ function Row({ row, rank }) {
       <td style={cellMono()}>{fmtNumber(row.adr, 0)}</td>
       <td style={cellMono()}>{pct(row.kast_percent)}</td>
       <td style={cellMono()}>{pct(row.headshot_percent)}</td>
+      <td style={cellMono()}>{pct(row.opening_duel_win_percent)}</td>
+      <td style={cellMono()}>{fmtNumber(row.util_damage_per_round, 1)}</td>
+      <td style={cellMono()}>{fmtNumber(row.enemies_flashed_per_round, 2)}</td>
+      <td style={cellMono()}>{fmtWonAtt(row.clutches_won, row.clutches_attempted)}</td>
       <td style={cellMono()}>{pct(row.win_percent)}</td>
       <td style={cellMono({ color: "var(--fg-3)" })}>
         {row.last_match_played_at ? fmtRelativeTime(row.last_match_played_at) : "—"}
@@ -497,6 +531,12 @@ function sortRows(rows, key, dir) {
     if (key === "last_match_played_at") {
       return r.last_match_played_at ? new Date(r.last_match_played_at).getTime() : -Infinity;
     }
+    if (key === "clutches") {
+      // Sort by win rate (won / attempted). 0 attempts ⇒ sorts to bottom.
+      const att = r.clutches_attempted ?? 0;
+      if (!att) return -Infinity;
+      return (r.clutches_won ?? 0) / att;
+    }
     return r[key] ?? -Infinity;
   };
   return [...rows].sort((a, b) => {
@@ -516,6 +556,11 @@ function ratingColor(r) {
 
 function pct(v) {
   return v != null ? `${Math.round(v)}%` : "—";
+}
+
+function fmtWonAtt(won, att) {
+  if (att == null || att === 0) return "—";
+  return `${won ?? 0}/${att}`;
 }
 
 function parseCsv(raw) {

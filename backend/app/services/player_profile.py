@@ -1,13 +1,15 @@
-"""Aggregate-stat queries: players list, player profile, leaderboard.
+"""Player profile aggregator.
 
-These three surfaces all need "compute aggregates over a player's matches
-in a time window". We share the time-window resolver and a join template;
-each surface adds its specific projection on top.
+One entry point — ``get_player_profile`` — assembles a wide payload of
+~16 sub-section queries (key stats, side split, personal bests, top
+highlights, trend, recent matches, synergy, map breakdown, badges).
+Each sub-section is its own private ``_player_*`` function; the top-level
+orchestrator just awaits them all and merges into a ``PlayerProfile``
+schema.
 
-Win semantics: a player won a match if their `match_players.team_score >
-opponent_score`, where `opponent_score = final_score_t + final_score_ct -
-team_score`. Ties are possible (Premier overtime can end 15-15). Matches
-without scores yet (parse pending) are excluded from the win/loss tally.
+Win semantics, the time-window filters, and the ``case(...) -> wins/
+losses`` aggregates all live in ``services._sqlx`` so leaderboard and
+players-list reuse them.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis.badges import BadgeInput, compute_badges
 from app.analysis.highlight_types import META as HIGHLIGHT_TYPE_META
+from app.analysis.side import player_side_in_round_sql
+from app.analysis.weapons import SHOTGUN_WEAPONS
 from app.models.event import Damage, Kill
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
@@ -27,22 +31,17 @@ from app.models.match_player import MatchPlayer
 from app.models.player import Player
 from app.models.round import Round
 from app.models.stats import MatchPlayerStats
-from app.settings import get_settings
 from app.schemas.players import (
     ClutchBucketRow,
     EntryTradeClutch,
     HighlightTally,
     HighlightTallyRow,
     HitGroupRow,
-    LeaderboardMetric,
-    LeaderboardResponse,
-    LeaderboardRow,
     MapBreakdownRow,
     PersonalBestRow,
     PersonalBests,
     PlayerKeyStats,
     PlayerProfile,
-    PlayerSummary,
     RecentMatchRow,
     RecentMatchTeammate,
     SideSplit,
@@ -52,6 +51,15 @@ from app.schemas.players import (
     TopWeaponRow,
     TrendPoint,
 )
+from app.services._sqlx import (
+    losses_sum_expr,
+    match_window_filter,
+    percent,
+    player_match_filter,
+    win_expr,
+    wins_sum_expr,
+)
+from app.settings import get_settings
 
 
 RECENT_MATCHES_LIMIT = 10
@@ -59,85 +67,6 @@ TOP_HIGHLIGHTS_LIMIT = 5  # per polarity bucket; positives+neutral and lowlights
 TREND_POINTS_LIMIT = 50
 SYNERGY_LIMIT = 10
 TOP_WEAPONS_LIMIT = 5
-
-
-def _win_expr() -> ColumnElement[int | None]:
-    """SQL expression: 1 if the player's row represents a win, 0 if loss, NULL if unknown.
-
-    Scores can be NULL for unparsed/incomplete matches; we return NULL in
-    those cases so callers can decide whether to count them.
-    """
-    total = Match.final_score_t + Match.final_score_ct
-    return case(
-        (
-            (Match.final_score_t.is_(None)) | (Match.final_score_ct.is_(None)) | (MatchPlayer.team_score.is_(None)),
-            None,
-        ),
-        (MatchPlayer.team_score * 2 > total, 1),
-        (MatchPlayer.team_score * 2 < total, 0),
-        else_=None,  # tie → NULL: explicitly not a win
-    )
-
-
-# ---------- Players list ----------
-
-
-async def get_players_summary_list(db: AsyncSession) -> list[PlayerSummary]:
-    """Per-friend summary card for `/api/players`. Always 'all-time' window."""
-    win_expr = _win_expr()
-    matches_count = func.count(func.distinct(Match.steam_match_id))
-    wins_sum = func.sum(case((win_expr == 1, 1), else_=0))
-    losses_sum = func.sum(case((win_expr == 0, 1), else_=0))
-
-    stmt = (
-        select(
-            Player.steam_id,
-            Player.display_name,
-            Player.alias,
-            Player.avatar_url,
-            matches_count.label("matches_played"),
-            wins_sum.label("wins"),
-            losses_sum.label("losses"),
-            func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
-            func.avg(MatchPlayerStats.adr).label("adr"),
-            func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
-            func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),
-        )
-        .select_from(Player)
-        .outerjoin(MatchPlayer, MatchPlayer.steam_id == Player.steam_id)
-        .outerjoin(Match, Match.steam_match_id == MatchPlayer.match_id)
-        .outerjoin(
-            MatchPlayerStats,
-            (MatchPlayerStats.match_id == MatchPlayer.match_id)
-            & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
-        )
-        .where(Player.is_friend.is_(True))
-        .group_by(Player.steam_id)
-        .order_by(Player.display_name.nulls_last(), Player.steam_id)
-    )
-    rows = (await db.execute(stmt)).all()
-    out: list[PlayerSummary] = []
-    for r in rows:
-        wins = r.wins or 0
-        decided = (r.wins or 0) + (r.losses or 0)
-        out.append(
-            PlayerSummary(
-                steam_id=str(r.steam_id),
-                display_name=r.display_name,
-                alias=r.alias,
-                avatar_url=r.avatar_url,
-                matches_played=int(r.matches_played or 0),
-                win_percent=(wins / decided * 100.0) if decided else None,
-                rating_hltv=r.rating_hltv,
-                adr=r.adr,
-                kast_percent=r.kast_percent,
-                headshot_percent=r.headshot_percent,
-            )
-        )
-    return out
-
-
-# ---------- Player profile ----------
 
 
 async def get_player_profile(
@@ -201,36 +130,18 @@ async def get_player_profile(
     )
 
 
-def _player_match_filter(
-    steam_id: int,
-    since: datetime | None,
-    until: datetime | None,
-) -> list[ColumnElement[bool]]:
-    """Base WHERE: this player's match_players rows within the date range.
-
-    `since` is inclusive (>=), `until` is exclusive (<). Either may be
-    None for open-ended on that side.
-    """
-    conditions: list[ColumnElement[bool]] = [MatchPlayer.steam_id == steam_id]
-    if since is not None:
-        conditions.append(Match.played_at >= since)
-    if until is not None:
-        conditions.append(Match.played_at < until)
-    return conditions
-
-
 async def _player_key_stats(
     db: AsyncSession,
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
 ) -> PlayerKeyStats:
-    win_expr = _win_expr()
+    win = win_expr()
     stmt = (
         select(
             func.count(func.distinct(Match.steam_match_id)).label("matches_played"),
-            func.sum(case((win_expr == 1, 1), else_=0)).label("wins"),
-            func.sum(case((win_expr == 0, 1), else_=0)).label("losses"),
+            wins_sum_expr(win).label("wins"),
+            losses_sum_expr(win).label("losses"),
             func.sum(
                 case(
                     (
@@ -256,6 +167,13 @@ async def _player_key_stats(
                 + MatchPlayerStats.clutch_1v5_won
             ).label("clutches_won"),
             func.sum(
+                MatchPlayerStats.clutch_1v1_att
+                + MatchPlayerStats.clutch_1v2_att
+                + MatchPlayerStats.clutch_1v3_att
+                + MatchPlayerStats.clutch_1v4_att
+                + MatchPlayerStats.clutch_1v5_att
+            ).label("clutches_attempted"),
+            func.sum(
                 MatchPlayerStats.multi_3k + MatchPlayerStats.multi_4k + MatchPlayerStats.multi_5k
             ).label("multi_kill_rounds"),
             func.sum(MatchPlayerStats.opening_duel_attempts).label("opening_duel_attempts"),
@@ -271,7 +189,7 @@ async def _player_key_stats(
             (MatchPlayerStats.match_id == MatchPlayer.match_id)
             & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
         )
-        .where(*_player_match_filter(steam_id, since, until))
+        .where(*player_match_filter(steam_id, since, until))
     )
     row = (await db.execute(stmt)).one()
     wins = int(row.wins or 0)
@@ -299,6 +217,7 @@ async def _player_key_stats(
         kast_percent=row.kast_percent,
         headshot_percent=row.headshot_percent,
         clutches_won=int(row.clutches_won or 0),
+        clutches_attempted=int(row.clutches_attempted or 0),
         multi_kill_rounds=int(row.multi_kill_rounds or 0),
         opening_duel_win_percent=(opening_wins / opening_attempts * 100.0) if opening_attempts else None,
         util_damage_per_round=(util_damage / rounds_played) if rounds_played else None,
@@ -321,7 +240,7 @@ async def _count_rounds_in_window(
             (MatchPlayer.match_id == Round.match_id)
             & (MatchPlayer.steam_id == steam_id),
         )
-        .where(*_match_window_filter(since, until))
+        .where(*match_window_filter(since, until))
     )
     return int((await db.execute(stmt)).scalar() or 0)
 
@@ -371,13 +290,13 @@ async def _player_map_breakdown(
     since: datetime | None,
     until: datetime | None,
 ) -> list[MapBreakdownRow]:
-    win_expr = _win_expr()
+    win = win_expr()
     stmt = (
         select(
             Match.map,
             func.count(func.distinct(Match.steam_match_id)).label("matches_played"),
-            func.sum(case((win_expr == 1, 1), else_=0)).label("wins"),
-            func.sum(case((win_expr == 0, 1), else_=0)).label("losses"),
+            wins_sum_expr(win).label("wins"),
+            losses_sum_expr(win).label("losses"),
             func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
             func.avg(MatchPlayerStats.adr).label("adr"),
             func.avg(MatchPlayerStats.kd_ratio).label("kd_ratio"),
@@ -399,7 +318,7 @@ async def _player_map_breakdown(
             (MatchPlayerStats.match_id == MatchPlayer.match_id)
             & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
         )
-        .where(*_player_match_filter(steam_id, since, until))
+        .where(*player_match_filter(steam_id, since, until))
         .group_by(Match.map)
         .order_by(desc("matches_played"))
     )
@@ -651,7 +570,7 @@ async def _player_personal_bests(
             .where(
                 MatchPlayerStats.steam_id == steam_id,
                 metric.isnot(None),
-                *_match_window_filter(since, until),
+                *match_window_filter(since, until),
             )
             .order_by(desc("v"))
             .limit(1)
@@ -740,7 +659,7 @@ async def _longest_kill(
         .where(
             Kill.killer_steam_id == steam_id,
             Kill.distance.isnot(None),
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
         .order_by(Kill.distance.desc())
         .limit(1)
@@ -782,7 +701,7 @@ async def _highest_damage_round(
         .join(Match, Match.steam_match_id == Damage.match_id)
         .where(
             Damage.attacker_steam_id == steam_id,
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
         .group_by(Damage.match_id, Damage.round_number, Match.played_at, Match.map)
         .order_by(desc("dmg"))
@@ -827,7 +746,7 @@ async def _biggest_clutch(
             .where(
                 MatchPlayerStats.steam_id == steam_id,
                 col > 0,
-                *_match_window_filter(since, until),
+                *match_window_filter(since, until),
             )
             .order_by(Match.played_at.desc())
             .limit(1)
@@ -844,17 +763,6 @@ async def _biggest_clutch(
                 map=fb.map,
             )
     return _empty_personal_best("biggest_clutch", label)
-
-
-def _match_window_filter(
-    since: datetime | None, until: datetime | None
-) -> list[ColumnElement[bool]]:
-    conditions: list[ColumnElement[bool]] = []
-    if since is not None:
-        conditions.append(Match.played_at >= since)
-    if until is not None:
-        conditions.append(Match.played_at < until)
-    return conditions
 
 
 # ---------- T/CT side split ----------
@@ -908,7 +816,7 @@ async def _player_side_split(
         .join(Match, Match.steam_match_id == MatchPlayerStats.match_id)
         .where(
             MatchPlayerStats.steam_id == steam_id,
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
     )
     row = (await db.execute(stmt)).one()
@@ -984,7 +892,7 @@ async def _player_entry_trade_clutch(
         .join(Match, Match.steam_match_id == MatchPlayerStats.match_id)
         .where(
             MatchPlayerStats.steam_id == steam_id,
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
     )
     row = (await db.execute(stmt)).one()
@@ -1004,7 +912,7 @@ async def _player_entry_trade_clutch(
             bucket=f"1v{n}",
             won=int(getattr(row, f"c1v{n}_won") or 0),
             attempted=int(getattr(row, f"c1v{n}_att") or 0),
-            win_percent=_pct(int(getattr(row, f"c1v{n}_won") or 0), int(getattr(row, f"c1v{n}_att") or 0)),
+            win_percent=percent(int(getattr(row, f"c1v{n}_won") or 0), int(getattr(row, f"c1v{n}_att") or 0)),
         )
         for n in range(1, 6)
     ]
@@ -1014,12 +922,12 @@ async def _player_entry_trade_clutch(
         opening_deaths=int(row.opening_deaths or 0),
         opening_duel_attempts=od_att,
         opening_duel_wins=od_won,
-        opening_duel_win_percent=_pct(od_won, od_att),
+        opening_duel_win_percent=percent(od_won, od_att),
         entry_to_round_win_percent=entry_to_win,
         trade_kills=trade_kills,
         trade_deaths=trade_deaths,
-        trade_converter_percent=_pct(trade_kills, kills),
-        got_traded_percent=_pct(trade_deaths, deaths),
+        trade_converter_percent=percent(trade_kills, kills),
+        got_traded_percent=percent(trade_deaths, deaths),
         clutch_grid=clutch_grid,
     )
 
@@ -1031,19 +939,13 @@ async def _entry_to_round_win_percent(
     until: datetime | None,
 ) -> float | None:
     """Of rounds where the player got the opening kill, what fraction did
-    their team go on to win? Uses ``MatchPlayer.side_start`` with a
-    halftime flip (round > 12 → opposite side). Ignores OT — the
-    approximation is acceptable for friend-group analytics.
+    their team go on to win? Side attribution uses
+    ``player_side_in_round_sql`` so MR12 halftime + OT 3-round swaps are
+    both handled — earlier versions of this function ignored OT entirely
+    and silently mis-attributed every OT round.
     """
-    # Player's side that round: side_start when round_number <= 12, opposite otherwise.
-    flipped_side = case(
-        (MatchPlayer.side_start == "T", "CT"),
-        (MatchPlayer.side_start == "CT", "T"),
-        else_=None,
-    )
-    side_that_round = case(
-        (Round.round_number <= 12, MatchPlayer.side_start),
-        else_=flipped_side,
+    side_that_round = player_side_in_round_sql(
+        MatchPlayer.side_start, Round.round_number
     )
 
     stmt = (
@@ -1062,19 +964,13 @@ async def _entry_to_round_win_percent(
             Round.opening_kill_steam_id == steam_id,
             Round.winner_side.isnot(None),
             MatchPlayer.side_start.isnot(None),
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
     )
     row = (await db.execute(stmt)).one()
     entries = int(row.entries or 0)
     wins = int(row.wins or 0)
-    return _pct(wins, entries)
-
-
-def _pct(numerator: int, denominator: int) -> float | None:
-    if not denominator:
-        return None
-    return numerator / denominator * 100.0
+    return percent(wins, entries)
 
 
 # ---------- Top weapons / hit groups / highlight tally ----------
@@ -1121,7 +1017,7 @@ async def _player_top_weapons(
         .where(
             Kill.killer_steam_id == steam_id,
             Kill.weapon.isnot(None),
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
         .group_by(Kill.id, Kill.weapon, Kill.headshot)
         .subquery()
@@ -1149,7 +1045,7 @@ async def _player_top_weapons(
             TopWeaponRow(
                 weapon=r.weapon,
                 kills=kills,
-                hs_percent=_pct(hs, kills),
+                hs_percent=percent(hs, kills),
                 avg_damage=avg,
             )
         )
@@ -1181,7 +1077,7 @@ async def _player_hit_groups(
         .where(
             Damage.attacker_steam_id == steam_id,
             Damage.hitgroup.isnot(None),
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
         .group_by(Damage.hitgroup)
     )
@@ -1220,7 +1116,7 @@ async def _player_highlight_tally(
         .join(Match, Match.steam_match_id == HighlightCandidate.match_id)
         .where(
             HighlightCandidate.player_steam_id == steam_id,
-            *_match_window_filter(since, until),
+            *match_window_filter(since, until),
         )
         .group_by(HighlightCandidate.type, HighlightCandidate.polarity)
         .order_by(desc("n"))
@@ -1332,6 +1228,12 @@ async def _player_badges(
             func.coalesce(
                 func.sum(MatchPlayerStats.defuse_kits_purchased), 0,
             ).label("kits_purchased"),
+            # Per-side round counts. Authoritative — populated by the stats
+            # compute via the rosters with the halftime + OT swap applied
+            # (see analysis/stats.py::_count_per_side_rounds). Older rows may
+            # be NULL; coalesce so the math below stays valid.
+            func.coalesce(func.sum(MatchPlayerStats.t_rounds), 0).label("t_rounds"),
+            func.coalesce(func.sum(MatchPlayerStats.ct_rounds), 0).label("ct_rounds"),
         )
         .where(*stat_conditions)
     )
@@ -1364,7 +1266,7 @@ async def _player_badges(
         (w or "").lower(): int(c) for w, c in (await db.execute(weapon_stmt)).all()
     }
     awp_kills = weapon_kills.get("awp", 0)
-    shotgun_kills = sum(weapon_kills.get(s, 0) for s in ("mag7", "sawedoff", "nova", "xm1014"))
+    shotgun_kills = sum(weapon_kills.get(s, 0) for s in SHOTGUN_WEAPONS)
 
     # 4. Bomb plant + defuse counts attributed to this player + the matching
     #    denominators (T rounds played, plant-eligible rounds, etc.).
@@ -1386,30 +1288,17 @@ async def _player_badges(
     rounds_with_plant = int(brow.rounds_with_plant or 0)
     ct_rounds_with_defuse = int(brow.ct_rounds_with_defuse or 0)
 
-    # 5. T / CT round counts via match_player side_start (sides flip at
-    #    halftime, but for the purposes of "did this player play CT this
-    #    match" the side_start is enough — half their rounds are on the
-    #    starting side, the other half on the opposite).
-    side_stmt = (
-        select(MatchPlayer.side_start, func.count(func.distinct(Round.round_number)))
-        .join(Round, Round.match_id == MatchPlayer.match_id)
-        .where(
-            MatchPlayer.steam_id == steam_id,
-            MatchPlayer.match_id.in_(recent_match_ids),
-        )
-        .group_by(MatchPlayer.side_start)
-    )
-    # Roughly: half the rounds in each match are played on side_start, the
-    # other half on the opposite side after halftime. We approximate by
-    # halving the total rounds per match — this slightly over- or under-counts
-    # in matches that didn't reach halftime, but it's good enough for badge
-    # thresholding given the noise inherent in the per-friend totals.
-    side_rounds: dict[str | None, int] = {
-        s: int(c) for s, c in (await db.execute(side_stmt)).all()
-    }
-    total_rounds_per_match = sum(side_rounds.values())
-    t_rounds = total_rounds_per_match // 2
-    ct_rounds = total_rounds_per_match - t_rounds  # remainder rounds (if any) go CT
+    # 5. T / CT round counts — read straight off the SUM(t_rounds) /
+    #    SUM(ct_rounds) we pulled above. Authoritative because the stats
+    #    compute attributes each round to the side the player was actually
+    #    on, accounting for the halftime + OT swap. The previous code
+    #    ran count(distinct(round_number)) GROUP BY side_start which
+    #    silently collapsed identical round numbers across multiple
+    #    matches (R1..R24 are reused), making the denominator wrong by
+    #    a factor of (#matches) for every player with > 1 match in the
+    #    window.
+    t_rounds = int(row.t_rounds or 0)
+    ct_rounds = int(row.ct_rounds or 0)
 
     # 6. Highlight counts grouped by type — for the lowlight-driven badges.
     hl_stmt = (
@@ -1488,7 +1377,9 @@ async def _player_synergy(
     """
     me_mp = MatchPlayer.__table__.alias("me_mp")
     other_mp = MatchPlayer.__table__.alias("other_mp")
-    win_expr = case(
+    # Synergy's win_expr is the standard one but rebuilt against the
+    # aliased ``me_mp.c.team_score`` instead of ``MatchPlayer.team_score``.
+    synergy_win_expr = case(
         (
             (Match.final_score_t.is_(None)) | (Match.final_score_ct.is_(None)) | (me_mp.c.team_score.is_(None)),
             None,
@@ -1503,11 +1394,8 @@ async def _player_synergy(
         other_mp.c.steam_id != steam_id,
         other_mp.c.side_start == me_mp.c.side_start,
         Player.is_friend.is_(True),
+        *match_window_filter(since, until),
     ]
-    if since is not None:
-        conditions.append(Match.played_at >= since)
-    if until is not None:
-        conditions.append(Match.played_at < until)
 
     stmt = (
         select(
@@ -1516,8 +1404,8 @@ async def _player_synergy(
             Player.alias,
             Player.avatar_url,
             func.count(func.distinct(Match.steam_match_id)).label("matches_together"),
-            func.sum(case((win_expr == 1, 1), else_=0)).label("wins_together"),
-            func.sum(case((win_expr == 0, 1), else_=0)).label("losses_together"),
+            wins_sum_expr(synergy_win_expr).label("wins_together"),
+            losses_sum_expr(synergy_win_expr).label("losses_together"),
         )
         .select_from(me_mp)
         .join(Match, Match.steam_match_id == me_mp.c.match_id)
@@ -1547,184 +1435,4 @@ async def _player_synergy(
     return out
 
 
-# ---------- Leaderboard ----------
-
-
-def _leaderboard_metric_expr(metric: LeaderboardMetric) -> ColumnElement[Any]:
-    """SQL aggregate matching the requested metric.
-
-    Most metrics are AVGs over `MatchPlayerStats`. A handful are derived
-    (win_percent, util_damage_per_round, opening_duel_win_percent,
-    first_kill_percent, survival_percent). Those return composite
-    expressions that the caller plugs into the SELECT clause directly.
-    """
-    win_expr = _win_expr()
-    if metric == "rating_hltv":
-        return func.avg(MatchPlayerStats.rating_hltv)
-    if metric == "kd_ratio":
-        return func.avg(MatchPlayerStats.kd_ratio)
-    if metric == "adr":
-        return func.avg(MatchPlayerStats.adr)
-    if metric == "kast_percent":
-        return func.avg(MatchPlayerStats.kast_percent)
-    if metric == "headshot_percent":
-        return func.avg(MatchPlayerStats.headshot_percent)
-    if metric == "win_percent":
-        wins = func.sum(case((win_expr == 1, 1), else_=0))
-        losses = func.sum(case((win_expr == 0, 1), else_=0))
-        decided = wins + losses
-        return case((decided > 0, wins * 100.0 / decided), else_=None)
-    if metric == "util_damage_per_round":
-        # ADR equivalent for utility damage. Approximate denominator: sum of
-        # round_count per match. We don't store rounds-played-by-player, so
-        # we approximate with sum of (final_score_t + final_score_ct) over
-        # the player's matches.
-        rounds = func.sum(Match.final_score_t + Match.final_score_ct)
-        util = func.sum(MatchPlayerStats.util_damage_total)
-        return case((rounds > 0, util * 1.0 / rounds), else_=None)
-    if metric == "clutches_won":
-        return func.sum(
-            MatchPlayerStats.clutch_1v1_won
-            + MatchPlayerStats.clutch_1v2_won
-            + MatchPlayerStats.clutch_1v3_won
-            + MatchPlayerStats.clutch_1v4_won
-            + MatchPlayerStats.clutch_1v5_won
-        )
-    if metric == "multi_kill_rounds":
-        return func.sum(
-            MatchPlayerStats.multi_3k + MatchPlayerStats.multi_4k + MatchPlayerStats.multi_5k
-        )
-    if metric == "opening_duel_win_percent":
-        attempts = func.sum(MatchPlayerStats.opening_duel_attempts)
-        wins = func.sum(MatchPlayerStats.opening_duel_wins)
-        return case((attempts > 0, wins * 100.0 / attempts), else_=None)
-    if metric == "first_kill_percent":
-        # Equivalent to opening-kill / opening-duel-attempts.
-        attempts = func.sum(MatchPlayerStats.opening_duel_attempts)
-        kills = func.sum(MatchPlayerStats.opening_kills)
-        return case((attempts > 0, kills * 100.0 / attempts), else_=None)
-    if metric == "survival_percent":
-        # KAST has a survival component but it's not separable. As a
-        # proxy: 1 - (deaths / rounds_played). rounds_played approximated
-        # by final_score_t + final_score_ct summed.
-        rounds = func.sum(Match.final_score_t + Match.final_score_ct)
-        deaths = func.sum(MatchPlayerStats.deaths)
-        return case((rounds > 0, (1.0 - deaths * 1.0 / rounds) * 100.0), else_=None)
-    raise ValueError(f"unknown leaderboard metric {metric!r}")
-
-
-async def get_leaderboard(
-    db: AsyncSession,
-    *,
-    metric: LeaderboardMetric,
-    since: datetime | None,
-    until: datetime | None,
-    map_filter: list[str] | str | None,
-    min_matches: int,
-    friend_ids: list[int] | None = None,
-) -> LeaderboardResponse:
-    metric_expr = _leaderboard_metric_expr(metric)
-    win_expr = _win_expr()
-
-    conditions: list[ColumnElement[bool]] = [Player.is_friend.is_(True)]
-    if since is not None:
-        conditions.append(Match.played_at >= since)
-    if until is not None:
-        conditions.append(Match.played_at < until)
-    if map_filter:
-        # awpy stores map_name with the 'de_' prefix; the UI sends bare slugs.
-        # Accept either form, case-insensitively, and a single string or a
-        # list (for multi-select filters).
-        slugs = [map_filter] if isinstance(map_filter, str) else list(map_filter)
-        accepted: list[str] = []
-        for s in slugs:
-            if not s:
-                continue
-            norm = s.lower().removeprefix("de_")
-            accepted.append(norm)
-            accepted.append(f"de_{norm}")
-        if accepted:
-            conditions.append(func.lower(Match.map).in_(accepted))
-    if friend_ids:
-        conditions.append(Player.steam_id.in_(friend_ids))
-
-    # Strip stat expressions reused by the unified Players page. Wins/decided
-    # are window-scoped just like the metric.
-    wins_sum = func.sum(case((win_expr == 1, 1), else_=0))
-    losses_sum = func.sum(case((win_expr == 0, 1), else_=0))
-    win_pct_expr = case(
-        ((wins_sum + losses_sum) > 0, wins_sum * 100.0 / (wins_sum + losses_sum)),
-        else_=None,
-    )
-
-    stmt = (
-        select(
-            Player.steam_id,
-            Player.display_name,
-            Player.alias,
-            Player.avatar_url,
-            func.count(func.distinct(Match.steam_match_id)).label("matches_played"),
-            metric_expr.label("metric_value"),
-            func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
-            func.avg(MatchPlayerStats.kd_ratio).label("kd_ratio"),
-            func.avg(MatchPlayerStats.adr).label("adr"),
-            func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
-            func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),
-            win_pct_expr.label("win_percent"),
-            func.max(Match.played_at).label("last_match_played_at"),
-        )
-        .select_from(Player)
-        .outerjoin(MatchPlayer, MatchPlayer.steam_id == Player.steam_id)
-        .outerjoin(Match, Match.steam_match_id == MatchPlayer.match_id)
-        .outerjoin(
-            MatchPlayerStats,
-            (MatchPlayerStats.match_id == MatchPlayer.match_id)
-            & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
-        )
-        .where(*conditions)
-        .group_by(Player.steam_id)
-        .having(func.count(func.distinct(Match.steam_match_id)) >= min_matches)
-        .order_by(desc("metric_value").nulls_last())
-    )
-    rows = (await db.execute(stmt)).all()
-    leaderboard_rows = [
-        LeaderboardRow(
-            rank=i + 1,
-            steam_id=str(r.steam_id),
-            display_name=r.display_name,
-            alias=r.alias,
-            avatar_url=r.avatar_url,
-            matches_played=int(r.matches_played or 0),
-            metric_value=float(r.metric_value) if r.metric_value is not None else None,
-            rating_hltv=float(r.rating_hltv) if r.rating_hltv is not None else None,
-            kd_ratio=float(r.kd_ratio) if r.kd_ratio is not None else None,
-            adr=float(r.adr) if r.adr is not None else None,
-            kast_percent=float(r.kast_percent) if r.kast_percent is not None else None,
-            headshot_percent=float(r.headshot_percent) if r.headshot_percent is not None else None,
-            win_percent=float(r.win_percent) if r.win_percent is not None else None,
-            last_match_played_at=r.last_match_played_at,
-        )
-        for i, r in enumerate(rows)
-    ]
-    if isinstance(map_filter, str):
-        echoed_maps: list[str] | None = [map_filter]
-    elif map_filter:
-        echoed_maps = list(map_filter)
-    else:
-        echoed_maps = None
-    return LeaderboardResponse(
-        metric=metric,
-        since=since,
-        until=until,
-        maps=echoed_maps,
-        min_matches=min_matches,
-        friends=[str(s) for s in friend_ids] if friend_ids else None,
-        rows=leaderboard_rows,
-    )
-
-
-__all__ = [
-    "get_players_summary_list",
-    "get_player_profile",
-    "get_leaderboard",
-]
+__all__ = ["get_player_profile"]

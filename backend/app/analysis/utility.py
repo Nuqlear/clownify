@@ -15,8 +15,8 @@ enemies in normal play.
 
 from __future__ import annotations
 
-from typing import Any
 
+from app.analysis._awpy import pick_dmg_col, to_float, to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 
@@ -37,7 +37,7 @@ def _count_throws(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> None:
     if parsed.grenades is None:
         return
     for row in parsed.grenades.iter_rows(named=True):
-        thrower = _int(row.get("thrower_steamid"))
+        thrower = to_int(row.get("thrower_steamid"))
         if thrower is None:
             continue
         gtype = (row.get("grenade_type") or "").lower()
@@ -59,12 +59,12 @@ def _count_util_damage(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> Non
         return
     if "weapon" not in parsed.damages.columns:
         return
-    dmg_col = _pick_dmg_col(parsed.damages)
+    dmg_col = pick_dmg_col(parsed.damages)
     if dmg_col is None:
         return
     for row in parsed.damages.iter_rows(named=True):
-        attacker = _int(row.get("attacker_steamid"))
-        victim = _int(row.get("victim_steamid"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
         if attacker is None or attacker == victim:
             continue
         weapon = (row.get("weapon") or "").lower()
@@ -88,10 +88,10 @@ def _count_flash_effects(
     if parsed.flashes is None:
         return
     for row in parsed.flashes.iter_rows(named=True):
-        thrower = _int(row.get("attacker_steamid") or row.get("thrower_steamid"))
-        victim = _int(row.get("flashed_steamid") or row.get("victim_steamid"))
-        round_num = _int(row.get("round_num")) or 0
-        duration = _float(row.get("blind_duration") or row.get("duration"))
+        thrower = to_int(row.get("attacker_steamid") or row.get("thrower_steamid"))
+        victim = to_int(row.get("flashed_steamid") or row.get("victim_steamid"))
+        round_num = to_int(row.get("round_num")) or 0
+        duration = to_float(row.get("blind_duration") or row.get("duration"))
         if thrower is None or victim is None:
             continue
         rec = _ensure(stats, thrower)
@@ -128,8 +128,8 @@ def _count_flash_assists(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> N
     for row in parsed.kills.iter_rows(named=True):
         if not row.get("assistedflash"):
             continue
-        flasher = _int(row.get("assister_steamid"))
-        attacker = _int(row.get("attacker_steamid"))
+        flasher = to_int(row.get("assister_steamid"))
+        attacker = to_int(row.get("attacker_steamid"))
         if flasher is None or flasher == attacker:
             continue
         _ensure(stats, flasher).flash_assist_count += 1
@@ -139,32 +139,6 @@ def _ensure(stats: dict[int, PlayerStats], steam_id: int) -> PlayerStats:
     if steam_id not in stats:
         stats[steam_id] = PlayerStats(steam_id=steam_id)
     return stats[steam_id]
-
-
-def _pick_dmg_col(df: Any) -> str | None:
-    # Prefer HP-clamped damage (`dmg_health_real`); see persistence for why.
-    for name in ("dmg_health_real", "dmg_health", "damage", "hp_damage"):
-        if name in df.columns:
-            return name
-    return None
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["compute_utility"]

@@ -64,6 +64,7 @@ from app.db import async_session_maker
 from app.ingest import gc_bridge
 from app.ingest.downloader import DownloadError, download_demo
 from app.models.match import Match
+from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.player import Player
 
 log = logging.getLogger(__name__)
@@ -111,18 +112,18 @@ async def sweep_stale_running(db: AsyncSession) -> int:
     reset_parse = await db.execute(
         update(Match)
         .where(
-            Match.analysis_status == "running",
+            Match.analysis_status == AnalysisStatus.RUNNING,
             (Match.analysis_started_at.is_(None)) | (Match.analysis_started_at < parse_cutoff),
         )
-        .values(analysis_status="pending", analysis_started_at=None)
+        .values(analysis_status=AnalysisStatus.PENDING, analysis_started_at=None)
     )
     reset_download = await db.execute(
         update(Match)
         .where(
-            Match.download_status == "downloading",
+            Match.download_status == DownloadStatus.DOWNLOADING,
             (Match.download_started_at.is_(None)) | (Match.download_started_at < download_cutoff),
         )
-        .values(download_status="queued", download_started_at=None)
+        .values(download_status=DownloadStatus.QUEUED, download_started_at=None)
     )
     await db.commit()
     return (reset_parse.rowcount or 0) + (reset_download.rowcount or 0)
@@ -139,8 +140,8 @@ async def claim_work(db: AsyncSession) -> Claim | None:
         await db.execute(
             select(Match)
             .where(
-                Match.analysis_status == "pending",
-                Match.download_status == "complete",
+                Match.analysis_status == AnalysisStatus.PENDING,
+                Match.download_status == DownloadStatus.COMPLETE,
             )
             .order_by(Match.played_at.asc())
             .with_for_update(skip_locked=True)
@@ -148,7 +149,7 @@ async def claim_work(db: AsyncSession) -> Claim | None:
         )
     ).scalar_one_or_none()
     if parse_row is not None:
-        parse_row.analysis_status = "running"
+        parse_row.analysis_status = AnalysisStatus.RUNNING
         parse_row.analysis_started_at = datetime.now(timezone.utc)
         await db.commit()
         return Claim(
@@ -160,14 +161,14 @@ async def claim_work(db: AsyncSession) -> Claim | None:
     download_row = (
         await db.execute(
             select(Match)
-            .where(Match.download_status == "queued")
+            .where(Match.download_status == DownloadStatus.QUEUED)
             .order_by(Match.played_at.asc())
             .with_for_update(skip_locked=True)
             .limit(1)
         )
     ).scalar_one_or_none()
     if download_row is not None:
-        download_row.download_status = "downloading"
+        download_row.download_status = DownloadStatus.DOWNLOADING
         download_row.download_started_at = datetime.now(timezone.utc)
         await db.commit()
         return Claim(
@@ -210,13 +211,13 @@ async def do_download(match_id: int, share_code: str | None) -> None:
         row = await db.get(Match, match_id)
         if row is None:
             return
-        row.download_status = "complete"
+        row.download_status = DownloadStatus.COMPLETE
         row.downloaded_at = datetime.now(timezone.utc)
         row.error_message = None
         # Brand-new queued rows are already 'pending', but admin re-downloads
         # of previously cancelled/failed matches need the analysis side reset
         # so parser-worker re-claims them on the next iteration.
-        row.analysis_status = "pending"
+        row.analysis_status = AnalysisStatus.PENDING
         row.analysis_started_at = None
         row.analysis_completed_at = None
         await db.commit()
@@ -228,7 +229,7 @@ async def _mark_download_failed(match_id: int, reason: str) -> None:
         row = await db.get(Match, match_id)
         if row is None:
             return
-        row.download_status = "failed"
+        row.download_status = DownloadStatus.FAILED
         row.error_message = reason[:1024]
         await db.commit()
     log.warning("parser: download failed match=%s: %s", match_id, reason)

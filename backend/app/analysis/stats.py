@@ -14,7 +14,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from app.analysis._awpy import is_truthy, pick_dmg_col, to_int
 from app.analysis.parser import ParsedDemo
+from app.analysis.side import Side, parse_side
+from app.analysis.weapons import is_knife
 
 
 @dataclass
@@ -248,19 +251,20 @@ def _count_kills_and_specialties(
     if parsed.kills is None:
         return
     for row in parsed.kills.iter_rows(named=True):
-        attacker = _to_int(row.get("attacker_steamid"))
-        victim = _to_int(row.get("victim_steamid"))
-        assister = _to_int(row.get("assister_steamid"))
-        round_num = _to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
+        assister = to_int(row.get("assister_steamid"))
+        round_num = to_int(row.get("round_num"))
 
         if victim is not None:
             get(victim).deaths += 1
             if rosters is not None:
-                victim_side = _side_for(rosters, round_num, victim)
-                if victim_side == "T":
-                    _bump_side(get(victim), "t_deaths")
-                elif victim_side == "CT":
-                    _bump_side(get(victim), "ct_deaths")
+                _bump_for_side(
+                    get(victim),
+                    _side_for(rosters, round_num, victim),
+                    t_attr="t_deaths",
+                    ct_attr="ct_deaths",
+                )
         if assister is not None and assister != attacker:
             get(assister).assists += 1
         if attacker is None or attacker == victim:
@@ -269,20 +273,21 @@ def _count_kills_and_specialties(
         rec = get(attacker)
         rec.kills += 1
         if rosters is not None:
-            attacker_side = _side_for(rosters, round_num, attacker)
-            if attacker_side == "T":
-                _bump_side(rec, "t_kills")
-            elif attacker_side == "CT":
-                _bump_side(rec, "ct_kills")
+            _bump_for_side(
+                rec,
+                _side_for(rosters, round_num, attacker),
+                t_attr="t_kills",
+                ct_attr="ct_kills",
+            )
         if row.get("headshot"):
             rec.headshot_kills += 1
-        if _truthy(row, "penetrated", "is_wallbang"):
+        if is_truthy(row, "penetrated", "is_wallbang"):
             rec.wallbang_kills += 1
-        if _truthy(row, "noscope", "is_no_scope"):
+        if is_truthy(row, "noscope", "is_no_scope"):
             rec.no_scope_kills += 1
-        if _truthy(row, "thrusmoke", "through_smoke"):
+        if is_truthy(row, "thrusmoke", "through_smoke"):
             rec.smoke_kills += 1
-        if _is_knife(row.get("weapon")):
+        if is_knife(row.get("weapon")):
             rec.knife_kills += 1
 
 
@@ -293,25 +298,27 @@ def _count_damages(
 ) -> None:
     if parsed.damages is None:
         return
-    dmg_col = _pick_dmg_col(parsed.damages)
+    dmg_col = pick_dmg_col(parsed.damages)
     if dmg_col is None:
         return
     for row in parsed.damages.iter_rows(named=True):
         amount = int(row.get(dmg_col) or 0)
         if amount <= 0:
             continue
-        attacker = _to_int(row.get("attacker_steamid"))
-        victim = _to_int(row.get("victim_steamid"))
-        round_num = _to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
+        round_num = to_int(row.get("round_num"))
         if attacker is not None and attacker != victim:
             rec = get(attacker)
             rec.damage_dealt += amount
             if rosters is not None:
-                attacker_side = _side_for(rosters, round_num, attacker)
-                if attacker_side == "T":
-                    _bump_side(rec, "t_damage_dealt", amount)
-                elif attacker_side == "CT":
-                    _bump_side(rec, "ct_damage_dealt", amount)
+                _bump_for_side(
+                    rec,
+                    _side_for(rosters, round_num, attacker),
+                    t_attr="t_damage_dealt",
+                    ct_attr="ct_damage_dealt",
+                    amount=amount,
+                )
         if victim is not None:
             get(victim).damage_taken += amount
 
@@ -321,9 +328,9 @@ def _count_multi_kills(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> Non
         return
     per_round_kills: dict[int, Counter[int]] = defaultdict(Counter)
     for row in parsed.kills.iter_rows(named=True):
-        round_num = _to_int(row.get("round_num"))
-        attacker = _to_int(row.get("attacker_steamid"))
-        victim = _to_int(row.get("victim_steamid"))
+        round_num = to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
         if round_num is None or attacker is None or attacker == victim:
             continue
         per_round_kills[round_num][attacker] += 1
@@ -372,11 +379,12 @@ def _count_openings(
         rec.opening_duel_attempts += 1
         rec.opening_duel_wins += 1
         if rosters is not None:
-            side = _side_for(rosters, round_num, killer)
-            if side == "T":
-                _bump_side(rec, "t_opening_kills")
-            elif side == "CT":
-                _bump_side(rec, "ct_opening_kills")
+            _bump_for_side(
+                rec,
+                _side_for(rosters, round_num, killer),
+                t_attr="t_opening_kills",
+                ct_attr="ct_opening_kills",
+            )
     for round_num, victim in opening_victim.items():
         if victim is None:
             continue
@@ -384,11 +392,12 @@ def _count_openings(
         rec.opening_deaths += 1
         rec.opening_duel_attempts += 1
         if rosters is not None:
-            side = _side_for(rosters, round_num, victim)
-            if side == "T":
-                _bump_side(rec, "t_opening_deaths")
-            elif side == "CT":
-                _bump_side(rec, "ct_opening_deaths")
+            _bump_for_side(
+                rec,
+                _side_for(rosters, round_num, victim),
+                t_attr="t_opening_deaths",
+                ct_attr="ct_opening_deaths",
+            )
 
 
 def _count_per_side_rounds(
@@ -403,37 +412,56 @@ def _count_per_side_rounds(
     actively in play that round).
     """
     for round_num, roster in rosters.items():
-        winner = winner_sides.get(round_num)
-        for steam_id, side in roster.items():
+        winner = parse_side(winner_sides.get(round_num))
+        for steam_id, side_raw in roster.items():
+            side = parse_side(side_raw)
+            if side is None:
+                continue
             rec = get(steam_id)
-            if side == "T":
-                _bump_side(rec, "t_rounds")
-                if winner == "T":
-                    _bump_side(rec, "t_round_wins")
-                elif winner is not None:
-                    _bump_side(rec, "t_round_wins", 0)
-            elif side == "CT":
-                _bump_side(rec, "ct_rounds")
-                if winner == "CT":
-                    _bump_side(rec, "ct_round_wins")
-                elif winner is not None:
-                    _bump_side(rec, "ct_round_wins", 0)
+            rounds_attr = f"{side.value.lower()}_rounds"
+            wins_attr = f"{side.value.lower()}_round_wins"
+            _bump_side(rec, rounds_attr)
+            if winner is side:
+                _bump_side(rec, wins_attr)
+            elif winner is not None:
+                # Materialise the counter as 0 (not None) once we've
+                # observed the player played a round on this side.
+                _bump_side(rec, wins_attr, 0)
 
 
 def _side_for(
     rosters: Mapping[int, Mapping[int, str]],
     round_num: int | None,
     steam_id: int,
-) -> str | None:
+) -> Side | None:
     if round_num is None:
         return None
-    return rosters.get(round_num, {}).get(steam_id)
+    return parse_side(rosters.get(round_num, {}).get(steam_id))
 
 
 def _bump_side(rec: PlayerStats, attr: str, amount: int = 1) -> None:
     """Increment a per-side counter, initialising from ``None`` to 0 on first hit."""
     current = getattr(rec, attr)
     setattr(rec, attr, (current or 0) + amount)
+
+
+def _bump_for_side(
+    rec: PlayerStats,
+    side: Side | None,
+    *,
+    t_attr: str,
+    ct_attr: str,
+    amount: int = 1,
+) -> None:
+    """Increment ``t_attr`` or ``ct_attr`` per ``side``. No-op when side is None.
+
+    Centralises the ``if side is Side.T: bump t_X elif side is Side.CT:
+    bump ct_X`` pattern that used to be inlined six places.
+    """
+    if side is Side.T:
+        _bump_side(rec, t_attr, amount)
+    elif side is Side.CT:
+        _bump_side(rec, ct_attr, amount)
 
 
 _PER_SIDE_FIELDS = (
@@ -458,40 +486,6 @@ def _finalize_side_fields(rec: PlayerStats) -> None:
     for attr in _PER_SIDE_FIELDS:
         if getattr(rec, attr) is None:
             setattr(rec, attr, 0)
-
-
-def _truthy(row: dict[str, Any], *names: str) -> bool:
-    for n in names:
-        v = row.get(n)
-        if v is True or v == 1:
-            return True
-    return False
-
-
-def _is_knife(weapon: Any) -> bool:
-    if not isinstance(weapon, str):
-        return False
-    w = weapon.lower()
-    return "knife" in w or w == "bayonet"
-
-
-def _pick_dmg_col(df: Any) -> str | None:
-    # Prefer HP-clamped damage so ADR / damage_dealt match HLTV / scoreboard
-    # (raw `dmg_health` overshoots by 4×+ on AWP headshots). See persistence
-    # `_insert_damages` for the full explanation.
-    for name in ("dmg_health_real", "dmg_health", "damage", "hp_damage"):
-        if name in df.columns:
-            return name
-    return None
-
-
-def _to_int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["PlayerStats", "compute_counting_stats", "adr"]

@@ -1,24 +1,30 @@
 """Player badge registry + computation.
 
-Badges are persistent playstyle traits derived from aggregate stats across
-a player's matches (the player profile's selected time window). Each badge
-has a single qualifying threshold; no tiers in v1.
+Badges are persistent playstyle traits derived from aggregate stats
+across a player's match window. Each badge has a single qualification
+rule (no tiers in v1).
 
-Pattern mirrors ``highlight_types.py``: ``BadgeType`` StrEnum + ``META``
-registry + import-time completeness check. ``compute_badges(BadgeInput)``
-returns the keys a player qualifies for.
+Each badge is a ``BadgeRule`` object combining its display metadata with
+a ``qualifies(BadgeInput) -> bool`` callable. ``compute_badges`` simply
+iterates the ``RULES`` registry and asks each rule. There is no central
+switch.
 
 To add a badge:
+
   1. Add a ``BadgeType`` member.
-  2. Add a ``BadgeMeta`` entry to ``META``.
-  3. Add a branch to ``_qualifies``.
+  2. Add a ``BadgeRule`` entry to ``RULES`` (label / description /
+     polarity / qualifier function).
+
+The qualifier should be a small named ``_q_*`` function so its docstring
+can carry the calibration notes (why this threshold, against what
+corpus).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal
+from typing import Callable, Literal
 
 Polarity = Literal["positive", "lowlight", "neutral"]
 
@@ -58,152 +64,13 @@ class BadgeType(StrEnum):
 
 
 @dataclass(frozen=True)
-class BadgeMeta:
-    key: BadgeType
-    label: str
-    description: str
-    polarity: Polarity
-
-
-META: dict[BadgeType, BadgeMeta] = {
-    # --- Positive ---
-    BadgeType.BOMBERMAN: BadgeMeta(
-        BadgeType.BOMBERMAN, "Bomberman",
-        "Significant grenade and molotov damage per match.",
-        "positive",
-    ),
-    BadgeType.THE_FLASH: BadgeMeta(
-        BadgeType.THE_FLASH, "The Flash",
-        "Frequently blinds enemies with flashbangs.",
-        "positive",
-    ),
-    BadgeType.THE_TRADER: BadgeMeta(
-        BadgeType.THE_TRADER, "The Trader",
-        "A sizeable share of their kills are trade frags.",
-        "positive",
-    ),
-    BadgeType.KNIFE_MANIAC: BadgeMeta(
-        BadgeType.KNIFE_MANIAC, "Knife Maniac",
-        "Goes for the knife — and lands it.",
-        "positive",
-    ),
-    BadgeType.HEADHUNTER: BadgeMeta(
-        BadgeType.HEADHUNTER, "Headhunter",
-        "Most of their kills are headshots.",
-        "positive",
-    ),
-    BadgeType.LURKER: BadgeMeta(
-        BadgeType.LURKER, "Lurker",
-        "Rarely takes the opening duel, but still racks up frags.",
-        "positive",
-    ),
-    # --- Lowlight ---
-    BadgeType.PACIFIST: BadgeMeta(
-        BadgeType.PACIFIST, "Pacifist",
-        "Frequently finishes a round without dealing damage.",
-        "lowlight",
-    ),
-    BadgeType.NO_NADES: BadgeMeta(
-        BadgeType.NO_NADES, "No Nades",
-        "Skimps on utility — barely throws grenades.",
-        "lowlight",
-    ),
-    BadgeType.THE_RENEGADE: BadgeMeta(
-        BadgeType.THE_RENEGADE, "The Renegade",
-        "Hurts teammates often — flashes, damage, or kills.",
-        "lowlight",
-    ),
-    BadgeType.THE_CLOWN: BadgeMeta(
-        BadgeType.THE_CLOWN, "The Clown",
-        "Self-frags, fall deaths, and dying with a nade in hand.",
-        "lowlight",
-    ),
-    BadgeType.THE_INVESTOR: BadgeMeta(
-        BadgeType.THE_INVESTOR, "The Investor",
-        "Perma-saves more than they buy.",
-        "lowlight",
-    ),
-    BadgeType.MONEY_BURNER: BadgeMeta(
-        BadgeType.MONEY_BURNER, "Money Burner",
-        "Spends big every round and has little to show for it.",
-        "lowlight",
-    ),
-    # --- v2 Positive: existing-data quick wins ---
-    BadgeType.DAMAGE_DEALER: BadgeMeta(
-        BadgeType.DAMAGE_DEALER, "Damage Dealer",
-        "Consistent damage output per round.",
-        "positive",
-    ),
-    BadgeType.ENTRY_FRAGGER: BadgeMeta(
-        BadgeType.ENTRY_FRAGGER, "Entry Fragger",
-        "Takes the first peek on a sizeable share of their kills.",
-        "positive",
-    ),
-    BadgeType.CLUTCH_MINISTER: BadgeMeta(
-        BadgeType.CLUTCH_MINISTER, "Clutch Minister",
-        "Wins clutches at a high rate.",
-        "positive",
-    ),
-    BadgeType.PSYCHIC: BadgeMeta(
-        BadgeType.PSYCHIC, "Psychic",
-        "Reads through smokes — frequent through-smoke kills.",
-        "positive",
-    ),
-    BadgeType.PISTOL_PETE: BadgeMeta(
-        BadgeType.PISTOL_PETE, "Pistol Pete",
-        "Crushes pistol rounds.",
-        "positive",
-    ),
-    # --- v2 Positive: per-weapon ---
-    BadgeType.SNIPER: BadgeMeta(
-        BadgeType.SNIPER, "Sniper",
-        "A sizeable share of their kills come from the AWP.",
-        "positive",
-    ),
-    BadgeType.SHOTGUN_GOBLIN: BadgeMeta(
-        BadgeType.SHOTGUN_GOBLIN, "Shotgun Goblin",
-        "Lands shotgun frags more often than most.",
-        "positive",
-    ),
-    # --- v2 Positive: new-data ---
-    BadgeType.THE_DEFUSER: BadgeMeta(
-        BadgeType.THE_DEFUSER, "The Defuser",
-        "Often the one defusing when CTs save the round.",
-        "positive",
-    ),
-    BadgeType.SUGAR_DADDY: BadgeMeta(
-        BadgeType.SUGAR_DADDY, "Sugar Daddy",
-        "Drops weapons for teammates more than most.",
-        "positive",
-    ),
-    # --- v2 Lowlight: new-data ---
-    BadgeType.NO_KIT: BadgeMeta(
-        BadgeType.NO_KIT, "No Kit",
-        "Rarely buys a defuse kit on CT.",
-        "lowlight",
-    ),
-    # --- v2 Neutral: new-data ---
-    BadgeType.ANCIENT_ONE: BadgeMeta(
-        BadgeType.ANCIENT_ONE, "Ancient One",
-        "Outlasts the action — alive for most of the round.",
-        "neutral",
-    ),
-    BadgeType.C4_COURIER: BadgeMeta(
-        BadgeType.C4_COURIER, "C4 courier",
-        "Often the one planting the bomb.",
-        "neutral",
-    ),
-}
-
-
-@dataclass(frozen=True)
 class BadgeInput:
     """Every per-player aggregate any badge might need.
 
-    Built in ``services/player_stats.py`` from the existing match_player_stats
-    + highlight_candidates queries. Counts are summed across the player's last
-    N matches (see ``Settings.badge_match_window``); averages are derived by
-    dividing by ``matches``.
+    Built in ``services/player_stats.py`` from match_player_stats +
+    highlight_candidates queries. Counts are summed across the player's
+    last N matches (see ``Settings.badge_match_window``); averages are
+    derived by dividing by ``matches``.
     """
 
     matches: int
@@ -255,200 +122,437 @@ class BadgeInput:
     ct_rounds_with_defuse: int = 0
 
 
-# ------------------------------------------------------------------ logic
+@dataclass(frozen=True)
+class BadgeMeta:
+    """Display-only view over ``BadgeRule``. Surfaced via /api/badge-types."""
+
+    key: BadgeType
+    label: str
+    description: str
+    polarity: Polarity
+
+
+@dataclass(frozen=True)
+class BadgeRule:
+    """One badge — its display metadata + its qualifying rule."""
+
+    key: BadgeType
+    label: str
+    description: str
+    polarity: Polarity
+    qualifies: Callable[[BadgeInput], bool]
+
+    @property
+    def meta(self) -> BadgeMeta:
+        return BadgeMeta(self.key, self.label, self.description, self.polarity)
+
+
+# ==========================================================================
+# Qualifier rules
+#
+# Each rule is one small function. Thresholds are module-level constants so
+# they're discoverable + tunable; the calibration story lives in the
+# function's docstring.
+# ==========================================================================
+
+
+# --- Positive (v1) ------------------------------------------------------
+
+BOMBERMAN_UTIL_DAMAGE_PER_MATCH = 80
+THE_FLASH_BLINDS_PER_MATCH = 10
+THE_TRADER_MIN_TOTAL_KILLS = 30
+THE_TRADER_TRADE_RATIO = 0.20
+KNIFE_MANIAC_KILLS_PER_MATCH = 0.1
+HEADHUNTER_MIN_TOTAL_KILLS = 30
+HEADHUNTER_HS_RATIO = 0.60
+LURKER_MIN_OPENING_KILLS = 5
+LURKER_MIN_TOTAL_KILLS = 30
+LURKER_OPENING_RATIO = 0.10
+
+
+def _q_bomberman(i: BadgeInput) -> bool:
+    return (i.total_util_damage / i.matches) >= BOMBERMAN_UTIL_DAMAGE_PER_MATCH
+
+
+def _q_the_flash(i: BadgeInput) -> bool:
+    """Effective volume — enemies actually blinded per match.
+
+    Switched from raw throws (≥ 12/match) because volume alone rewarded
+    spam — a flash that doesn't blind anyone shouldn't count. Calibrated
+    against players who consistently reach 10+ blinds per match.
+    """
+    return (i.total_enemies_flashed / i.matches) >= THE_FLASH_BLINDS_PER_MATCH
+
+
+def _q_the_trader(i: BadgeInput) -> bool:
+    if i.total_kills < THE_TRADER_MIN_TOTAL_KILLS:
+        return False
+    return (i.total_trade_kills / i.total_kills) >= THE_TRADER_TRADE_RATIO
+
+
+def _q_knife_maniac(i: BadgeInput) -> bool:
+    return (i.total_knife_kills / i.matches) >= KNIFE_MANIAC_KILLS_PER_MATCH
+
+
+def _q_headhunter(i: BadgeInput) -> bool:
+    if i.total_kills < HEADHUNTER_MIN_TOTAL_KILLS:
+        return False
+    return (i.total_headshot_kills / i.total_kills) >= HEADHUNTER_HS_RATIO
+
+
+def _q_lurker(i: BadgeInput) -> bool:
+    if i.total_opening_kills < LURKER_MIN_OPENING_KILLS or i.total_kills < LURKER_MIN_TOTAL_KILLS:
+        return False
+    return (i.total_opening_kills / i.total_kills) <= LURKER_OPENING_RATIO
+
+
+# --- Lowlight (v1) ------------------------------------------------------
+
+PACIFIST_ZERO_DAMAGE_ROUNDS_PER_MATCH = 1.0
+NO_NADES_MAX_PER_MATCH = 5
+THE_RENEGADE_TEAM_HARM_PER_MATCH = 8
+THE_CLOWN_SELF_LOWLIGHT_PER_MATCH = 0.5
+# Avg buy threshold for The Investor (≤ $700/round). Calibrated against the
+# current corpus where losing-side perma-ecos drag everyone's avg well below
+# traditional CS averages (~$3000-4000/round in balanced play).
+THE_INVESTOR_MAX_AVG_BUY = 700
+# Money Burner: full-buyer (avg ≥ $3000/round) with sub-Damage-Dealer ADR
+# (≤ 60). Both signals required to avoid firing on perma-ecos.
+MONEY_BURNER_MIN_AVG_BUY = 3000
+MONEY_BURNER_MAX_ADR = 60
+
+
+def _q_pacifist(i: BadgeInput) -> bool:
+    return (i.zero_damage_rounds / i.matches) >= PACIFIST_ZERO_DAMAGE_ROUNDS_PER_MATCH
+
+
+def _q_no_nades(i: BadgeInput) -> bool:
+    total = (
+        i.total_he_thrown
+        + i.total_flashes_thrown
+        + i.total_smokes_thrown
+        + i.total_molotovs_thrown
+    )
+    return (total / i.matches) <= NO_NADES_MAX_PER_MATCH
+
+
+def _q_the_renegade(i: BadgeInput) -> bool:
+    team_harm = (
+        i.total_teammates_flashed
+        + i.team_kill_count
+        + i.team_damage_high_count
+        + i.team_flash_long_count
+    )
+    return (team_harm / i.matches) >= THE_RENEGADE_TEAM_HARM_PER_MATCH
+
+
+def _q_the_clown(i: BadgeInput) -> bool:
+    return (i.self_lowlight_count / i.matches) >= THE_CLOWN_SELF_LOWLIGHT_PER_MATCH
+
+
+def _q_the_investor(i: BadgeInput) -> bool:
+    if i.rounds_played <= 0 or i.equipment_value_spent <= 0:
+        # Either no rounds tracked or economy data missing — don't fire.
+        return False
+    return (i.equipment_value_spent / i.rounds_played) <= THE_INVESTOR_MAX_AVG_BUY
+
+
+def _q_money_burner(i: BadgeInput) -> bool:
+    if i.rounds_played <= 0 or i.equipment_value_spent <= 0:
+        return False
+    avg_buy = i.equipment_value_spent / i.rounds_played
+    adr = i.total_damage_dealt / i.rounds_played
+    return avg_buy >= MONEY_BURNER_MIN_AVG_BUY and adr <= MONEY_BURNER_MAX_ADR
+
+
+# --- Positive (v2 existing data) ----------------------------------------
+
+DAMAGE_DEALER_ADR = 80
+# Tightened from 12% to 18%. 12% was below the friend-group median;
+# 18% picks out only the most frequent entry fraggers.
+ENTRY_FRAGGER_MIN_TOTAL_KILLS = 30
+ENTRY_FRAGGER_MIN_OPENING_KILLS = 10
+ENTRY_FRAGGER_OPENING_RATIO = 0.18
+# Per-match clutch rate. 0.3/match ≈ one clutch every 3-4 matches.
+CLUTCH_MINISTER_PER_MATCH = 0.3
+# Per-match smoke kill rate. 1.2/match = consistent through-smoke output,
+# not just one lucky pre-fire.
+PSYCHIC_PER_MATCH = 1.2
+PISTOL_PETE_PER_MATCH = 2.5
+
+
+def _q_damage_dealer(i: BadgeInput) -> bool:
+    if i.rounds_played <= 0:
+        return False
+    return (i.total_damage_dealt / i.rounds_played) >= DAMAGE_DEALER_ADR
+
+
+def _q_entry_fragger(i: BadgeInput) -> bool:
+    if (
+        i.total_kills < ENTRY_FRAGGER_MIN_TOTAL_KILLS
+        or i.total_opening_kills < ENTRY_FRAGGER_MIN_OPENING_KILLS
+    ):
+        return False
+    return (i.total_opening_kills / i.total_kills) >= ENTRY_FRAGGER_OPENING_RATIO
+
+
+def _q_clutch_minister(i: BadgeInput) -> bool:
+    return (i.total_clutches_won / i.matches) >= CLUTCH_MINISTER_PER_MATCH
+
+
+def _q_psychic(i: BadgeInput) -> bool:
+    return (i.total_smoke_kills / i.matches) >= PSYCHIC_PER_MATCH
+
+
+def _q_pistol_pete(i: BadgeInput) -> bool:
+    return (i.total_pistol_round_kills / i.matches) >= PISTOL_PETE_PER_MATCH
+
+
+# --- Positive (v2 per-weapon) -------------------------------------------
+
+SNIPER_MIN_TOTAL_KILLS = 30
+SNIPER_MIN_AWP_KILLS = 10
+SNIPER_AWP_RATIO = 0.25
+SHOTGUN_GOBLIN_KILLS_PER_MATCH = 1.0
+
+
+def _q_sniper(i: BadgeInput) -> bool:
+    if i.total_kills < SNIPER_MIN_TOTAL_KILLS or i.awp_kills < SNIPER_MIN_AWP_KILLS:
+        return False
+    return (i.awp_kills / i.total_kills) >= SNIPER_AWP_RATIO
+
+
+def _q_shotgun_goblin(i: BadgeInput) -> bool:
+    return (i.shotgun_kills / i.matches) >= SHOTGUN_GOBLIN_KILLS_PER_MATCH
+
+
+# --- Positive (v2 new data) ---------------------------------------------
+
+THE_DEFUSER_MIN_DEFUSES = 3
+THE_DEFUSER_RATIO = 0.20
+# Per-match rate. drops.py uses per-round owner tracking + single-credit
+# per-purchase-chain. Empirically the friend-group spread is 2.0-4.2
+# drops/match; threshold 4 catches only the genuine high-volume droppers.
+SUGAR_DADDY_PER_MATCH = 4
+
+
+def _q_the_defuser(i: BadgeInput) -> bool:
+    if i.total_defuses < THE_DEFUSER_MIN_DEFUSES or i.ct_rounds_with_defuse <= 0:
+        return False
+    return (i.total_defuses / i.ct_rounds_with_defuse) >= THE_DEFUSER_RATIO
+
+
+def _q_sugar_daddy(i: BadgeInput) -> bool:
+    return (i.total_weapons_dropped_to_teammates / i.matches) >= SUGAR_DADDY_PER_MATCH
+
+
+# --- Lowlight (v2 new data) ---------------------------------------------
+
+NO_KIT_MIN_CT_ROUNDS = 10
+NO_KIT_RATIO = 0.10
+
+
+def _q_no_kit(i: BadgeInput) -> bool:
+    """CT side, low kit-purchase rate.
+
+    Needs enough CT rounds AND some evidence kit data exists for this
+    player. If both ``total_defuse_kits_purchased`` and ``total_defuses``
+    are zero, we're likely missing the data, not observing a real
+    "no kit" pattern.
+    """
+    if i.ct_rounds < NO_KIT_MIN_CT_ROUNDS:
+        return False
+    if i.total_defuse_kits_purchased == 0 and i.total_defuses == 0:
+        return False
+    return (i.total_defuse_kits_purchased / i.ct_rounds) < NO_KIT_RATIO
+
+
+# --- Neutral (v2 new data) ----------------------------------------------
+
+# Avg seconds alive per ROUND ≥ 70. A typical CS round runs 90-115s; 70s+
+# means the player outlasts most of the action. Calibrated against the
+# current corpus (median ~68s/round).
+ANCIENT_ONE_SECONDS_PER_ROUND = 70
+C4_COURIER_MIN_PLANTS = 5
+C4_COURIER_RATIO = 0.20
+
+
+def _q_ancient_one(i: BadgeInput) -> bool:
+    if i.rounds_played <= 0:
+        return False
+    return (i.total_seconds_alive / i.rounds_played) >= ANCIENT_ONE_SECONDS_PER_ROUND
+
+
+def _q_c4_courier(i: BadgeInput) -> bool:
+    if i.total_plants < C4_COURIER_MIN_PLANTS or i.rounds_with_plant <= 0:
+        return False
+    return (i.total_plants / i.rounds_with_plant) >= C4_COURIER_RATIO
+
+
+# ==========================================================================
+# Registry — single source of truth for badge metadata + qualifier
+# ==========================================================================
+
+
+RULES: dict[BadgeType, BadgeRule] = {
+    # --- Positive ---
+    BadgeType.BOMBERMAN: BadgeRule(
+        BadgeType.BOMBERMAN, "Bomberman",
+        "Significant grenade and molotov damage per match.",
+        "positive", _q_bomberman,
+    ),
+    BadgeType.THE_FLASH: BadgeRule(
+        BadgeType.THE_FLASH, "The Flash",
+        "Frequently blinds enemies with flashbangs.",
+        "positive", _q_the_flash,
+    ),
+    BadgeType.THE_TRADER: BadgeRule(
+        BadgeType.THE_TRADER, "The Trader",
+        "A sizeable share of their kills are trade frags.",
+        "positive", _q_the_trader,
+    ),
+    BadgeType.KNIFE_MANIAC: BadgeRule(
+        BadgeType.KNIFE_MANIAC, "Knife Maniac",
+        "Goes for the knife — and lands it.",
+        "positive", _q_knife_maniac,
+    ),
+    BadgeType.HEADHUNTER: BadgeRule(
+        BadgeType.HEADHUNTER, "Headhunter",
+        "Most of their kills are headshots.",
+        "positive", _q_headhunter,
+    ),
+    BadgeType.LURKER: BadgeRule(
+        BadgeType.LURKER, "Lurker",
+        "Rarely takes the opening duel, but still racks up frags.",
+        "positive", _q_lurker,
+    ),
+    BadgeType.DAMAGE_DEALER: BadgeRule(
+        BadgeType.DAMAGE_DEALER, "Damage Dealer",
+        "Consistent damage output per round.",
+        "positive", _q_damage_dealer,
+    ),
+    BadgeType.ENTRY_FRAGGER: BadgeRule(
+        BadgeType.ENTRY_FRAGGER, "Entry Fragger",
+        "Takes the first peek on a sizeable share of their kills.",
+        "positive", _q_entry_fragger,
+    ),
+    BadgeType.CLUTCH_MINISTER: BadgeRule(
+        BadgeType.CLUTCH_MINISTER, "Clutch Minister",
+        "Wins clutches at a high rate.",
+        "positive", _q_clutch_minister,
+    ),
+    BadgeType.PSYCHIC: BadgeRule(
+        BadgeType.PSYCHIC, "Psychic",
+        "Reads through smokes — frequent through-smoke kills.",
+        "positive", _q_psychic,
+    ),
+    BadgeType.PISTOL_PETE: BadgeRule(
+        BadgeType.PISTOL_PETE, "Pistol Pete",
+        "Crushes pistol rounds.",
+        "positive", _q_pistol_pete,
+    ),
+    BadgeType.SNIPER: BadgeRule(
+        BadgeType.SNIPER, "Sniper",
+        "A sizeable share of their kills come from the AWP.",
+        "positive", _q_sniper,
+    ),
+    BadgeType.SHOTGUN_GOBLIN: BadgeRule(
+        BadgeType.SHOTGUN_GOBLIN, "Shotgun Goblin",
+        "Lands shotgun frags more often than most.",
+        "positive", _q_shotgun_goblin,
+    ),
+    BadgeType.THE_DEFUSER: BadgeRule(
+        BadgeType.THE_DEFUSER, "The Defuser",
+        "Often the one defusing when CTs save the round.",
+        "positive", _q_the_defuser,
+    ),
+    BadgeType.SUGAR_DADDY: BadgeRule(
+        BadgeType.SUGAR_DADDY, "Sugar Daddy",
+        "Drops weapons for teammates more than most.",
+        "positive", _q_sugar_daddy,
+    ),
+    # --- Lowlight ---
+    BadgeType.PACIFIST: BadgeRule(
+        BadgeType.PACIFIST, "Pacifist",
+        "Frequently finishes a round without dealing damage.",
+        "lowlight", _q_pacifist,
+    ),
+    BadgeType.NO_NADES: BadgeRule(
+        BadgeType.NO_NADES, "No Nades",
+        "Skimps on utility — barely throws grenades.",
+        "lowlight", _q_no_nades,
+    ),
+    BadgeType.THE_RENEGADE: BadgeRule(
+        BadgeType.THE_RENEGADE, "The Renegade",
+        "Hurts teammates often — flashes, damage, or kills.",
+        "lowlight", _q_the_renegade,
+    ),
+    BadgeType.THE_CLOWN: BadgeRule(
+        BadgeType.THE_CLOWN, "The Clown",
+        "Self-frags, fall deaths, and dying with a nade in hand.",
+        "lowlight", _q_the_clown,
+    ),
+    BadgeType.THE_INVESTOR: BadgeRule(
+        BadgeType.THE_INVESTOR, "The Investor",
+        "Perma-saves more than they buy.",
+        "lowlight", _q_the_investor,
+    ),
+    BadgeType.MONEY_BURNER: BadgeRule(
+        BadgeType.MONEY_BURNER, "Money Burner",
+        "Spends big every round and has little to show for it.",
+        "lowlight", _q_money_burner,
+    ),
+    BadgeType.NO_KIT: BadgeRule(
+        BadgeType.NO_KIT, "No Kit",
+        "Rarely buys a defuse kit on CT.",
+        "lowlight", _q_no_kit,
+    ),
+    # --- Neutral ---
+    BadgeType.ANCIENT_ONE: BadgeRule(
+        BadgeType.ANCIENT_ONE, "Ancient One",
+        "Outlasts the action — alive for most of the round.",
+        "neutral", _q_ancient_one,
+    ),
+    BadgeType.C4_COURIER: BadgeRule(
+        BadgeType.C4_COURIER, "C4 courier",
+        "Often the one planting the bomb.",
+        "neutral", _q_c4_courier,
+    ),
+}
+
+
+# Back-compat: existing callers (``api/badges.py``, tests) read META. It's
+# now a view derived from RULES. Order matches enum declaration order, same
+# as before.
+META: dict[BadgeType, BadgeMeta] = {bt: RULES[bt].meta for bt in BadgeType}
+
+
+# ------------------------------------------------------------------ compute
 
 
 _POLARITY_RANK: dict[str, int] = {"positive": 0, "neutral": 1, "lowlight": 2}
 
 
 def compute_badges(inp: BadgeInput, *, min_matches: int) -> list[BadgeType]:
-    """Return the badge keys this player qualifies for, ordered by polarity.
+    """Return the badge keys this player qualifies for.
 
-    Output ordering: positive → neutral → lowlight, with badges of the same
-    polarity in their enum-declaration order. Stable so the UI doesn't need
-    to sort.
+    Output order: positive → neutral → lowlight, with badges of the same
+    polarity in their enum-declaration order. Stable, so the UI doesn't
+    need to sort.
     """
     if inp.matches < min_matches:
         return []
-    out: list[BadgeType] = []
-    for badge in BadgeType:
-        if _qualifies(badge, inp):
-            out.append(badge)
-    out.sort(key=lambda b: _POLARITY_RANK.get(META[b].polarity, 99))
+    out = [bt for bt in BadgeType if RULES[bt].qualifies(inp)]
+    out.sort(key=lambda b: _POLARITY_RANK.get(RULES[b].polarity, 99))
     return out
 
 
-def _qualifies(badge: BadgeType, inp: BadgeInput) -> bool:
-    """Per-badge qualification rule. See plan/design doc for thresholds."""
-    m = inp.matches
-
-    if badge is BadgeType.BOMBERMAN:
-        return (inp.total_util_damage / m) >= 80
-
-    if badge is BadgeType.THE_FLASH:
-        # Effective volume: enemies actually blinded per match. Switched
-        # from raw throws (≥12/match) because volume alone rewarded spam
-        # — a flash that doesn't blind anyone shouldn't count. Calibrated
-        # against players who consistently reach 10+ blinds per match.
-        return (inp.total_enemies_flashed / m) >= 10
-
-    if badge is BadgeType.THE_TRADER:
-        if inp.total_kills < 30:
-            return False
-        return (inp.total_trade_kills / inp.total_kills) >= 0.20
-
-    if badge is BadgeType.KNIFE_MANIAC:
-        return (inp.total_knife_kills / m) >= 0.1
-
-    if badge is BadgeType.HEADHUNTER:
-        if inp.total_kills < 30:
-            return False
-        return (inp.total_headshot_kills / inp.total_kills) >= 0.60
-
-    if badge is BadgeType.LURKER:
-        if inp.total_opening_kills < 5 or inp.total_kills < 30:
-            return False
-        return (inp.total_opening_kills / inp.total_kills) <= 0.10
-
-    if badge is BadgeType.PACIFIST:
-        return (inp.zero_damage_rounds / m) >= 1.0
-
-    if badge is BadgeType.NO_NADES:
-        nades_per_match = (
-            inp.total_he_thrown + inp.total_flashes_thrown
-            + inp.total_smokes_thrown + inp.total_molotovs_thrown
-        ) / m
-        return nades_per_match <= 5
-
-    if badge is BadgeType.THE_RENEGADE:
-        team_harm = (
-            inp.total_teammates_flashed
-            + inp.team_kill_count
-            + inp.team_damage_high_count
-            + inp.team_flash_long_count
-        )
-        return (team_harm / m) >= 8
-
-    if badge is BadgeType.THE_CLOWN:
-        return (inp.self_lowlight_count / m) >= 0.5
-
-    if badge is BadgeType.THE_INVESTOR:
-        if inp.rounds_played <= 0 or inp.equipment_value_spent <= 0:
-            # Either no rounds tracked or economy data missing — don't fire.
-            return False
-        # Avg buy ≤ $700/round. Calibrated against the current corpus where
-        # losing-side perma-ecos drag everyone's avg well below traditional
-        # CS averages (~$3000-4000/round in balanced play). Tune up as the
-        # corpus grows toward balanced matches.
-        return (inp.equipment_value_spent / inp.rounds_played) <= 700
-
-    if badge is BadgeType.MONEY_BURNER:
-        # Opposite end of the economy axis from The Investor: spends like a
-        # full-buyer (avg ≥ $3000/round) but converts at sub-Damage-Dealer
-        # ADR (≤ 60). Requires both signals to avoid firing on perma-ecos
-        # who happen to land few hits.
-        if inp.rounds_played <= 0 or inp.equipment_value_spent <= 0:
-            return False
-        avg_buy = inp.equipment_value_spent / inp.rounds_played
-        adr = inp.total_damage_dealt / inp.rounds_played
-        return avg_buy >= 3000 and adr <= 60
-
-    # --- v2 quick wins (existing data) ---
-
-    if badge is BadgeType.DAMAGE_DEALER:
-        # ADR = damage / rounds. We approximate by total_damage / rounds_played.
-        if inp.rounds_played <= 0:
-            return False
-        return (inp.total_damage_dealt / inp.rounds_played) >= 80
-
-    if badge is BadgeType.ENTRY_FRAGGER:
-        # Tightened from 12% to 18%. 12% was below the friend-group
-        # median; 18% picks out only the most frequent entry fraggers.
-        if inp.total_kills < 30 or inp.total_opening_kills < 10:
-            return False
-        return (inp.total_opening_kills / inp.total_kills) >= 0.18
-
-    if badge is BadgeType.CLUTCH_MINISTER:
-        # Converted to per-match rate. 0.3 clutches/match = roughly one
-        # clutch every 3-4 matches, top-tier carry territory.
-        return (inp.total_clutches_won / m) >= 0.3
-
-    if badge is BadgeType.PSYCHIC:
-        # Per-match rate. 1.2 smoke kills/match = consistent through-smoke
-        # output, not just one lucky pre-fire.
-        return (inp.total_smoke_kills / m) >= 1.2
-
-    if badge is BadgeType.PISTOL_PETE:
-        return (inp.total_pistol_round_kills / m) >= 2.5
-
-    # --- v2 per-weapon ---
-
-    if badge is BadgeType.SNIPER:
-        if inp.total_kills < 30 or inp.awp_kills < 10:
-            return False
-        return (inp.awp_kills / inp.total_kills) >= 0.25
-
-    if badge is BadgeType.SHOTGUN_GOBLIN:
-        return (inp.shotgun_kills / m) >= 1.0
-
-    # --- v2 new-data ---
-
-    if badge is BadgeType.THE_DEFUSER:
-        # 3+ defuses, ≥20% of defuse-eligible CT rounds.
-        if inp.total_defuses < 3 or inp.ct_rounds_with_defuse <= 0:
-            return False
-        return (inp.total_defuses / inp.ct_rounds_with_defuse) >= 0.20
-
-    if badge is BadgeType.SUGAR_DADDY:
-        # Per-match rate. drops.py uses per-round owner tracking +
-        # single-credit-per-purchase-chain. Even so, weapon pickups after
-        # the original buyer dies inflate counts a bit. Empirically the
-        # friend-group spread is 2.0-4.2 drops/match; threshold 4 catches
-        # only the genuine high-volume droppers.
-        return (inp.total_weapons_dropped_to_teammates / m) >= 4
-
-    if badge is BadgeType.NO_KIT:
-        # CT side, low kit-purchase rate. Needs enough CT rounds AND some
-        # evidence the kit/defuse data is populated for this player — if
-        # both `total_defuse_kits_purchased` and `total_defuses` are zero,
-        # we're likely missing the data, not observing a real "no kit"
-        # pattern.
-        if inp.ct_rounds < 10:
-            return False
-        if inp.total_defuse_kits_purchased == 0 and inp.total_defuses == 0:
-            return False
-        return (inp.total_defuse_kits_purchased / inp.ct_rounds) < 0.10
-
-    if badge is BadgeType.ANCIENT_ONE:
-        # Avg seconds alive per ROUND ≥ 70. Per-round normalises across
-        # match lengths (regulation vs OT); per-match would be misleading.
-        # A typical CS round runs 90-115s; 70s+ alive on average means the
-        # player outlasts most of the action. Calibrated against the
-        # current corpus (median ~68s/round) so only the genuine survivors
-        # qualify.
-        if inp.rounds_played <= 0:
-            return False
-        return (inp.total_seconds_alive / inp.rounds_played) >= 70
-
-    if badge is BadgeType.C4_COURIER:
-        # 5+ plants, ≥20% of rounds-with-plant.
-        if inp.total_plants < 5 or inp.rounds_with_plant <= 0:
-            return False
-        return (inp.total_plants / inp.rounds_with_plant) >= 0.20
-
-    # Defensive — caught by the import-time completeness check below.
-    return False
-
-
-# Import-time guard: every enum member must have a META entry AND a
-# qualifier branch. The completeness check covers META; the qualifier
-# branches are exercised by tests.
+# Import-time guard: every BadgeType must have a rule. Catches "added an
+# enum member but forgot the rule" mistakes before they hit production.
 def _check_completeness() -> None:
-    missing = set(BadgeType) - set(META)
+    missing = set(BadgeType) - set(RULES)
     if missing:
-        raise RuntimeError(
-            f"badges.py: META is missing entries for {sorted(missing)}"
-        )
+        raise RuntimeError(f"badges.py: RULES is missing entries for {sorted(missing)}")
 
 
 _check_completeness()
@@ -457,8 +561,10 @@ _check_completeness()
 __all__ = [
     "BadgeInput",
     "BadgeMeta",
+    "BadgeRule",
     "BadgeType",
     "META",
     "Polarity",
+    "RULES",
     "compute_badges",
 ]

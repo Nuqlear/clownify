@@ -24,6 +24,11 @@ from app.ingest.wake import signal_wake
 from app.models.credentials import PlayerCredentials
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
+from app.models.match_status import (
+    AnalysisStatus,
+    DownloadStatus,
+    REQUEUEABLE_DOWNLOAD_STATES,
+)
 from app.models.player import Player
 from app.models.poll_log import PollLog
 from app.schemas.admin import (
@@ -275,8 +280,8 @@ async def admin_status(
 async def list_matches(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
-    download_status: str | None = None,
-    analysis_status: str | None = None,
+    download_status: DownloadStatus | None = None,
+    analysis_status: AnalysisStatus | None = None,
     q: str | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -284,12 +289,14 @@ async def list_matches(
     """Paginated match list for the admin dashboard.
 
     ``q`` substring-matches against the steam_match_id (cast to text).
+    FastAPI validates the status query params against the enum membership,
+    rejecting unknown values at the router layer.
     """
     base = select(Match)
     if download_status:
-        base = base.where(Match.download_status == download_status)
+        base = base.where(Match.download_status == download_status.value)
     if analysis_status:
-        base = base.where(Match.analysis_status == analysis_status)
+        base = base.where(Match.analysis_status == analysis_status.value)
     if q:
         pattern = f"%{q.strip()}%"
         base = base.where(func.cast(Match.steam_match_id, sa.String).ilike(pattern))
@@ -375,21 +382,21 @@ async def trigger_parse(
     if match is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
 
-    if match.download_status == "complete":
-        match.analysis_status = "pending"
+    if match.download_status == DownloadStatus.COMPLETE:
+        match.analysis_status = AnalysisStatus.PENDING
         match.error_message = None
         await db.commit()
         return {"status": "queued_for_parse", "match_id": str(match_id)}
 
-    if match.download_status in ("skipped", "cancelled", "failed"):
+    if match.download_status in REQUEUEABLE_DOWNLOAD_STATES:
         if not match.share_code:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="cannot download: match row has no share_code",
             )
-        match.download_status = "queued"
+        match.download_status = DownloadStatus.QUEUED
         match.download_started_at = None
-        match.analysis_status = "pending"
+        match.analysis_status = AnalysisStatus.PENDING
         match.error_message = None
         await db.commit()
         return {"status": "queued_for_download_then_parse", "match_id": str(match_id)}
@@ -454,8 +461,8 @@ async def reparse_completed_matches(
     """
     stmt = (
         update(Match)
-        .where(Match.download_status == "complete")
-        .values(analysis_status="pending", error_message=None)
+        .where(Match.download_status == DownloadStatus.COMPLETE)
+        .values(analysis_status=AnalysisStatus.PENDING, error_message=None)
     )
     result = await db.execute(stmt)
     await db.commit()
@@ -473,7 +480,7 @@ async def reparse_all_matches(
 
       * ``download='complete'`` rows: flip ``analysis_status='pending'``
         (no re-download needed; demo's on S3).
-      * ``download in {'skipped', 'cancelled', 'failed'}`` rows with a
+      * ``download in REQUEUEABLE_DOWNLOAD_STATES`` rows with a
         share_code: flip ``download_status='queued'`` so parser-worker
         re-resolves the demo URL via gc-bridge, downloads, then parses.
 
@@ -483,19 +490,19 @@ async def reparse_all_matches(
     """
     reparse_stmt = (
         update(Match)
-        .where(Match.download_status == "complete")
-        .values(analysis_status="pending", error_message=None)
+        .where(Match.download_status == DownloadStatus.COMPLETE)
+        .values(analysis_status=AnalysisStatus.PENDING, error_message=None)
     )
     redownload_stmt = (
         update(Match)
         .where(
-            Match.download_status.in_(("skipped", "cancelled", "failed")),
+            Match.download_status.in_([s.value for s in REQUEUEABLE_DOWNLOAD_STATES]),
             Match.share_code.is_not(None),
         )
         .values(
-            download_status="queued",
+            download_status=DownloadStatus.QUEUED,
             download_started_at=None,
-            analysis_status="pending",
+            analysis_status=AnalysisStatus.PENDING,
             error_message=None,
         )
     )

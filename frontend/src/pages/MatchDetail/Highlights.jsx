@@ -5,7 +5,8 @@
 // Steam deep links are disabled post-S3 migration, so the secondary CS2
 // button only appears when the backend opts back in to deep linking.
 
-import { Fragment, lazy, Suspense, useMemo, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Card } from "../../components/ui/Card.jsx";
 import { Avatar } from "../../components/ui/Avatar.jsx";
 import { Button } from "../../components/ui/Button.jsx";
@@ -36,7 +37,20 @@ export function Highlights({ match }) {
   const [filterPlayers, setFilterPlayers] = useState([]);
   const [filterRounds, setFilterRounds] = useState([]);
   const [filterPolarity, setFilterPolarity] = useState("all");
-  const [expanded, setExpanded] = useState(null);
+  const [search, setSearch] = useSearchParams();
+  const expandedId = search.get("highlight");
+  const setExpanded = (idOrNull) => {
+    const sp = new URLSearchParams(search);
+    if (idOrNull == null) sp.delete("highlight");
+    else sp.set("highlight", String(idOrNull));
+    setSearch(sp, { replace: true });
+  };
+  const replayRef = useRef(null);
+  useEffect(() => {
+    if (expandedId && replayRef.current) {
+      replayRef.current.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [expandedId]);
   const types = useHighlightTypeLookup();
 
   const sort = useSort({ key: "significance", direction: "desc" });
@@ -130,7 +144,7 @@ export function Highlights({ match }) {
             {rows.map((h, i) => {
               const p = players[h.player_steam_id];
               const last = i === rows.length - 1;
-              const isOpen = expanded === h.id;
+              const isOpen = expandedId != null && String(h.id) === expandedId;
               const bottom = (last && !isOpen) ? "none" : "1px solid var(--border)";
               return (
                 <Fragment key={h.id}>
@@ -194,7 +208,7 @@ export function Highlights({ match }) {
                     </td>
                   </tr>
                   {isOpen && (
-                    <tr>
+                    <tr ref={replayRef}>
                       <td colSpan={6} style={{ padding: 16, background: "var(--surface-2)", borderBottom: last ? "none" : "1px solid var(--border)" }}>
                         <Suspense fallback={<Loading label="loading replay…" />}>
                           <MatchReplay

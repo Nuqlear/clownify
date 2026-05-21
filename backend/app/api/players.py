@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
 from app.schemas.players import PlayerProfile, PlayerSummary
-from app.services.player_stats import get_player_profile, get_players_summary_list
+from app.services.player_profile import get_player_profile
+from app.services.players_list import get_players_summary_list
 
 router = APIRouter(prefix="/api/players", tags=["players"])
 

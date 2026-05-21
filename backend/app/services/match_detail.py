@@ -14,12 +14,19 @@ match size, not with corpus size.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Iterable, Sequence
+from typing import Any, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
+from app.analysis.side import is_round_flipped
+from app.analysis.weapons import (
+    FIRE_GRENADE_SLUGS,
+    is_fire_grenade,
+    is_he_grenade,
+)
 from app.models.event import Damage, Flash, Grenade, Inferno, Kill, Smoke
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
@@ -53,8 +60,10 @@ from app.schemas.match import (
 
 # Weapons whose damage events surface in the replay event log. Bullets /
 # rifle damage are skipped (the kill rows already cover them); we only
-# want grenade impact damage here.
-_GRENADE_DAMAGE_WEAPONS = ("hegrenade", "inferno", "molotov", "incendiary", "flashbang")
+# want grenade impact damage here. HE + fire-grenade slugs + the bare
+# ``flashbang`` slug for flash damage (rare but happens on point-blank
+# detonations).
+_GRENADE_DAMAGE_WEAPONS: frozenset[str] = frozenset({"hegrenade", "flashbang"}) | FIRE_GRENADE_SLUGS
 
 
 def _opt_str(value: int | None) -> str | None:
@@ -363,10 +372,9 @@ def _duel_rollup(
             continue
         key = (d.attacker_steam_id, d.victim_steam_id)
         damage_by_pair[key] = damage_by_pair.get(key, 0) + d.damage
-        weapon = (d.weapon or "").lower()
-        if weapon in ("hegrenade", "he"):
+        if is_he_grenade(d.weapon):
             he_dmg_by_pair[key] = he_dmg_by_pair.get(key, 0) + d.damage
-        elif weapon in ("inferno", "molotov", "incgrenade"):
+        elif is_fire_grenade(d.weapon):
             molotov_dmg_by_pair[key] = molotov_dmg_by_pair.get(key, 0) + d.damage
 
     kill_counts: dict[tuple[int, int], int] = {}
@@ -440,10 +448,13 @@ _GRENADE_EFFECT_WINDOW_TICKS = 20 * 64
 # tick window + thrower match is strong enough.
 _FLASH_ATTRIBUTION_WINDOW_TICKS = 3 * 64
 
-_DAMAGE_WEAPONS_BY_TYPE = {
-    "hegrenade":  ("hegrenade", "he"),
-    "molotov":    ("inferno", "molotov", "incgrenade"),
-    "incendiary": ("inferno", "molotov", "incgrenade"),
+# Which damage-row weapon slugs count toward each grenade type. Keyed by
+# the normalised grenade type stored on the ``grenades`` row.
+_HE_DAMAGE_SLUGS: frozenset[str] = frozenset({"hegrenade", "he"})
+_DAMAGE_WEAPONS_BY_TYPE: dict[str, frozenset[str]] = {
+    "hegrenade":  _HE_DAMAGE_SLUGS,
+    "molotov":    FIRE_GRENADE_SLUGS,
+    "incendiary": FIRE_GRENADE_SLUGS,
 }
 
 
@@ -728,36 +739,28 @@ async def get_tick_range(
     kept_ticks = sorted_ticks[::stride_factor]
     frames = [TickFrame(tick=t, players=frames_by_tick[t]) for t in kept_ticks]
 
-    # Which rounds does the window intersect? We need them for two reasons:
-    #   1. Hide players who died earlier in the round — kills before the
-    #      window start in the SAME round still count as "dead by now".
-    #   2. Fetch grenades / bomb events scoped to those rounds (their
-    #      `tick_throw` / `bomb_plant_tick` may sit inside the window even
-    #      when the kill that the highlight points at lies elsewhere).
-    round_rows = (
+    # Which rounds does the window intersect? Pull every round of the
+    # match (cheap — ~24 rows, max ~30 with OT) and pick those whose
+    # ``[start_tick, end_tick]`` interval overlaps the requested window.
+    # The Round table is authoritative for tick bounds — a previous
+    # implementation derived rounds from the kills table, which silently
+    # missed kill-sparse windows (long zero_damage rounds, slow eco
+    # rounds, the round-end window itself).
+    all_rounds = (
         await db.execute(
-            select(Kill.round_number)
-            .where(Kill.match_id == match_id)
-            .where(Kill.tick >= start_tick)
-            .where(Kill.tick <= end_tick)
-            .distinct()
+            select(Round)
+            .where(Round.match_id == match_id)
+            .order_by(Round.round_number)
         )
-    ).all()
-    round_numbers = {int(r[0]) for r in round_rows}
-    # Also include rounds touched by frames even when no kill landed — we
-    # find the round number for the boundary tick via a single kill row.
-    if not round_numbers:
-        anchor = (
-            await db.execute(
-                select(Kill.round_number)
-                .where(Kill.match_id == match_id)
-                .where(Kill.tick <= end_tick)
-                .order_by(Kill.tick.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if anchor is not None:
-            round_numbers = {int(anchor)}
+    ).scalars().all()
+    round_numbers = {
+        int(r.round_number)
+        for r in all_rounds
+        if r.start_tick is not None
+        and r.end_tick is not None
+        and int(r.start_tick) <= end_tick
+        and int(r.end_tick) >= start_tick
+    }
 
     kill_filters = [Kill.match_id == match_id]
     if round_numbers:
@@ -789,16 +792,15 @@ async def get_tick_range(
     damages: list[TickRangeDamageEvent] = []
     flashes: list[TickRangeFlashEvent] = []
     if round_numbers:
-        gren_rows = (
-            await db.execute(
-                select(Grenade)
-                .where(Grenade.match_id == match_id)
-                .where(Grenade.round_number.in_(round_numbers))
-                .where(Grenade.tick_throw >= start_tick)
-                .where(Grenade.tick_throw <= end_tick)
-                .order_by(Grenade.tick_throw)
-            )
-        ).scalars().all()
+        gren_rows = await _fetch_point_events(
+            db,
+            model=Grenade,
+            match_id=match_id,
+            round_numbers=round_numbers,
+            tick_col=Grenade.tick_throw,
+            start_tick=start_tick,
+            end_tick=end_tick,
+        )
         grenades = [
             TickRangeGrenade(
                 tick_throw=int(g.tick_throw),
@@ -811,23 +813,16 @@ async def get_tick_range(
             for g in gren_rows
         ]
 
-        # Smokes overlap the window when they were deployed before
-        # ``end_tick`` AND haven't fully expired before ``start_tick``.
-        # Smokes table uses tick_deployed / tick_expired with nullable
-        # tick_expired for rounds that ended before the smoke dissipated.
-        smoke_rows = (
-            await db.execute(
-                select(Smoke)
-                .where(Smoke.match_id == match_id)
-                .where(Smoke.round_number.in_(round_numbers))
-                .where(Smoke.tick_deployed <= end_tick)
-                .where(
-                    (Smoke.tick_expired.is_(None))
-                    | (Smoke.tick_expired >= start_tick)
-                )
-                .order_by(Smoke.tick_deployed)
-            )
-        ).scalars().all()
+        smoke_rows = await _fetch_span_events(
+            db,
+            model=Smoke,
+            match_id=match_id,
+            round_numbers=round_numbers,
+            start_col=Smoke.tick_deployed,
+            end_col=Smoke.tick_expired,
+            start_tick=start_tick,
+            end_tick=end_tick,
+        )
         smokes = [
             TickRangeSmoke(
                 tick_deployed=int(s.tick_deployed),
@@ -839,19 +834,16 @@ async def get_tick_range(
             if s.tick_deployed is not None
         ]
 
-        inferno_rows = (
-            await db.execute(
-                select(Inferno)
-                .where(Inferno.match_id == match_id)
-                .where(Inferno.round_number.in_(round_numbers))
-                .where(Inferno.tick_started <= end_tick)
-                .where(
-                    (Inferno.tick_ended.is_(None))
-                    | (Inferno.tick_ended >= start_tick)
-                )
-                .order_by(Inferno.tick_started)
-            )
-        ).scalars().all()
+        inferno_rows = await _fetch_span_events(
+            db,
+            model=Inferno,
+            match_id=match_id,
+            round_numbers=round_numbers,
+            start_col=Inferno.tick_started,
+            end_col=Inferno.tick_ended,
+            start_tick=start_tick,
+            end_tick=end_tick,
+        )
         infernos = [
             TickRangeInferno(
                 tick_started=int(i.tick_started),
@@ -863,17 +855,16 @@ async def get_tick_range(
             if i.tick_started is not None
         ]
 
-        dmg_rows = (
-            await db.execute(
-                select(Damage)
-                .where(Damage.match_id == match_id)
-                .where(Damage.round_number.in_(round_numbers))
-                .where(Damage.tick >= start_tick)
-                .where(Damage.tick <= end_tick)
-                .where(Damage.weapon.in_(_GRENADE_DAMAGE_WEAPONS))
-                .order_by(Damage.tick)
-            )
-        ).scalars().all()
+        dmg_rows = await _fetch_point_events(
+            db,
+            model=Damage,
+            match_id=match_id,
+            round_numbers=round_numbers,
+            tick_col=Damage.tick,
+            start_tick=start_tick,
+            end_tick=end_tick,
+            extra_filters=(Damage.weapon.in_(_GRENADE_DAMAGE_WEAPONS),),
+        )
         damages = [
             TickRangeDamageEvent(
                 tick=int(d.tick),
@@ -885,16 +876,15 @@ async def get_tick_range(
             for d in dmg_rows
         ]
 
-        flash_rows = (
-            await db.execute(
-                select(Flash)
-                .where(Flash.match_id == match_id)
-                .where(Flash.round_number.in_(round_numbers))
-                .where(Flash.tick_detonated >= start_tick)
-                .where(Flash.tick_detonated <= end_tick)
-                .order_by(Flash.tick_detonated)
-            )
-        ).scalars().all()
+        flash_rows = await _fetch_point_events(
+            db,
+            model=Flash,
+            match_id=match_id,
+            round_numbers=round_numbers,
+            tick_col=Flash.tick_detonated,
+            start_tick=start_tick,
+            end_tick=end_tick,
+        )
         flashes = [
             _build_flash_event(f)
             for f in flash_rows
@@ -904,17 +894,10 @@ async def get_tick_range(
     bomb_events: list[TickRangeBombEvent] = []
     round_infos: list[TickRangeRoundInfo] = []
     if round_numbers:
-        # Pull EVERY round of the match (cheap — ~24 rows, max ~30 with OT) so
-        # we can walk the side-swap chain and compute team-identity scores
-        # going into each touched round. The replay HUD needs the running
-        # team-T / team-CT totals, not the per-side totals stored on the row.
-        all_rounds = (
-            await db.execute(
-                select(Round)
-                .where(Round.match_id == match_id)
-                .order_by(Round.round_number)
-            )
-        ).scalars().all()
+        # Walk every round (already fetched above) to accumulate the
+        # team-identity score going into each touched round. The replay
+        # HUD needs the running team-T / team-CT totals, not the per-side
+        # totals stored on the row.
         team_t_so_far = 0
         team_ct_so_far = 0
         for rnd in all_rounds:
@@ -934,7 +917,7 @@ async def get_tick_range(
                     )
                 )
             if rnd.winner_side in ("T", "CT"):
-                flipped = _team_t_is_on_ct_at(int(rnd.round_number))
+                flipped = is_round_flipped(int(rnd.round_number))
                 team_t_won = rnd.winner_side == ("CT" if flipped else "T")
                 if team_t_won:
                     team_t_so_far += 1
@@ -1043,19 +1026,64 @@ def _build_flash_event(flash: Flash) -> TickRangeFlashEvent:
     )
 
 
-def _team_t_is_on_ct_at(round_number: int) -> bool:
-    """MR12 + OT side-swap predicate. Mirrors
-    ``app.analysis.persistence._team_t_is_on_ct_at`` so this service stays
-    inside ``app.services`` without importing from ``app.analysis``."""
-    halftime_after = 12
-    ot_half_length = 3
-    if round_number <= halftime_after:
-        return False
-    if round_number <= halftime_after * 2:
-        return True
-    ot_round = round_number - halftime_after * 2
-    ot_half = (ot_round + ot_half_length - 1) // ot_half_length
-    return ot_half % 2 == 0
+M = TypeVar("M")
+
+
+async def _fetch_point_events(
+    db: AsyncSession,
+    *,
+    model: type[M],
+    match_id: int,
+    round_numbers: Iterable[int],
+    tick_col: Any,
+    start_tick: int,
+    end_tick: int,
+    extra_filters: tuple[ColumnElement[bool], ...] = (),
+) -> list[M]:
+    """Pull rows from a per-tick event table that fall inside the window.
+
+    Used for grenades, damages, flashes — every model has a single
+    ``tick_col`` whose value must lie in ``[start_tick, end_tick]``.
+    ``order_by`` is on ``tick_col`` so callers get chronological order.
+    """
+    stmt = (
+        select(model)
+        .where(model.match_id == match_id)  # type: ignore[attr-defined]
+        .where(model.round_number.in_(round_numbers))  # type: ignore[attr-defined]
+        .where(tick_col >= start_tick)
+        .where(tick_col <= end_tick)
+    )
+    for f in extra_filters:
+        stmt = stmt.where(f)
+    stmt = stmt.order_by(tick_col)
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _fetch_span_events(
+    db: AsyncSession,
+    *,
+    model: type[M],
+    match_id: int,
+    round_numbers: Iterable[int],
+    start_col: Any,
+    end_col: Any,
+    start_tick: int,
+    end_tick: int,
+) -> list[M]:
+    """Pull rows from a span-event table whose ``[start_col, end_col]``
+    interval overlaps the requested window. Used for smokes + infernos
+    — ``end_col`` may be NULL (round ended before the effect expired),
+    in which case the span counts as ongoing.
+    """
+    stmt = (
+        select(model)
+        .where(model.match_id == match_id)  # type: ignore[attr-defined]
+        .where(model.round_number.in_(round_numbers))  # type: ignore[attr-defined]
+        .where(start_col <= end_tick)
+        .where((end_col.is_(None)) | (end_col >= start_tick))
+        .order_by(start_col)
+    )
+    return list((await db.execute(stmt)).scalars().all())
 
 
 __all__ = ["get_match_detail", "get_tick_snapshot", "get_tick_range"]

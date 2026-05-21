@@ -17,7 +17,9 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
+from app.analysis._awpy import to_int
 from app.analysis.parser import ParsedDemo
+from app.analysis.side import parse_side
 from app.analysis.stats import PlayerStats
 
 TICKRATE_DEFAULT = 64
@@ -57,10 +59,10 @@ def compute_trades(
     # Group kills by round so we don't accidentally pair kills across rounds.
     kills_by_round: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in parsed.kills.iter_rows(named=True):
-        round_num = _int(row.get("round_num"))
-        attacker = _int(row.get("attacker_steamid"))
-        victim = _int(row.get("victim_steamid"))
-        tick = _int(row.get("tick"))
+        round_num = to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
+        tick = to_int(row.get("tick"))
         if round_num is None or attacker is None or victim is None or tick is None:
             continue
         if attacker == victim:
@@ -70,8 +72,8 @@ def compute_trades(
                 "tick": tick,
                 "attacker": attacker,
                 "victim": victim,
-                "attacker_side": _normalise_side(row.get("attacker_side")),
-                "victim_side": _normalise_side(row.get("victim_side")),
+                "attacker_side": parse_side(row.get("attacker_side")),
+                "victim_side": parse_side(row.get("victim_side")),
             }
         )
 
@@ -116,26 +118,6 @@ def _ensure(stats: dict[int, PlayerStats], steam_id: int) -> PlayerStats:
     if steam_id not in stats:
         stats[steam_id] = PlayerStats(steam_id=steam_id)
     return stats[steam_id]
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _normalise_side(value: Any) -> str | None:
-    if value is None:
-        return None
-    s = str(value).upper()
-    if s in ("T", "TERRORIST", "TERRORISTS"):
-        return "T"
-    if s in ("CT", "COUNTER-TERRORIST", "COUNTERTERRORIST", "COUNTER_TERRORIST"):
-        return "CT"
-    return None
 
 
 __all__ = ["TradeEvent", "TICKRATE_DEFAULT", "TRADE_WINDOW_SECONDS", "compute_trades"]

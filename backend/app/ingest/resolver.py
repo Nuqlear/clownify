@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.crypto import decrypt, encrypt
 from app.models.credentials import PlayerCredentials
 from app.models.match import Match
+from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.poll_log import PollLog
 from app.ingest import gc_bridge, web_api
 from app.settings import get_settings
@@ -179,11 +180,11 @@ async def _ingest_one_share_code(
     )
 
     if discovery_only:
-        download_status = "skipped"
-        analysis_status = "skipped"
+        download_status = DownloadStatus.SKIPPED.value
+        analysis_status = AnalysisStatus.SKIPPED.value
     else:
-        download_status = "queued"
-        analysis_status = "pending"
+        download_status = DownloadStatus.QUEUED.value
+        analysis_status = AnalysisStatus.PENDING.value
 
     insert_stmt = (
         pg_insert(Match)

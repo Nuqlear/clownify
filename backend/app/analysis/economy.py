@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.analysis._awpy import pick_col, to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
 from app.analysis.stats import PlayerStats
@@ -55,7 +56,7 @@ def compute_economy(
     # across every tick in a round so first() trivially gives us the right
     # answer. Fall back to current_equip_value (which decreases as the
     # round plays out) only when round_start_equip_value isn't surfaced.
-    state_col = _pick(
+    state_col = pick_col(
         ticks,
         "round_start_equip_value",
         "current_equip_value",
@@ -64,9 +65,9 @@ def compute_economy(
     )
     if state_col is None:
         return
-    round_col = _pick(ticks, "round_num", "round")
-    tick_col = _pick(ticks, "tick")
-    steam_col = _pick(ticks, "steamid", "player_steamid")
+    round_col = pick_col(ticks, "round_num", "round")
+    tick_col = pick_col(ticks, "tick")
+    steam_col = pick_col(ticks, "steamid", "player_steamid")
     if round_col is None or tick_col is None or steam_col is None:
         return
 
@@ -89,9 +90,9 @@ def compute_economy(
     per_player_state: dict[tuple[int, int], str] = {}  # (round, steam_id) → state
 
     for row in round_start.iter_rows(named=True):
-        rnum = _int(row.get(round_col))
-        sid = _int(row.get(steam_col))
-        eq = _int(row.get("equip_value_start"))
+        rnum = to_int(row.get(round_col))
+        sid = to_int(row.get(steam_col))
+        eq = to_int(row.get("equip_value_start"))
         if rnum is None or sid is None or rnum not in round_lookup:
             continue
         state = _classify_buy_state(rnum, eq)
@@ -108,9 +109,9 @@ def compute_economy(
         return
 
     for row in parsed.kills.iter_rows(named=True):
-        rnum = _int(row.get("round_num"))
-        attacker = _int(row.get("attacker_steamid"))
-        victim = _int(row.get("victim_steamid"))
+        rnum = to_int(row.get("round_num"))
+        attacker = to_int(row.get("attacker_steamid"))
+        victim = to_int(row.get("victim_steamid"))
         if rnum is None:
             continue
         if attacker is not None and attacker != victim:
@@ -162,22 +163,6 @@ def _first_expr(col: str) -> Any:
     import polars as pl
 
     return pl.col(col).first()
-
-
-def _pick(df: Any, *names: str) -> str | None:
-    for n in names:
-        if n in df.columns:
-            return n
-    return None
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["compute_economy", "PISTOL_ROUNDS"]

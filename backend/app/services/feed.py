@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
+from app.models.match_status import AnalysisStatus
 from app.models.player import Player
 from app.models.stats import MatchPlayerStats
 from app.schemas.feed import FeedCard, FeedFriendRow, FeedHighlightTeaser, FeedResponse
@@ -50,7 +51,7 @@ def _matches_query(
     """
     stmt = (
         select(Match)
-        .where(Match.analysis_status == "complete")
+        .where(Match.analysis_status == AnalysisStatus.COMPLETE)
         .order_by(desc(Match.played_at), desc(Match.steam_match_id))
         .limit(limit)
     )
@@ -163,7 +164,7 @@ async def _friend_rows_for_matches(
 
     Joins match_players → players → match_player_stats and stitches a row
     per (match, friend). Stats may be missing if the match hasn't been
-    parsed yet (analysis_status != 'success'); we emit a row with null
+    parsed yet (analysis_status != ``complete``); we emit a row with null
     stats so the UI can still show "Vitaly played here, parse pending."
     """
     stmt = (

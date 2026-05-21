@@ -15,8 +15,10 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from app.analysis._awpy import to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
+from app.analysis.side import parse_side
 from app.analysis.stats import PlayerStats
 
 
@@ -33,15 +35,15 @@ def compute_clutches(
 
     kills_by_round: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for row in parsed.kills.iter_rows(named=True):
-        round_num = _int(row.get("round_num"))
+        round_num = to_int(row.get("round_num"))
         if round_num is None:
             continue
-        victim = _int(row.get("victim_steamid"))
-        tick = _int(row.get("tick"))
+        victim = to_int(row.get("victim_steamid"))
+        tick = to_int(row.get("tick"))
         if victim is None or tick is None:
             continue
         kills_by_round[round_num].append(
-            {"tick": tick, "victim": victim, "victim_side": _normalise_side(row.get("victim_side"))}
+            {"tick": tick, "victim": victim, "victim_side": parse_side(row.get("victim_side"))}
         )
 
     rounds_by_num = {r.round_number: r for r in rounds}
@@ -120,26 +122,6 @@ def _ensure(stats: dict[int, PlayerStats], steam_id: int) -> PlayerStats:
     if steam_id not in stats:
         stats[steam_id] = PlayerStats(steam_id=steam_id)
     return stats[steam_id]
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _normalise_side(value: Any) -> str | None:
-    if value is None:
-        return None
-    s = str(value).upper()
-    if s in ("T", "TERRORIST", "TERRORISTS"):
-        return "T"
-    if s in ("CT", "COUNTER-TERRORIST", "COUNTERTERRORIST", "COUNTER_TERRORIST"):
-        return "CT"
-    return None
 
 
 __all__ = ["compute_clutches"]

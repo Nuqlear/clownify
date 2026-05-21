@@ -13,9 +13,10 @@ silently come back empty — downstream code treats unknown affiliation as
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
 
+from app.analysis._awpy import to_int
 from app.analysis.parser import ParsedDemo
+from app.analysis.side import parse_side
 
 
 def build_team_rosters(parsed: ParsedDemo) -> dict[int, dict[int, str]]:
@@ -37,34 +38,14 @@ def build_team_rosters(parsed: ParsedDemo) -> dict[int, dict[int, str]]:
             if col_steam not in df.columns or col_side not in df.columns:
                 continue
             for row in df.iter_rows(named=True):
-                round_num = _int(row.get("round_num"))
-                steam_id = _int(row.get(col_steam))
-                side = _normalise_side(row.get(col_side))
+                round_num = to_int(row.get("round_num"))
+                steam_id = to_int(row.get(col_steam))
+                side = parse_side(row.get(col_side))
                 if round_num is None or steam_id is None or side is None:
                     continue
-                rosters[round_num].setdefault(steam_id, side)
+                rosters[round_num].setdefault(steam_id, side.value)
 
     return dict(rosters)
-
-
-def _normalise_side(value: Any) -> str | None:
-    if value is None:
-        return None
-    s = str(value).upper()
-    if s in ("T", "TERRORIST", "TERRORISTS"):
-        return "T"
-    if s in ("CT", "COUNTER-TERRORIST", "COUNTERTERRORIST", "COUNTER_TERRORIST"):
-        return "CT"
-    return None
-
-
-def _int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 __all__ = ["build_team_rosters"]

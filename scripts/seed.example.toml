@@ -12,13 +12,19 @@ latest_share_code = "CSGO-aBcDe-FgHiJ-kLmNo-PqRsT-uVwXy"
 # my_steam_id = "76561198000000000"
 
 # Each friend gets is_friend=True (allow-listed to sign in + appear in
-# leaderboards). They do NOT need their own auth/share codes here — only
-# the admin (you) needs codes to drive the ingest poll.
+# leaderboards).
 # `id` accepts: bare SteamID64, /profiles/<id> URL, /id/<vanity> URL, or
 # bare vanity name. Vanity names are resolved via Steam Web API.
+#
+# `auth_code` / `latest_share_code` are optional, and must be set together.
+# Without them, the admin's chain-walk still discovers matches the friend
+# played alongside the admin. Set them when you want the ingest worker to
+# poll this friend independently (catches matches played without the admin).
 [[friends]]
 id = "76561198000000001"
 alias = "buddy1"
+auth_code = "ABCD-EFGHI-JKLM"
+latest_share_code = "CSGO-aBcDe-FgHiJ-kLmNo-PqRsT-uVwXy"
 
 [[friends]]
 id = "https://steamcommunity.com/id/somevanityname"

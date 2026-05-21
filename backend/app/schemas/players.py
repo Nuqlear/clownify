@@ -38,6 +38,7 @@ class PlayerKeyStats(BaseModel):
     kast_percent: float | None
     headshot_percent: float | None
     clutches_won: int
+    clutches_attempted: int  # sum of 1v1..1v5 clutch attempts
     multi_kill_rounds: int  # 3K + 4K + 5K
     opening_duel_win_percent: float | None
     util_damage_per_round: float | None
@@ -271,6 +272,13 @@ class LeaderboardRow(BaseModel):
     adr: float | None = None
     kast_percent: float | None = None
     headshot_percent: float | None = None
+    opening_duel_win_percent: float | None = None
+    util_damage_per_round: float | None = None
+    enemies_flashed_per_round: float | None = None
+    # Raw clutch counts — the UI renders "won/attempted" rather than a
+    # single ratio, so we expose both. Sort by win-rate client-side.
+    clutches_won: int | None = None
+    clutches_attempted: int | None = None
     win_percent: float | None = None
     last_match_played_at: datetime | None = None
 
