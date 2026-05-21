@@ -171,6 +171,25 @@ export function Nades({ match }) {
     focusTick,
   );
 
+  // Snapshot tick stride is 8 Hz so dead players "stick" at their last stored
+  // position — without this set they render as live dots that haven't moved
+  // since the moment they died. Mirrors MatchReplay.jsx: prefer the real
+  // is_alive flag, fall back to walking the kills table for matches parsed
+  // before tick_snapshots.is_alive was captured.
+  const deadByNow = useMemo(() => {
+    const set = new Set();
+    if (!focusGrenade || focusTick == null) return set;
+    for (const k of match.kills ?? []) {
+      if (k.round_number === focusGrenade.round_number && k.tick <= focusTick) {
+        set.add(k.victim_steam_id);
+      }
+    }
+    for (const p of snapshot?.players ?? []) {
+      if (p.is_alive === false) set.add(p.steam_id);
+    }
+    return set;
+  }, [focusGrenade, focusTick, match.kills, snapshot]);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <UtilitySummary
@@ -380,6 +399,7 @@ export function Nades({ match }) {
               );
             })}
             {focusGrenade && snapshot && (snapshot.players ?? []).map((sp) => {
+              if (deadByNow.has(sp.steam_id)) return null;
               const playerMeta = players[sp.steam_id];
               const pt = project({ x: sp.x, y: sp.y });
               if (!pt) return null;

@@ -146,6 +146,98 @@ def test_mvp_and_opening_counters() -> None:
     assert stats[23].opening_deaths == 1
 
 
+def test_per_side_counters_across_halftime() -> None:
+    """Player 1 starts T (rounds 1-12), flips to CT (rounds 13+).
+
+    Verifies that kills, deaths, damage, openings, and round counts are
+    attributed to the side the player was on for that specific round —
+    not the side they started the match on.
+    """
+    # Round 1 (player 1 = T): kills player 2 (CT). Player 1 takes opening kill.
+    # Round 13 (player 1 = CT after halftime flip): killed by player 2 (T).
+    # Player 1 takes opening death that round.
+    parsed = ParsedDemo(
+        kills=_kills(
+            [
+                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "assister_steamid": None, "weapon": "ak47", "headshot": True},
+                {"round_num": 13, "tick": 500, "attacker_steamid": 2, "victim_steamid": 1, "assister_steamid": None, "weapon": "ak47", "headshot": False},
+            ]
+        ),
+        damages=_damages(
+            [
+                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "dmg_health": 100},
+                {"round_num": 13, "tick": 500, "attacker_steamid": 2, "victim_steamid": 1, "dmg_health": 100},
+            ]
+        ),
+    )
+
+    # Rosters reflect the halftime side flip. Player 1: T → CT. Player 2: CT → T.
+    rosters: dict[int, dict[int, str]] = {
+        1: {1: "T", 2: "CT"},
+        13: {1: "CT", 2: "T"},
+    }
+    round_winner_sides = {1: "T", 13: "T"}
+
+    stats = compute_counting_stats(
+        parsed,
+        num_rounds=24,
+        mvp_steam_ids_per_round={},
+        opening_killer_per_round={1: 1, 13: 2},
+        opening_victim_per_round={1: 2, 13: 1},
+        rosters=rosters,
+        round_winner_sides=round_winner_sides,
+    )
+
+    p1 = stats[1]
+    assert p1.t_kills == 1
+    assert p1.ct_kills == 0
+    assert p1.t_deaths == 0
+    assert p1.ct_deaths == 1
+    assert p1.t_damage_dealt == 100
+    assert p1.ct_damage_dealt == 0
+    assert p1.t_opening_kills == 1
+    assert p1.ct_opening_kills == 0
+    assert p1.t_opening_deaths == 0
+    assert p1.ct_opening_deaths == 1
+    # Player 1 was rostered in 2 rounds (1 as T, 1 as CT). Both rounds were T-wins.
+    assert p1.t_rounds == 1
+    assert p1.ct_rounds == 1
+    assert p1.t_round_wins == 1  # round 1: on T, T won
+    assert p1.ct_round_wins == 0  # round 13: on CT, T won
+
+    p2 = stats[2]
+    assert p2.ct_kills == 0
+    assert p2.t_kills == 1  # rd 13: p2 was T-side
+    assert p2.t_deaths == 0
+    assert p2.ct_deaths == 1  # rd 1: p2 was CT-side
+    assert p2.t_round_wins == 1
+    assert p2.ct_round_wins == 0
+
+
+def test_per_side_counters_null_without_rosters() -> None:
+    """When rosters/winner_sides are omitted, per-side fields stay None."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            [
+                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "assister_steamid": None, "weapon": "ak47", "headshot": False},
+            ]
+        )
+    )
+    stats = compute_counting_stats(
+        parsed,
+        num_rounds=1,
+        mvp_steam_ids_per_round={},
+        opening_killer_per_round={},
+        opening_victim_per_round={},
+    )
+    rec = stats[1]
+    assert rec.t_kills is None
+    assert rec.ct_kills is None
+    assert rec.t_rounds is None
+    assert rec.t_damage_dealt is None
+    assert rec.t_opening_kills is None
+
+
 def test_self_kills_and_friendly_assists_ignored() -> None:
     """Suicide kills (attacker == victim) shouldn't count as a kill."""
     parsed = ParsedDemo(

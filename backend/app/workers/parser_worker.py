@@ -336,6 +336,7 @@ async def process_match(match_id: int) -> None:
         mvp_per_round = {r.round_number: r.mvp_steam_id for r in rounds if r.mvp_steam_id}
         opening_killer = {r.round_number: r.opening_kill_steam_id for r in rounds}
         opening_victim = {r.round_number: r.opening_death_steam_id for r in rounds}
+        round_winner_sides = {r.round_number: r.winner_side for r in rounds}
 
         stats = compute_counting_stats(
             parsed,
@@ -343,6 +344,8 @@ async def process_match(match_id: int) -> None:
             mvp_steam_ids_per_round=mvp_per_round,
             opening_killer_per_round=opening_killer,
             opening_victim_per_round=opening_victim,
+            rosters=rosters,
+            round_winner_sides=round_winner_sides,
         )
 
         # Phase B pipeline. Order matters: trades must run before KAST so

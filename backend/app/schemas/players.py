@@ -40,6 +40,8 @@ class PlayerKeyStats(BaseModel):
     clutches_won: int
     multi_kill_rounds: int  # 3K + 4K + 5K
     opening_duel_win_percent: float | None
+    util_damage_per_round: float | None
+    enemies_flashed_per_round: float | None
 
 
 class TrendPoint(BaseModel):
@@ -59,6 +61,16 @@ class MapBreakdownRow(BaseModel):
     adr: float | None
     kd_ratio: float | None
     kast_percent: float | None
+    headshot_percent: float | None
+    util_damage_per_round: float | None
+    enemies_flashed_per_round: float | None
+    opening_duel_attempts: int | None
+    opening_duel_wins: int | None
+    # Per-side win rates require the per-side counters added in change
+    # `expand-player-profile-stats`. Null for maps where every match was
+    # parsed before that change.
+    t_win_percent: float | None
+    ct_win_percent: float | None
 
 
 class RecentMatchTeammate(BaseModel):
@@ -87,7 +99,7 @@ class RecentMatchRow(BaseModel):
     friends: list[RecentMatchTeammate] = []
 
 
-class RecentHighlightRow(BaseModel):
+class TopHighlightRow(BaseModel):
     id: int
     match_id: str
     map: str
@@ -100,6 +112,87 @@ class RecentHighlightRow(BaseModel):
     polarity: str  # "positive" | "lowlight" | "neutral"
     significance_score: int
     steam_deep_link: str | None
+
+
+class HighlightTallyRow(BaseModel):
+    type: str
+    label: str | None
+    polarity: str
+    count: int
+
+
+class HighlightTally(BaseModel):
+    positive: list[HighlightTallyRow]  # includes neutral
+    lowlight: list[HighlightTallyRow]
+    positive_total: int
+    lowlight_total: int
+    polarity_ratio: float | None  # positive_total / lowlight_total; None when lowlight_total == 0
+
+
+class PersonalBestRow(BaseModel):
+    key: str  # stable identifier — "most_kills", "highest_adr", "longest_kill", …
+    label: str  # human-readable
+    value: float | int | None  # raw value for sorting / fallback display
+    value_display: str  # pre-formatted ("220.4 ADR", "32 kills", "47.2m AWP", …)
+    weapon: str | None = None  # set for longest_kill so the UI can render the weapon icon
+    match_id: str | None
+    played_at: datetime | None
+    map: str | None
+
+
+class PersonalBests(BaseModel):
+    rows: list[PersonalBestRow]
+
+
+class SideStat(BaseModel):
+    matches: int  # matches where this side had any rounds played
+    rounds: int
+    win_percent: float | None
+    rating_hltv: float | None
+    adr: float | None
+    kd_ratio: float | None
+    opening_kills: int
+    kills: int
+    deaths: int
+
+
+class SideSplit(BaseModel):
+    t: SideStat
+    ct: SideStat
+
+
+class ClutchBucketRow(BaseModel):
+    bucket: str  # "1v1" .. "1v5"
+    won: int
+    attempted: int
+    win_percent: float | None
+
+
+class EntryTradeClutch(BaseModel):
+    opening_kills: int
+    opening_deaths: int
+    opening_duel_attempts: int
+    opening_duel_wins: int
+    opening_duel_win_percent: float | None
+    entry_to_round_win_percent: float | None
+    trade_kills: int
+    trade_deaths: int
+    trade_converter_percent: float | None
+    got_traded_percent: float | None
+    clutch_grid: list[ClutchBucketRow]
+
+
+class TopWeaponRow(BaseModel):
+    weapon: str
+    kills: int
+    hs_percent: float | None
+    avg_damage: float | None
+
+
+class HitGroupRow(BaseModel):
+    group: str  # "head" | "chest" | "stomach" | "arms" | "legs"
+    damage: int
+    percent: float | None
 
 
 class SynergyRow(BaseModel):
@@ -126,10 +219,17 @@ class PlayerProfile(BaseModel):
     until: datetime | None
 
     key_stats: PlayerKeyStats
+    side_split: SideSplit | None  # null when no parsed match in the window has per-side data
+    personal_bests: PersonalBests
+    entry_trade_clutch: EntryTradeClutch
+    top_weapons: list[TopWeaponRow]
+    hit_groups: list[HitGroupRow]
+    highlight_tally: HighlightTally
     trend: list[TrendPoint]
     map_breakdown: list[MapBreakdownRow]
     recent_matches: list[RecentMatchRow]
-    recent_highlights: list[RecentHighlightRow]
+    top_highlights: list[TopHighlightRow]  # positive + neutral, sorted by significance desc
+    top_lowlights: list[TopHighlightRow]  # lowlight only, sorted by significance desc
     synergy: list[SynergyRow]
     # Trait badges derived from aggregate stats — keys correspond to
     # /api/badge-types entries. See app/analysis/badges.py.
@@ -192,7 +292,17 @@ __all__ = [
     "MapBreakdownRow",
     "RecentMatchTeammate",
     "RecentMatchRow",
-    "RecentHighlightRow",
+    "TopHighlightRow",
+    "HighlightTally",
+    "HighlightTallyRow",
+    "PersonalBests",
+    "PersonalBestRow",
+    "SideStat",
+    "SideSplit",
+    "ClutchBucketRow",
+    "EntryTradeClutch",
+    "TopWeaponRow",
+    "HitGroupRow",
     "SynergyRow",
     "PlayerProfile",
     "LeaderboardMetric",

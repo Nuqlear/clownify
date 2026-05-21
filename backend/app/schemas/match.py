@@ -353,6 +353,24 @@ class TickRangeBombEvent(BaseModel):
     position: dict[str, float] | None
 
 
+class TickRangeRoundInfo(BaseModel):
+    """Per-round timing + score context for the replay HUD.
+
+    One entry per round the window touches. Scores are team-identity
+    (the squad that started on T vs on CT) so the radar chip lines up
+    with the orange/blue side colouring on the canvas.
+    """
+
+    round_number: int
+    start_tick: int | None
+    end_tick: int | None
+    bomb_plant_tick: int | None
+    defuse_tick: int | None
+    winner_side: str | None  # "T" | "CT"
+    team_t_score_before: int
+    team_ct_score_before: int
+
+
 class TickRangeRead(BaseModel):
     """Range of tick snapshots — used by the 2D replay for a highlight window.
 
@@ -375,6 +393,7 @@ class TickRangeRead(BaseModel):
     damages: list[TickRangeDamageEvent] = []
     flashes: list[TickRangeFlashEvent] = []
     bomb_events: list[TickRangeBombEvent] = []
+    rounds: list[TickRangeRoundInfo] = []
 
 
 __all__ = [
@@ -396,5 +415,6 @@ __all__ = [
     "TickRangeDamageEvent",
     "TickRangeFlashEvent",
     "TickRangeBombEvent",
+    "TickRangeRoundInfo",
     "TickRangeRead",
 ]

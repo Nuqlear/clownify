@@ -16,7 +16,7 @@ const OT_HALF_LENGTH = 3;  // first OT half = rounds 25..27, second = 28..30, et
 // True if at round R the team that started on T is currently on CT (sides
 // have flipped at least once). The flip happens between R12 and R13, then
 // every 3 rounds during OT. R is 1-indexed.
-function teamTIsOnCtAt(round) {
+export function teamTIsOnCtAt(round) {
   if (round <= HALFTIME_AFTER) return false;             // first half
   if (round <= HALFTIME_AFTER * 2) return true;          // second half
   // Overtime: each OT half is 3 rounds. After regulation (24 rounds) the

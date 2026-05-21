@@ -46,6 +46,7 @@ from app.schemas.match import (
     TickRangeInferno,
     TickRangeKill,
     TickRangeRead,
+    TickRangeRoundInfo,
     TickRangeSmoke,
     TickSnapshotRead,
 )
@@ -901,14 +902,47 @@ async def get_tick_range(
         ]
 
     bomb_events: list[TickRangeBombEvent] = []
+    round_infos: list[TickRangeRoundInfo] = []
     if round_numbers:
-        round_meta = (
+        # Pull EVERY round of the match (cheap — ~24 rows, max ~30 with OT) so
+        # we can walk the side-swap chain and compute team-identity scores
+        # going into each touched round. The replay HUD needs the running
+        # team-T / team-CT totals, not the per-side totals stored on the row.
+        all_rounds = (
             await db.execute(
                 select(Round)
                 .where(Round.match_id == match_id)
-                .where(Round.round_number.in_(round_numbers))
+                .order_by(Round.round_number)
             )
         ).scalars().all()
+        team_t_so_far = 0
+        team_ct_so_far = 0
+        for rnd in all_rounds:
+            if int(rnd.round_number) in round_numbers:
+                round_infos.append(
+                    TickRangeRoundInfo(
+                        round_number=int(rnd.round_number),
+                        start_tick=int(rnd.start_tick) if rnd.start_tick is not None else None,
+                        end_tick=int(rnd.end_tick) if rnd.end_tick is not None else None,
+                        bomb_plant_tick=(
+                            int(rnd.bomb_plant_tick) if rnd.bomb_plant_tick is not None else None
+                        ),
+                        defuse_tick=int(rnd.defuse_tick) if rnd.defuse_tick is not None else None,
+                        winner_side=rnd.winner_side,
+                        team_t_score_before=team_t_so_far,
+                        team_ct_score_before=team_ct_so_far,
+                    )
+                )
+            if rnd.winner_side in ("T", "CT"):
+                flipped = _team_t_is_on_ct_at(int(rnd.round_number))
+                team_t_won = rnd.winner_side == ("CT" if flipped else "T")
+                if team_t_won:
+                    team_t_so_far += 1
+                else:
+                    team_ct_so_far += 1
+        round_infos.sort(key=lambda r: r.round_number)
+
+        round_meta = [r for r in all_rounds if int(r.round_number) in round_numbers]
         for rnd in round_meta:
             if rnd.bomb_plant_tick is not None and start_tick <= int(rnd.bomb_plant_tick) <= end_tick:
                 bomb_events.append(
@@ -946,6 +980,7 @@ async def get_tick_range(
         damages=damages,
         flashes=flashes,
         bomb_events=bomb_events,
+        rounds=round_infos,
     )
 
 
@@ -1006,6 +1041,21 @@ def _build_flash_event(flash: Flash) -> TickRangeFlashEvent:
         thrower_steam_id=_opt_str(flash.thrower_steam_id),
         affected=affected,
     )
+
+
+def _team_t_is_on_ct_at(round_number: int) -> bool:
+    """MR12 + OT side-swap predicate. Mirrors
+    ``app.analysis.persistence._team_t_is_on_ct_at`` so this service stays
+    inside ``app.services`` without importing from ``app.analysis``."""
+    halftime_after = 12
+    ot_half_length = 3
+    if round_number <= halftime_after:
+        return False
+    if round_number <= halftime_after * 2:
+        return True
+    ot_round = round_number - halftime_after * 2
+    ot_half = (ot_round + ot_half_length - 1) // ot_half_length
+    return ot_half % 2 == 0
 
 
 __all__ = ["get_match_detail", "get_tick_snapshot", "get_tick_range"]

@@ -261,6 +261,27 @@ async def test_real_demo_parses_to_plausible_db_state(
             "no non-pistol-round economy events — buy-state classification broken"
         )
 
+        # Per-side counters are populated. At minimum every player who got at
+        # least one kill should have t_kills + ct_kills == kills, and every
+        # player who appears in any round should have non-null t_rounds /
+        # ct_rounds (with t_rounds + ct_rounds <= 24 for a regulation match).
+        for s in stats_rows:
+            if (s.kills or 0) > 0:
+                assert s.t_kills is not None, "t_kills null after fresh parse"
+                assert s.ct_kills is not None, "ct_kills null after fresh parse"
+                assert (s.t_kills + s.ct_kills) == s.kills, (
+                    f"per-side kill split {s.t_kills}+{s.ct_kills} != total {s.kills}"
+                )
+            if s.t_rounds is not None and s.ct_rounds is not None:
+                assert s.t_rounds + s.ct_rounds <= 30, (
+                    f"per-side round total {s.t_rounds + s.ct_rounds} exceeds plausible cap"
+                )
+            # Round-win counters can't exceed rounds played that side.
+            if s.t_rounds is not None and s.t_round_wins is not None:
+                assert s.t_round_wins <= s.t_rounds
+            if s.ct_rounds is not None and s.ct_round_wins is not None:
+                assert s.ct_round_wins <= s.ct_rounds
+
         # 8. Highlights present for the friend -------------------------------
         friend_highlights = (
             await db.execute(

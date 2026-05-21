@@ -103,6 +103,25 @@ class MatchPlayerStats(Base):
         Integer, nullable=False, default=0, server_default="0"
     )
 
+    # Per-side counters. NULL on rows parsed before this column set existed;
+    # the profile API renders "—" rather than 0 for nulls so we can tell
+    # "no data" apart from "actually zero." Side is attributed per round
+    # accounting for the halftime flip (rounds 1–12 use side_start, 13+ flip).
+    t_rounds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_rounds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    t_round_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_round_wins: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    t_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    t_deaths: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_deaths: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    t_damage_dealt: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_damage_dealt: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    t_opening_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_opening_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    t_opening_deaths: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ct_opening_deaths: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     # Per-buy-state K/D (kills, deaths) — one pair per state
     kd_pistol_k: Mapped[int | None] = mapped_column(Integer, nullable=True)
     kd_pistol_d: Mapped[int | None] = mapped_column(Integer, nullable=True)

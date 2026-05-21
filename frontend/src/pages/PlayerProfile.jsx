@@ -1,28 +1,14 @@
 // Player profile — hero + time-window pills + aggregate stat strip +
-// rating trend chart + per-map breakdown + recent matches + synergy +
-// recent highlights.
-//
-// Mirrors the design kit's Player.jsx but consumes the real API shape
-// (key_stats / trend / map_breakdown / synergy / recent_matches /
-// recent_highlights) instead of the mockup's mock data.
+// T/CT split + rating trend chart + per-map breakdown + personal bests +
+// highlight tally + entry/trade/clutch block + top weapons + hit groups +
+// recent matches + synergy + top highlights / lowlights.
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-  Area,
-  AreaChart,
-} from "recharts";
 
 import { usePlayerProfile } from "../api/queries.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
-import { highlightMeta, polarityTone, prettyHighlightType } from "../components/MatchCard.jsx";
+import { highlightMeta, polarityTone } from "../components/MatchCard.jsx";
 import { useBadgeTypeLookup, useHighlightTypeLookup } from "../api/queries.js";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
@@ -30,8 +16,10 @@ import { Button } from "../components/ui/Button.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { MapIcon } from "../components/ui/MapIcon.jsx";
 import { Chip } from "../components/ui/Chip.jsx";
+import { WeaponIcon } from "../components/ui/WeaponIcon.jsx";
 import { Empty, ErrorBox, Loading } from "../components/Loading.jsx";
 import { aliasTag, displayName, fmtNumber, fmtPercent, fmtRelativeTime } from "../lib/format.js";
+import { SortHeader, useSort } from "./MatchDetail/_sort.jsx";
 
 export function PlayerProfile() {
   const { steamId } = useParams();
@@ -79,16 +67,28 @@ export function PlayerProfile() {
 
       <AggregateStrip stats={p.key_stats} />
 
-      <div style={{ display: "grid", gridTemplateColumns: "3fr 2fr", gap: 16 }}>
-        <TrendCard trend={p.trend} />
-        <MapBreakdownCard rows={p.map_breakdown} />
+      <SideSplitStrip split={p.side_split} />
+
+      <MapBreakdownCard rows={p.map_breakdown} />
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, alignItems: "start" }}>
+        <PersonalBestsCard bests={p.personal_bests} />
+        <HighlightTallyCard tally={p.highlight_tally} />
+      </div>
+
+      <EntryTradeClutchRow data={p.entry_trade_clutch} />
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, alignItems: "start" }}>
+        <TopWeaponsCard rows={p.top_weapons} />
+        <HitGroupsCard rows={p.hit_groups} />
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16, alignItems: "start" }}>
         <RecentMatchesCard rows={p.recent_matches} />
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <SynergyCard rows={p.synergy} />
-          <RecentHighlightsCard rows={p.recent_highlights} />
+          <TopHighlightsCard rows={p.top_highlights} title="top highlights" />
+          <TopHighlightsCard rows={p.top_lowlights} title="top lowlights" />
         </div>
       </div>
     </div>
@@ -253,6 +253,16 @@ function AggregateStrip({ stats }) {
     },
     { label: "hs %", value: stats.headshot_percent != null ? `${Math.round(stats.headshot_percent)}%` : "—" },
     {
+      label: "util / r",
+      value: fmtNumber(stats.util_damage_per_round, 1),
+      sub: "nade dmg",
+    },
+    {
+      label: "flashes / r",
+      value: fmtNumber(stats.enemies_flashed_per_round, 2),
+      sub: "enemies blinded",
+    },
+    {
       label: "clutches",
       value:
         stats.clutches_won != null
@@ -336,50 +346,26 @@ function Aggregate({ label, value, sub, tone = "neutral", last }) {
   );
 }
 
-function TrendCard({ trend }) {
-  return (
-    <Card padded={false}>
-      <SectionLabel>rating trend</SectionLabel>
-      <div style={{ padding: 16, height: 200 }}>
-        {trend && trend.length > 0 ? (
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={trend.map((p, i) => ({ idx: i + 1, ...p }))} margin={{ top: 4, right: 10, bottom: 0, left: 0 }}>
-              <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" />
-              <XAxis dataKey="idx" stroke="var(--fg-3)" tick={{ fontSize: 10, fontFamily: "var(--font-mono)" }} />
-              <YAxis stroke="var(--fg-3)" tick={{ fontSize: 10, fontFamily: "var(--font-mono)" }} domain={[0, "auto"]} />
-              <Tooltip
-                contentStyle={{
-                  background: "var(--surface-1)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "var(--radius-md)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                }}
-                formatter={(v) => [Number(v).toFixed(2), "rating"]}
-                labelFormatter={(i) => {
-                  const point = trend[i - 1];
-                  return point ? `${point.map} · ${fmtRelativeTime(point.played_at)}` : "";
-                }}
-              />
-              <Area
-                type="monotone"
-                dataKey="rating_hltv"
-                stroke="var(--positive)"
-                fill="color-mix(in oklab, var(--positive) 16%, transparent)"
-                strokeWidth={1.5}
-                dot={{ r: 2 }}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        ) : (
-          <Empty>no matches in this window.</Empty>
-        )}
-      </div>
-    </Card>
-  );
-}
+const MAP_BREAKDOWN_COLUMNS = [
+  { key: "map", label: "map", align: "left", valueOf: (r) => r.map },
+  { key: "matches_played", label: "played", align: "right", valueOf: (r) => r.matches_played ?? 0 },
+  { key: "win_percent", label: "win %", align: "right", valueOf: (r) => r.win_percent },
+  { key: "rating_hltv", label: "rating", align: "right", valueOf: (r) => r.rating_hltv },
+  { key: "adr", label: "adr", align: "right", valueOf: (r) => r.adr },
+  { key: "headshot_percent", label: "hs %", align: "right", valueOf: (r) => r.headshot_percent },
+  { key: "util_damage_per_round", label: "util/r", align: "right", title: "Utility damage per round", valueOf: (r) => r.util_damage_per_round },
+  { key: "enemies_flashed_per_round", label: "flsh/r", align: "right", title: "Enemies flashed per round", valueOf: (r) => r.enemies_flashed_per_round },
+  { key: "opening_duel_wins", label: "od w/a", align: "right", title: "Opening duel wins / attempts", valueOf: (r) => r.opening_duel_wins },
+  { key: "t_win_percent", label: "t win", align: "right", title: "T-side win percent", valueOf: (r) => r.t_win_percent },
+  { key: "ct_win_percent", label: "ct win", align: "right", title: "CT-side win percent", valueOf: (r) => r.ct_win_percent },
+];
 
 function MapBreakdownCard({ rows }) {
+  const sort = useSort({ key: "matches_played", direction: "desc" });
+  const sorted = useMemo(
+    () => sort.apply(rows ?? [], MAP_BREAKDOWN_COLUMNS),
+    [rows, sort.key, sort.direction],
+  );
   return (
     <Card padded={false}>
       <SectionLabel>per-map breakdown</SectionLabel>
@@ -388,66 +374,62 @@ function MapBreakdownCard({ rows }) {
           <Empty>no map breakdown in this window.</Empty>
         </div>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead>
-            <tr>
-              {["map", "played", "win %", "rating", "adr"].map((h, i) => (
-                <th
-                  key={h}
-                  style={{
-                    textAlign: i === 0 ? "left" : "right",
-                    padding: "8px 14px",
-                    fontFamily: "var(--font-mono)",
-                    fontSize: 10,
-                    color: "var(--fg-3)",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.08em",
-                    fontWeight: 500,
-                    borderBottom: "1px solid var(--border)",
-                  }}
-                >
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => {
-              const last = i === rows.length - 1;
-              const bottom = last ? "none" : "1px solid var(--border)";
-              const winColor =
-                r.win_percent == null
-                  ? "var(--fg-1)"
-                  : r.win_percent >= 60
-                    ? "var(--positive)"
-                    : r.win_percent < 40
-                      ? "var(--negative)"
-                      : "var(--fg-1)";
-              const ratingColor =
-                r.rating_hltv == null
-                  ? "var(--fg-1)"
-                  : r.rating_hltv >= 1.2
-                    ? "var(--positive)"
-                    : r.rating_hltv < 0.9
-                      ? "var(--negative)"
-                      : "var(--fg-1)";
-              return (
-                <tr key={r.map}>
-                  <td style={{ padding: "8px 14px", fontSize: 13, color: "var(--fg-1)", borderBottom: bottom }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <MapIcon map={r.map} size={20} title={r.map} />
-                      {r.map}
-                    </span>
-                  </td>
-                  <td style={cell12(bottom, "var(--fg-2)")}>{r.matches_played ?? "—"}</td>
-                  <td style={cell12(bottom, winColor)}>{fmtPercent(r.win_percent, 0)}</td>
-                  <td style={cell12(bottom, ratingColor)}>{fmtNumber(r.rating_hltv, 2)}</td>
-                  <td style={cell12(bottom)}>{fmtNumber(r.adr, 0)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead>
+              <tr>
+                {MAP_BREAKDOWN_COLUMNS.map((col) => (
+                  <SortHeader key={col.key} column={col} sort={sort} align={col.align} />
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((r, i) => {
+                const last = i === sorted.length - 1;
+                const bottom = last ? "none" : "1px solid var(--border)";
+                const winColor =
+                  r.win_percent == null
+                    ? "var(--fg-1)"
+                    : r.win_percent >= 60
+                      ? "var(--positive)"
+                      : r.win_percent < 40
+                        ? "var(--negative)"
+                        : "var(--fg-1)";
+                const ratingColor =
+                  r.rating_hltv == null
+                    ? "var(--fg-1)"
+                    : r.rating_hltv >= 1.2
+                      ? "var(--positive)"
+                      : r.rating_hltv < 0.9
+                        ? "var(--negative)"
+                        : "var(--fg-1)";
+                const openingDuels = r.opening_duel_attempts == null
+                  ? "—"
+                  : `${r.opening_duel_wins ?? 0}/${r.opening_duel_attempts}`;
+                return (
+                  <tr key={r.map}>
+                    <td style={{ padding: "8px 12px", fontSize: 13, color: "var(--fg-1)", borderBottom: bottom }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                        <MapIcon map={r.map} size={20} title={r.map} />
+                        {prettyMap(r.map)}
+                      </span>
+                    </td>
+                    <td style={cell12(bottom, "var(--fg-2)")}>{r.matches_played ?? "—"}</td>
+                    <td style={cell12(bottom, winColor)}>{fmtPercent(r.win_percent, 0)}</td>
+                    <td style={cell12(bottom, ratingColor)}>{fmtNumber(r.rating_hltv, 2)}</td>
+                    <td style={cell12(bottom)}>{fmtNumber(r.adr, 0)}</td>
+                    <td style={cell12(bottom)}>{fmtPercent(r.headshot_percent, 0)}</td>
+                    <td style={cell12(bottom)}>{fmtNumber(r.util_damage_per_round, 0)}</td>
+                    <td style={cell12(bottom)}>{fmtNumber(r.enemies_flashed_per_round, 1)}</td>
+                    <td style={cell12(bottom)}>{openingDuels}</td>
+                    <td style={cell12(bottom)}>{fmtPercent(r.t_win_percent, 0)}</td>
+                    <td style={cell12(bottom)}>{fmtPercent(r.ct_win_percent, 0)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </Card>
   );
@@ -709,50 +691,26 @@ function HighlightRow({ h, last }) {
   );
 }
 
-function RecentHighlightsCard({ rows }) {
-  // Split by polarity. Neutrals (rare) fold into the positive section. Show
-  // up to 5 of each polarity bucket.
-  const positives = (rows ?? [])
-    .filter((h) => (h.polarity ?? "positive") !== "lowlight")
-    .slice(0, 5);
-  const lowlights = (rows ?? [])
-    .filter((h) => h.polarity === "lowlight")
-    .slice(0, 5);
-
-  if ((!positives || positives.length === 0) && (!lowlights || lowlights.length === 0)) {
+function TopHighlightsCard({ rows, title }) {
+  if (!rows || rows.length === 0) {
     return (
       <Card padded={false}>
-        <SectionLabel>recent highlights</SectionLabel>
+        <SectionLabel>{title}</SectionLabel>
         <div style={{ padding: 20 }}>
-          <Empty>no highlights yet. fragmaster.</Empty>
+          <Empty>nothing here yet.</Empty>
         </div>
       </Card>
     );
   }
-
   return (
-    <>
-      {positives.length > 0 && (
-        <Card padded={false}>
-          <SectionLabel>recent highlights</SectionLabel>
-          <div style={{ borderTop: "1px solid var(--border)" }}>
-            {positives.map((h, i) => (
-              <HighlightRow key={h.id} h={h} last={i === positives.length - 1} />
-            ))}
-          </div>
-        </Card>
-      )}
-      {lowlights.length > 0 && (
-        <Card padded={false}>
-          <SectionLabel>recent lowlights</SectionLabel>
-          <div style={{ borderTop: "1px solid var(--border)" }}>
-            {lowlights.map((h, i) => (
-              <HighlightRow key={h.id} h={h} last={i === lowlights.length - 1} />
-            ))}
-          </div>
-        </Card>
-      )}
-    </>
+    <Card padded={false}>
+      <SectionLabel>{title}</SectionLabel>
+      <div style={{ borderTop: "1px solid var(--border)" }}>
+        {rows.map((h, i) => (
+          <HighlightRow key={h.id} h={h} last={i === rows.length - 1} />
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -771,6 +729,552 @@ function SectionLabel({ children }) {
     >
       {children}
     </div>
+  );
+}
+
+function SideSplitStrip({ split }) {
+  // Renders one strip with two halves (T-SIDE / CT-SIDE). When per-side
+  // data hasn't been computed yet (legacy matches in the window), the
+  // card still renders so the section is visible but every cell shows
+  // em-dashes — making it obvious which matches need a re-parse.
+  const t = split?.t ?? null;
+  const ct = split?.ct ?? null;
+  const items = [
+    { label: "win %", t: t ? fmtPercent(t.win_percent, 0) : "—", ct: ct ? fmtPercent(ct.win_percent, 0) : "—" },
+    { label: "rating", t: t ? fmtNumber(t.rating_hltv, 2) : "—", ct: ct ? fmtNumber(ct.rating_hltv, 2) : "—" },
+    { label: "adr", t: t ? fmtNumber(t.adr, 0) : "—", ct: ct ? fmtNumber(ct.adr, 0) : "—" },
+    { label: "k/d", t: t ? fmtNumber(t.kd_ratio, 2) : "—", ct: ct ? fmtNumber(ct.kd_ratio, 2) : "—" },
+    { label: "opening k", t: t ? String(t.opening_kills ?? 0) : "—", ct: ct ? String(ct.opening_kills ?? 0) : "—" },
+    { label: "rounds", t: t ? String(t.rounds ?? 0) : "—", ct: ct ? String(ct.rounds ?? 0) : "—" },
+  ];
+  return (
+    <Card padded={false}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+        <SideStripHalf label="T-SIDE" items={items.map((it) => ({ label: it.label, value: it.t }))} accent="var(--t-side, #f3b46e)" />
+        <SideStripHalf label="CT-SIDE" items={items.map((it) => ({ label: it.label, value: it.ct }))} accent="var(--ct-side, #6ea6f3)" borderLeft />
+      </div>
+    </Card>
+  );
+}
+
+function SideStripHalf({ label, items, accent, borderLeft = false }) {
+  return (
+    <div
+      style={{
+        padding: "14px 18px",
+        borderLeft: borderLeft ? "1px solid var(--border)" : "none",
+        display: "flex",
+        flexDirection: "column",
+        gap: 10,
+      }}
+    >
+      <div
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          color: accent,
+          textTransform: "uppercase",
+          letterSpacing: "0.12em",
+          fontWeight: 600,
+        }}
+      >
+        {label}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, 1fr)`, gap: 4 }}>
+        {items.map((it) => (
+          <div key={it.label} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 9,
+                color: "var(--fg-3)",
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+              }}
+            >
+              {it.label}
+            </span>
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 18,
+                fontWeight: 500,
+                fontVariantNumeric: "tabular-nums",
+                color: "var(--fg-0)",
+                lineHeight: 1,
+              }}
+            >
+              {it.value}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PersonalBestsCard({ bests }) {
+  const rows = bests?.rows ?? [];
+  if (rows.length === 0) {
+    return (
+      <Card padded={false}>
+        <SectionLabel>personal bests</SectionLabel>
+        <div style={{ padding: 20 }}>
+          <Empty>no matches in this window yet.</Empty>
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <Card padded={false}>
+      <SectionLabel>personal bests</SectionLabel>
+      <div>
+        {rows.map((row, i) => {
+          const last = i === rows.length - 1;
+          const hasMatch = !!row.match_id;
+          const baseStyle = {
+            display: "grid",
+            gridTemplateColumns: "1fr auto auto",
+            alignItems: "center",
+            gap: 12,
+            padding: "10px 18px",
+            borderBottom: last ? "none" : "1px solid var(--border)",
+            textDecoration: "none",
+            color: "inherit",
+            transition: "background var(--dur-fast)",
+          };
+          const label = (
+            <span style={{ fontSize: 13, color: "var(--fg-1)" }}>{row.label}</span>
+          );
+          const value = (
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 8,
+                fontFamily: "var(--font-mono)",
+                fontSize: 14,
+                fontVariantNumeric: "tabular-nums",
+                color: "var(--fg-0)",
+                whiteSpace: "nowrap",
+                justifyContent: "flex-end",
+              }}
+            >
+              {row.value_display ?? "—"}
+              {row.weapon && <WeaponIcon weapon={row.weapon} size={18} title={row.weapon} />}
+            </span>
+          );
+          const meta = row.map || row.played_at ? (
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontFamily: "var(--font-mono)",
+                fontSize: 10,
+                color: "var(--fg-3)",
+                textTransform: "lowercase",
+                minWidth: 140,
+                justifyContent: "flex-end",
+              }}
+            >
+              <span style={{ color: "var(--fg-3)", marginRight: 2 }}>·</span>
+              {row.map && <MapIcon map={row.map} size={16} title={row.map} />}
+              {row.map && <span>{prettyMap(row.map)}</span>}
+              {row.played_at && (
+                <span style={{ marginLeft: 4 }}>· {fmtRelativeTime(row.played_at)}</span>
+              )}
+            </span>
+          ) : null;
+          if (!hasMatch) {
+            return (
+              <div key={row.key} style={baseStyle}>
+                {label}
+                {value}
+                {meta}
+              </div>
+            );
+          }
+          return (
+            <Link
+              key={row.key}
+              to={`/match/${row.match_id}`}
+              style={baseStyle}
+              onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+              onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+            >
+              {label}
+              {value}
+              {meta}
+            </Link>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+function HighlightTallyCard({ tally }) {
+  const types = useHighlightTypeLookup();
+  const positives = tally?.positive ?? [];
+  const lowlights = tally?.lowlight ?? [];
+  const ratio = tally?.polarity_ratio;
+  const positiveTotal = tally?.positive_total ?? 0;
+  const lowlightTotal = tally?.lowlight_total ?? 0;
+  if (positives.length === 0 && lowlights.length === 0) {
+    return (
+      <Card padded={false}>
+        <SectionLabel>highlight tally</SectionLabel>
+        <div style={{ padding: 20 }}>
+          <Empty>no highlights yet.</Empty>
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <Card padded={false}>
+      <SectionLabel>highlight tally</SectionLabel>
+      <div style={{ padding: "12px 18px", fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--fg-2)", borderBottom: "1px solid var(--border)" }}>
+        <span style={{ color: "var(--positive)" }}>{positiveTotal} ↑</span>
+        <span style={{ color: "var(--fg-3)" }}> · </span>
+        <span style={{ color: "var(--negative)" }}>{lowlightTotal} ↓</span>
+        {ratio != null && (
+          <>
+            <span style={{ color: "var(--fg-3)" }}> · </span>
+            <span style={{ color: "var(--fg-1)" }}>ratio {ratio.toFixed(1)}</span>
+          </>
+        )}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+        <TallyColumn rows={positives} types={types} tone="positive" empty="no positives." />
+        <TallyColumn rows={lowlights} types={types} tone="lowlight" empty="no lowlights." borderLeft />
+      </div>
+    </Card>
+  );
+}
+
+function TallyColumn({ rows, types, tone, empty, borderLeft = false }) {
+  return (
+    <div style={{ borderLeft: borderLeft ? "1px solid var(--border)" : "none" }}>
+      {rows.length === 0 ? (
+        <div style={{ padding: 16 }}>
+          <Empty>{empty}</Empty>
+        </div>
+      ) : (
+        rows.map((row, i) => {
+          const meta = highlightMeta(types, row.type);
+          const label = meta.label ?? row.label ?? row.type;
+          const color = tone === "lowlight" ? "var(--negative)" : "var(--positive)";
+          return (
+            <div
+              key={row.type}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr auto",
+                gap: 8,
+                padding: "8px 14px",
+                borderBottom: i === rows.length - 1 ? "none" : "1px solid var(--border)",
+              }}
+            >
+              <span style={{ fontSize: 12, color: "var(--fg-1)" }}>{label}</span>
+              <span
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 12,
+                  fontVariantNumeric: "tabular-nums",
+                  color,
+                }}
+              >
+                ×{row.count}
+              </span>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+function EntryTradeClutchRow({ data }) {
+  if (!data) return null;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, alignItems: "start" }}>
+      <EntryCard data={data} />
+      <TradeCard data={data} />
+      <ClutchGridCard rows={data.clutch_grid ?? []} />
+    </div>
+  );
+}
+
+function StatRow({ label, value, sub }) {
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "1fr auto",
+        alignItems: "baseline",
+        padding: "10px 18px",
+        borderTop: "1px solid var(--border)",
+        gap: 12,
+      }}
+    >
+      <span style={{ fontSize: 12, color: "var(--fg-2)" }}>{label}</span>
+      <span
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 14,
+          fontVariantNumeric: "tabular-nums",
+          color: "var(--fg-0)",
+          textAlign: "right",
+        }}
+      >
+        {value}
+        {sub && (
+          <span style={{ color: "var(--fg-3)", fontSize: 10, marginLeft: 6 }}>{sub}</span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function EntryCard({ data }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>entry</SectionLabel>
+      <StatRow label="opening kills" value={data.opening_kills ?? 0} />
+      <StatRow label="opening deaths" value={data.opening_deaths ?? 0} />
+      <StatRow
+        label="duel win rate"
+        value={fmtPercent(data.opening_duel_win_percent, 1)}
+        sub={data.opening_duel_attempts ? `${data.opening_duel_wins ?? 0}/${data.opening_duel_attempts}` : null}
+      />
+      <StatRow
+        label="entry → round win"
+        value={fmtPercent(data.entry_to_round_win_percent, 1)}
+      />
+    </Card>
+  );
+}
+
+function TradeCard({ data }) {
+  return (
+    <Card padded={false}>
+      <SectionLabel>trades</SectionLabel>
+      <StatRow label="trade kills" value={data.trade_kills ?? 0} />
+      <StatRow label="trade deaths" value={data.trade_deaths ?? 0} />
+      <StatRow label="trade-converter" value={fmtPercent(data.trade_converter_percent, 1)} />
+      <StatRow label="got-traded" value={fmtPercent(data.got_traded_percent, 1)} />
+    </Card>
+  );
+}
+
+// Every bucket counts the SAME event — "I became my team's sole survivor
+// against N enemies still alive" — bucketed by N. 1v1 is almost always 0
+// because rounds essentially never reach the exact moment where both
+// teams are simultaneously at 1 alive: by the time your last teammate
+// dies, the enemy usually has more than 1 left. We tag the FIRST 1vN
+// entry per round, so a 1v3 you grind down to 1v1 and win still counts
+// as a 1v3 (matches HLTV's convention).
+const CLUTCH_HEADER_TOOLTIP =
+  "Each bucket counts rounds where you became your team's sole survivor against that many enemies. " +
+  "1v1 is rare because rounds seldom reach a 1v1 entry state — usually you become sole survivor with multiple enemies left. " +
+  "Buckets reflect the FIRST 1vN entry per round (HLTV convention).";
+
+function ClutchGridCard({ rows }) {
+  const displayRows = rows ?? [];
+  if (displayRows.length === 0) {
+    return (
+      <Card padded={false}>
+        <SectionLabel>clutches</SectionLabel>
+        <div style={{ padding: 20 }}>
+          <Empty>no clutch attempts yet.</Empty>
+        </div>
+      </Card>
+    );
+  }
+  const totalWon = displayRows.reduce((acc, r) => acc + (r.won ?? 0), 0);
+  const totalAtt = displayRows.reduce((acc, r) => acc + (r.attempted ?? 0), 0);
+  const combined = totalAtt ? (totalWon / totalAtt) * 100 : null;
+  return (
+    <Card padded={false}>
+      <SectionLabel>clutches</SectionLabel>
+      <div style={{ padding: "10px 18px", borderBottom: "1px solid var(--border)", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <span style={{ fontSize: 12, color: "var(--fg-2)" }}>combined</span>
+        <span style={{ fontFamily: "var(--font-mono)", fontSize: 14, fontVariantNumeric: "tabular-nums", color: "var(--fg-0)" }}>
+          {totalWon}/{totalAtt}{" "}
+          <span style={{ color: "var(--fg-3)", fontSize: 11 }}>{combined != null ? `${combined.toFixed(0)}%` : "—"}</span>
+        </span>
+      </div>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            {["bucket", "won", "att", "win %"].map((h, i) => (
+              <th
+                key={h}
+                title={i === 0 ? CLUTCH_HEADER_TOOLTIP : undefined}
+                style={{
+                  textAlign: i === 0 ? "left" : "right",
+                  padding: "6px 14px",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 10,
+                  color: "var(--fg-3)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  fontWeight: 500,
+                  borderBottom: "1px solid var(--border)",
+                  cursor: i === 0 ? "help" : undefined,
+                }}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {displayRows.map((r, i) => {
+            const bottom = i === displayRows.length - 1 ? "none" : "1px solid var(--border)";
+            return (
+              <tr key={r.bucket}>
+                <td style={{ padding: "6px 14px", fontSize: 12, color: "var(--fg-1)", borderBottom: bottom, fontFamily: "var(--font-mono)" }}>
+                  {r.bucket}
+                </td>
+                <td style={cell12(bottom)}>{r.won ?? 0}</td>
+                <td style={cell12(bottom)}>{r.attempted ?? 0}</td>
+                <td style={cell12(bottom)}>{fmtPercent(r.win_percent, 0)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+function TopWeaponsCard({ rows }) {
+  if (!rows || rows.length === 0) {
+    return (
+      <Card padded={false}>
+        <SectionLabel>top weapons</SectionLabel>
+        <div style={{ padding: 20 }}>
+          <Empty>no weapon kills in this window.</Empty>
+        </div>
+      </Card>
+    );
+  }
+  return (
+    <Card padded={false}>
+      <SectionLabel>top weapons</SectionLabel>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            {["weapon", "kills", "hs %", "avg dmg"].map((h, i) => (
+              <th
+                key={h}
+                style={{
+                  textAlign: i === 0 ? "left" : "right",
+                  padding: "8px 14px",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 10,
+                  color: "var(--fg-3)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.08em",
+                  fontWeight: 500,
+                  borderBottom: "1px solid var(--border)",
+                }}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const bottom = i === rows.length - 1 ? "none" : "1px solid var(--border)";
+            return (
+              <tr key={r.weapon}>
+                <td style={{ padding: "8px 14px", fontSize: 13, color: "var(--fg-1)", borderBottom: bottom }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <WeaponIcon weapon={r.weapon} size={20} title={r.weapon} />
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>{r.weapon}</span>
+                  </span>
+                </td>
+                <td style={cell12(bottom)}>{r.kills}</td>
+                <td style={cell12(bottom)}>{fmtPercent(r.hs_percent, 0)}</td>
+                <td style={cell12(bottom)}>{fmtNumber(r.avg_damage, 0)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+function HitGroupsCard({ rows }) {
+  if (!rows || rows.length === 0) {
+    return (
+      <Card padded={false}>
+        <SectionLabel>hit groups</SectionLabel>
+        <div style={{ padding: 20 }}>
+          <Empty>no damage rows in this window.</Empty>
+        </div>
+      </Card>
+    );
+  }
+  // Render as a stacked horizontal bar plus a legend underneath.
+  const palette = {
+    head: "var(--positive)",
+    chest: "#7eb6e6",
+    stomach: "#e6b56e",
+    arms: "#a586c4",
+    legs: "#79b1a0",
+  };
+  return (
+    <Card padded={false}>
+      <SectionLabel>hit groups</SectionLabel>
+      <div style={{ padding: "16px 18px" }}>
+        <div
+          style={{
+            display: "flex",
+            width: "100%",
+            height: 14,
+            borderRadius: 4,
+            overflow: "hidden",
+            background: "var(--surface-3)",
+            marginBottom: 12,
+          }}
+        >
+          {rows.map((r) => (
+            <div
+              key={r.group}
+              title={`${r.group}: ${fmtPercent(r.percent, 1)}`}
+              style={{
+                width: `${r.percent ?? 0}%`,
+                background: palette[r.group] ?? "var(--fg-2)",
+              }}
+            />
+          ))}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 16px" }}>
+          {rows.map((r) => (
+            <div key={r.group} style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: "var(--font-mono)", fontSize: 11 }}>
+              <span
+                style={{
+                  width: 10,
+                  height: 10,
+                  borderRadius: 2,
+                  background: palette[r.group] ?? "var(--fg-2)",
+                }}
+              />
+              <span style={{ color: "var(--fg-2)", textTransform: "uppercase", letterSpacing: "0.06em" }}>{r.group}</span>
+              <span style={{ color: "var(--fg-3)", marginLeft: "auto" }}>
+                {r.damage} <span style={{ marginLeft: 6 }}>{fmtPercent(r.percent, 0)}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </Card>
   );
 }
 

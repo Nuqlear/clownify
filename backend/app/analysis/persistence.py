@@ -663,6 +663,22 @@ async def _insert_player_stats(
             "seconds_alive": rec.seconds_alive,
             "weapons_dropped_to_teammates": rec.weapons_dropped_to_teammates,
             "defuse_kits_purchased": rec.defuse_kits_purchased,
+            # Per-side counters. None when rosters weren't available; the
+            # API surfaces null as "—".
+            "t_rounds": rec.t_rounds,
+            "ct_rounds": rec.ct_rounds,
+            "t_round_wins": rec.t_round_wins,
+            "ct_round_wins": rec.ct_round_wins,
+            "t_kills": rec.t_kills,
+            "ct_kills": rec.ct_kills,
+            "t_deaths": rec.t_deaths,
+            "ct_deaths": rec.ct_deaths,
+            "t_damage_dealt": rec.t_damage_dealt,
+            "ct_damage_dealt": rec.ct_damage_dealt,
+            "t_opening_kills": rec.t_opening_kills,
+            "ct_opening_kills": rec.ct_opening_kills,
+            "t_opening_deaths": rec.t_opening_deaths,
+            "ct_opening_deaths": rec.ct_opening_deaths,
         }
         for rec in stats.values()
     ]

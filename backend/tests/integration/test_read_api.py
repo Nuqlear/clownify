@@ -351,11 +351,97 @@ async def test_player_profile_window_filters(seeded, client) -> None:
 
 
 @pytest.mark.asyncio
-async def test_player_profile_recent_highlights(seeded, client) -> None:
+async def test_player_profile_full_payload_shape(seeded, client) -> None:
+    """Every new top-level field is present and well-typed."""
+    resp = await client.get(f"/api/players/{FRIEND_A}")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    for required in (
+        "key_stats", "side_split", "personal_bests", "entry_trade_clutch",
+        "top_weapons", "hit_groups", "highlight_tally", "map_breakdown",
+        "top_highlights", "top_lowlights", "trend", "synergy",
+    ):
+        assert required in data, f"missing field {required}"
+
+    # personal_bests carries the canonical 10-row record list — exact set may
+    # evolve, but the keys we ship must be present so the UI can render them.
+    pb_keys = {row["key"] for row in data["personal_bests"]["rows"]}
+    assert {
+        "most_kills", "most_deaths", "highest_adr", "highest_rating",
+        "most_multi_kill_rounds", "most_clutches_won", "highest_util_damage",
+        "most_opening_kills", "longest_kill", "highest_damage_round",
+        "biggest_clutch",
+    } <= pb_keys
+
+
+@pytest.mark.asyncio
+async def test_player_profile_side_split_null_without_per_side_data(seeded, client) -> None:
+    """Seed match has no per-side counters → side_split is null, UI renders dashes."""
+    resp = await client.get(f"/api/players/{FRIEND_A}")
+    data = resp.json()
+    assert data["side_split"] is None
+
+
+@pytest.mark.asyncio
+async def test_player_profile_hit_groups_empty_without_damages(seeded, client) -> None:
+    """No damage rows seeded for FRIEND_A → hit_groups is []."""
+    resp = await client.get(f"/api/players/{FRIEND_A}")
+    data = resp.json()
+    assert data["hit_groups"] == []
+
+
+@pytest.mark.asyncio
+async def test_player_profile_biggest_clutch_falls_back_to_bucket(seeded, client) -> None:
+    """No clutch_1v2_won highlight in seed (only multi_3k + clutch_1v2_won
+    highlight type IS present), but personal-bests fallback still resolves —
+    the biggest_clutch row should be non-empty."""
+    resp = await client.get(f"/api/players/{FRIEND_A}")
+    data = resp.json()
+    rows_by_key = {r["key"]: r for r in data["personal_bests"]["rows"]}
+    biggest = rows_by_key["biggest_clutch"]
+    # Seeded HighlightCandidate has clutch_1v2_won with significance=70, so
+    # the highlight path resolves and the value_display reflects the bucket.
+    assert biggest["value_display"] != "—"
+    assert "1v2" in biggest["value_display"]
+
+
+@pytest.mark.asyncio
+async def test_player_profile_top_weapons_with_kill(seeded, client) -> None:
+    """FRIEND_A has one ak47 kill in seed; top_weapons should surface it."""
+    resp = await client.get(f"/api/players/{FRIEND_A}")
+    data = resp.json()
+    weapons = {w["weapon"]: w for w in data["top_weapons"]}
+    assert "ak47" in weapons
+    assert weapons["ak47"]["kills"] == 1
+    # 1 kill with headshot=True → 100% HS
+    assert weapons["ak47"]["hs_percent"] == pytest.approx(100.0)
+    # No damage rows seeded → avg_damage is null (renders as em-dash in UI)
+    assert weapons["ak47"]["avg_damage"] is None
+
+
+@pytest.mark.asyncio
+async def test_player_profile_highlight_tally_counts_and_ratio(seeded, client) -> None:
+    """Tally split: FRIEND_A has 1 multi_3k + 1 clutch_1v2_won (both positive),
+    zero lowlights → ratio is None."""
+    resp = await client.get(f"/api/players/{FRIEND_A}")
+    data = resp.json()
+    tally = data["highlight_tally"]
+    assert tally["positive_total"] == 2
+    assert tally["lowlight_total"] == 0
+    assert tally["polarity_ratio"] is None
+    types = {row["type"]: row["count"] for row in tally["positive"]}
+    assert types == {"multi_3k": 1, "clutch_1v2_won": 1}
+
+
+@pytest.mark.asyncio
+async def test_player_profile_top_highlights(seeded, client) -> None:
     """A's highlights show up; opponents and non-A friends don't."""
     resp = await client.get(f"/api/players/{FRIEND_A}")
     data = resp.json()
-    types = [h["type"] for h in data["recent_highlights"]]
+    # Top highlights and lowlights are split by polarity at the API.
+    types = [h["type"] for h in data["top_highlights"]]
+    types += [h["type"] for h in data["top_lowlights"]]
     assert "multi_3k" in types
     assert "clutch_1v2_won" in types
     # Bobo's "opening_kill" highlight should NOT appear on A's profile.

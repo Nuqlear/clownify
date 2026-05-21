@@ -19,6 +19,7 @@ import { WeaponIcon, TagIcon } from "./ui/WeaponIcon.jsx";
 import { Loading } from "./Loading.jsx";
 import { buildProjection, useMapData } from "../lib/mapProjection.js";
 import { aliasTag, displayName } from "../lib/format.js";
+import { teamTIsOnCtAt } from "../lib/teams.js";
 
 const CANVAS = 520;
 const TICKS_PER_SECOND = 64;
@@ -28,6 +29,9 @@ const KILL_MARKER_DURATION_TICKS = 320; // 5s
 const NADE_MARKER_DURATION_TICKS = 384; // 6s — smokes/molos linger anyway
 const BOMB_MARKER_DURATION_TICKS = 480; // 7.5s — bomb events are pivotal
 const PAD_TICKS = 128; // 2s lead-in/out
+// CS2 Premier round live duration (1:55) and post-plant bomb timer.
+const ROUND_LIVE_SECONDS = 115;
+const BOMB_TIMER_SECONDS = 40;
 
 const SIDE_COLORS = {
   T: "var(--orange-400)",
@@ -74,6 +78,7 @@ export function MatchReplay({
   const damages = data?.damages ?? [];
   const flashEvents = data?.flashes ?? [];
   const bombEvents = data?.bomb_events ?? [];
+  const roundInfos = data?.rounds ?? [];
   const stride = data?.stride ?? 8;
   const frameMs = (stride / TICKS_PER_SECOND) * 1000;
 
@@ -200,6 +205,14 @@ export function MatchReplay({
 
   const elapsedSec = (currentTick - frames[0].tick) / TICKS_PER_SECOND;
   const totalSec = (frames[frames.length - 1].tick - frames[0].tick) / TICKS_PER_SECOND;
+
+  // Pick the round the current frame sits in. Windows usually cover one
+  // round but PAD_TICKS can leak into the freeze-time of the next, so we
+  // also fall back to "closest round by start_tick" when no round contains
+  // the tick outright. Empty rounds list (pre-reparse matches) → null HUD.
+  const currentRound = pickCurrentRound(roundInfos, currentTick);
+  const liveScore = computeLiveScore(currentRound, currentTick);
+  const roundClock = computeRoundClock(currentRound, currentTick);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -386,6 +399,13 @@ export function MatchReplay({
                 );
               })}
           </svg>
+          {liveScore && (
+            <ScoreClockChip
+              roundNumber={currentRound.round_number}
+              score={liveScore}
+              clock={roundClock}
+            />
+          )}
           {!calibrated && (
             <div style={overlayChip}>auto-fit (no radar calibration)</div>
           )}
@@ -479,6 +499,130 @@ const overlayChip = {
   color: "var(--fg-3)",
   textTransform: "uppercase",
   letterSpacing: "0.08em",
+};
+
+function pickCurrentRound(rounds, tick) {
+  if (!rounds || rounds.length === 0) return null;
+  for (const r of rounds) {
+    const s = r.start_tick;
+    const e = r.end_tick;
+    if (s != null && e != null && tick >= s && tick <= e) return r;
+  }
+  // Fallback: closest round by start_tick. Replay PAD_TICKS can spill into
+  // the next round's freeze-time, but the surrounding context the user
+  // cares about is still the round the highlight belongs to.
+  let best = rounds[0];
+  let bestDist = Infinity;
+  for (const r of rounds) {
+    const anchor = r.start_tick ?? r.end_tick;
+    if (anchor == null) continue;
+    const d = Math.abs(tick - anchor);
+    if (d < bestDist) { bestDist = d; best = r; }
+  }
+  return best;
+}
+
+function computeLiveScore(round, tick) {
+  if (!round) return null;
+  let t = round.team_t_score_before;
+  let ct = round.team_ct_score_before;
+  // If the round has already ended at this tick, bump the team-identity
+  // total so the chip reflects the final scoreline of the round we just
+  // watched (kill clip ends with the round-winning kill → chip ticks over).
+  if (round.end_tick != null && tick >= round.end_tick && round.winner_side) {
+    const flipped = teamTIsOnCtAt(round.round_number);
+    const teamTWon = round.winner_side === (flipped ? "CT" : "T");
+    if (teamTWon) t += 1;
+    else ct += 1;
+  }
+  return { teamT: t, teamCt: ct };
+}
+
+function computeRoundClock(round, tick) {
+  if (!round || round.start_tick == null) return null;
+  // Pre-freeze-end: clock hasn't started.
+  if (tick < round.start_tick) {
+    return { seconds: ROUND_LIVE_SECONDS, mode: "live" };
+  }
+  // Round is over — clamp to 0:00 unless we're mid-defuse animation.
+  if (round.end_tick != null && tick > round.end_tick) {
+    return { seconds: 0, mode: round.bomb_plant_tick != null ? "bomb" : "live" };
+  }
+  if (round.bomb_plant_tick != null && tick >= round.bomb_plant_tick) {
+    const rem = BOMB_TIMER_SECONDS - (tick - round.bomb_plant_tick) / TICKS_PER_SECOND;
+    return { seconds: Math.max(0, rem), mode: "bomb" };
+  }
+  const rem = ROUND_LIVE_SECONDS - (tick - round.start_tick) / TICKS_PER_SECOND;
+  return { seconds: Math.max(0, rem), mode: "live" };
+}
+
+function formatClock(seconds) {
+  const total = Math.max(0, Math.ceil(seconds));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function ScoreClockChip({ roundNumber, score, clock }) {
+  const isBomb = clock?.mode === "bomb";
+  return (
+    <div style={scoreClockShell}>
+      <span style={{ ...scoreCell, color: "var(--orange-400)" }}>{score.teamT}</span>
+      <div style={scoreClockMid}>
+        <span style={scoreClockRound}>R{roundNumber}</span>
+        <span
+          style={{
+            ...scoreClockTime,
+            color: isBomb ? "var(--danger, #d4574e)" : "var(--fg-1)",
+          }}
+        >
+          {isBomb ? "💣 " : ""}{formatClock(clock?.seconds ?? 0)}
+        </span>
+      </div>
+      <span style={{ ...scoreCell, color: "var(--info)" }}>{score.teamCt}</span>
+    </div>
+  );
+}
+
+const scoreClockShell = {
+  position: "absolute",
+  top: 8,
+  left: "50%",
+  transform: "translateX(-50%)",
+  display: "flex",
+  alignItems: "center",
+  gap: 10,
+  padding: "4px 10px",
+  background: "rgba(20, 22, 28, 0.85)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius-sm, 6px)",
+  fontFamily: "var(--font-mono)",
+  fontVariantNumeric: "tabular-nums",
+  pointerEvents: "none",
+};
+const scoreCell = {
+  fontSize: 18,
+  fontWeight: 700,
+  minWidth: 18,
+  textAlign: "center",
+  paintOrder: "stroke",
+  textShadow: "0 0 4px rgba(0,0,0,0.7)",
+};
+const scoreClockMid = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  lineHeight: 1.1,
+};
+const scoreClockRound = {
+  fontSize: 9,
+  color: "var(--fg-3)",
+  textTransform: "uppercase",
+  letterSpacing: "0.08em",
+};
+const scoreClockTime = {
+  fontSize: 13,
+  fontWeight: 600,
 };
 
 function EventLog({ kills, bombEvents, damages, flashEvents, currentTick, startTick, playerMap, height }) {

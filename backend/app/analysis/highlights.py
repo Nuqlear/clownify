@@ -391,17 +391,26 @@ def _detect_clutches(
                 break
 
             type_ = f"clutch_1v{opponents}_won"
+            # tick_end is the round-end tick so the replay covers the whole
+            # clutch (the clutcher killing the remaining opponents). Falling
+            # back to the trigger tick keeps the row valid on older rounds
+            # without a recorded end_tick.
+            clutch_start_tick = int(k["tick"])
+            clutch_end_tick = (
+                int(round_meta.end_tick) if round_meta.end_tick is not None else clutch_start_tick
+            )
             out.append(
                 HighlightCandidateDetected(
                     type=type_,
                     polarity="positive",
                     player_steam_id=clutcher,
                     round_number=round_num,
-                    tick_start=int(k["tick"]),
-                    tick_end=int(k["tick"]),
+                    tick_start=clutch_start_tick,
+                    tick_end=clutch_end_tick,
                     description=f"1v{opponents} clutch won, round {round_num}",
                     base_score=BASE_SCORES[type_],
                     actor_side=clutcher_side,
+                    is_round_ender=True,
                 )
             )
             break
