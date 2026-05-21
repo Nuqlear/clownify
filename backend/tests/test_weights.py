@@ -95,21 +95,21 @@ def _r(n: int, side: str | None) -> RoundMeta:
 def test_team_losing_streak_three_consecutive_losses() -> None:
     rounds = [_r(1, "T"), _r(2, "T"), _r(3, "T"), _r(4, "CT")]
     # CT lost rounds 1-3, streak going into round 4 is 3.
-    assert team_losing_streak(rounds, "CT", up_to_round=4) == 3
+    assert team_losing_streak(rounds, Side.CT, up_to_round=4) == 3
 
 
 def test_team_losing_streak_broken_by_own_win() -> None:
     rounds = [_r(1, "T"), _r(2, "CT"), _r(3, "T"), _r(4, "T")]
     # CT won round 2, so the streak going into round 5 is just (3, 4) = 2.
-    assert team_losing_streak(rounds, "CT", up_to_round=5) == 2
+    assert team_losing_streak(rounds, Side.CT, up_to_round=5) == 2
 
 
 def test_team_losing_streak_broken_by_none_winner() -> None:
     rounds = [_r(1, "T"), _r(2, None), _r(3, "T")]
     # The None winner breaks the look-back chain.
-    assert team_losing_streak(rounds, "CT", up_to_round=4) == 1
+    assert team_losing_streak(rounds, Side.CT, up_to_round=4) == 1
 
 
 def test_team_losing_streak_round_one_is_zero() -> None:
     rounds = [_r(1, "T")]
-    assert team_losing_streak(rounds, "CT", up_to_round=1) == 0
+    assert team_losing_streak(rounds, Side.CT, up_to_round=1) == 0

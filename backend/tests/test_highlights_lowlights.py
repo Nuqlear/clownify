@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
 from app.analysis.highlights import detect_highlights
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
@@ -77,8 +78,8 @@ def _ticks(rows: list[dict[str, object]]) -> pl.DataFrame:
     )
 
 
-def _roster(team_t: list[int], team_ct: list[int]) -> dict[int, str]:
-    return {sid: "T" for sid in team_t} | {sid: "CT" for sid in team_ct}
+def _roster(team_t: list[int], team_ct: list[int]) -> dict[int, Side]:
+    return {sid: Side.T for sid in team_t} | {sid: Side.CT for sid in team_ct}
 
 
 # ---------------------------------------------------------------- team_kill

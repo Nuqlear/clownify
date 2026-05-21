@@ -61,6 +61,7 @@ from app.analysis.detectors.specialty import (
     SpecialtyKillsDetector,
 )
 from app.analysis.highlight_types import HighlightType
+from app.analysis.core.side import Side
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
 
@@ -103,7 +104,7 @@ def detect_highlights(
     parsed: ParsedDemo,
     *,
     rounds: list[RoundMeta],
-    rosters: dict[int, dict[int, str]],
+    rosters: dict[int, dict[int, Side]],
     friend_steam_ids: set[int],
 ) -> list:  # noqa: ANN201  — return type imported lazily by callers
     """Run every registered detector against the parsed demo."""

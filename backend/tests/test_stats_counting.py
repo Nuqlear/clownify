@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import adr, compute_counting_stats
 
@@ -172,11 +173,11 @@ def test_per_side_counters_across_halftime() -> None:
     )
 
     # Rosters reflect the halftime side flip. Player 1: T → CT. Player 2: CT → T.
-    rosters: dict[int, dict[int, str]] = {
-        1: {1: "T", 2: "CT"},
-        13: {1: "CT", 2: "T"},
+    rosters: dict[int, dict[int, Side]] = {
+        1: {1: Side.T, 2: Side.CT},
+        13: {1: Side.CT, 2: Side.T},
     }
-    round_winner_sides = {1: "T", 13: "T"}
+    round_winner_sides = {1: Side.T, 13: Side.T}
 
     stats = compute_counting_stats(
         parsed,

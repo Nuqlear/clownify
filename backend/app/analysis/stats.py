@@ -199,8 +199,8 @@ def compute_counting_stats(
     mvp_steam_ids_per_round: Mapping[int, int | None],
     opening_killer_per_round: Mapping[int, int | None],
     opening_victim_per_round: Mapping[int, int | None],
-    rosters: Mapping[int, Mapping[int, str]] | None = None,
-    round_winner_sides: Mapping[int, str | None] | None = None,
+    rosters: Mapping[int, Mapping[int, Side]] | None = None,
+    round_winner_sides: Mapping[int, Side | None] | None = None,
 ) -> dict[int, PlayerStats]:
     """Phase-A pass: K/D/A, ADR contributors, multi-kills, openings, MVP, specialty kills.
 

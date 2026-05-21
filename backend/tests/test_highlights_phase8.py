@@ -43,8 +43,8 @@ def _damages(rows: list[dict[str, object]]) -> pl.DataFrame:
     )
 
 
-def _roster(team_t: list[int], team_ct: list[int]) -> dict[int, str]:
-    return {sid: "T" for sid in team_t} | {sid: "CT" for sid in team_ct}
+def _roster(team_t: list[int], team_ct: list[int]) -> dict[int, Side]:
+    return {sid: Side.T for sid in team_t} | {sid: Side.CT for sid in team_ct}
 
 
 # ------------------------------------------------------------------ awp_collat

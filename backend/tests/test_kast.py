@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
 from app.analysis.kast import compute_kast
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
@@ -32,7 +33,7 @@ def test_kill_in_round_counts_as_kasted() -> None:
         )
     )
     stats: dict[int, PlayerStats] = {}
-    rosters = {1: {1: "T", 2: "CT", 3: "T", 4: "CT"}}
+    rosters = {1: {1: Side.T, 2: Side.CT, 3: Side.T, 4: Side.CT}}
     compute_kast(parsed, stats, rosters=rosters, trades=[])
 
     # 1 killed → K → KASTed.
@@ -53,7 +54,7 @@ def test_assist_counts_as_kasted() -> None:
         )
     )
     stats: dict[int, PlayerStats] = {}
-    rosters = {1: {1: "T", 2: "CT", 3: "T"}}
+    rosters = {1: {1: Side.T, 2: Side.CT, 3: Side.T}}
     compute_kast(parsed, stats, rosters=rosters, trades=[])
 
     assert stats[3].kast_rounds == 1  # Got an assist on player 2.
@@ -70,7 +71,7 @@ def test_traded_death_counts_as_kasted() -> None:
         )
     )
     stats: dict[int, PlayerStats] = {}
-    rosters = {1: {2: "T", 3: "T", 99: "CT"}}
+    rosters = {1: {2: Side.T, 3: Side.T, 99: Side.CT}}
     trades = [
         TradeEvent(
             round_num=1, victim=2, victim_death_tick=100, original_killer=99, trader=3, trade_tick=150
@@ -92,7 +93,7 @@ def test_multiple_rounds_accumulate() -> None:
         )
     )
     stats: dict[int, PlayerStats] = {}
-    rosters = {1: {1: "T", 2: "CT"}, 2: {1: "T", 3: "CT"}}
+    rosters = {1: {1: Side.T, 2: Side.CT}, 2: {1: Side.T, 3: Side.CT}}
     compute_kast(parsed, stats, rosters=rosters, trades=[])
 
     assert stats[1].kast_rounds == 2

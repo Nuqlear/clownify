@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 from app.analysis.utility import compute_utility
@@ -103,7 +104,7 @@ def test_flash_splits_enemies_vs_teammates_via_roster() -> None:
             ]
         )
     )
-    rosters = {1: {1: "T", 2: "T", 99: "CT"}}
+    rosters = {1: {1: Side.T, 2: Side.T, 99: Side.CT}}
     stats: dict[int, PlayerStats] = {}
     compute_utility(parsed, stats, rosters=rosters)
 

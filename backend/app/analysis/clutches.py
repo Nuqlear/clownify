@@ -18,7 +18,7 @@ from typing import Any
 from app.analysis._awpy import to_int
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
-from app.analysis.side import parse_side
+from app.analysis.core.side import Side, parse_side
 from app.analysis.stats import PlayerStats
 
 
@@ -27,7 +27,7 @@ def compute_clutches(
     stats: dict[int, PlayerStats],
     *,
     rounds: list[RoundMeta],
-    rosters: dict[int, dict[int, str]],
+    rosters: dict[int, dict[int, Side]],
 ) -> None:
     """Walk each round's kill sequence and credit 1vN attempts/wins."""
     if parsed.kills is None:

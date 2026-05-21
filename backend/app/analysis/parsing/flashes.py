@@ -18,6 +18,7 @@ from app.analysis.core.awpy import (
 )
 from app.analysis.core.pick import pick_col
 from app.analysis.core.values import GrenadeType
+from app.analysis.core.side import Side
 
 
 def finalise_player_blind(df: Any) -> Any:
@@ -53,7 +54,7 @@ _FLASH_ATTRIBUTION_WINDOW_TICKS = 3 * 64
 def enrich_flashes(
     flashes_df: Any,
     rounds_df: Any,
-    rosters: dict[int, dict[int, str]],
+    rosters: dict[int, dict[int, Side]],
     grenades_df: Any = None,
 ) -> Any:
     """Backfill ``round_num`` / ``is_teammate`` / ``entity_id`` on flashes.

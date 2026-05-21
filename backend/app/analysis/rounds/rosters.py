@@ -16,17 +16,17 @@ from collections import defaultdict
 from app.analysis.core.awpy import AwpyColumn, AwpyFrame
 from app.analysis.core.coerce import to_int
 from app.analysis.core.pick import pick_col
-from app.analysis.core.side import HALFTIME_AFTER_ROUND, parse_side
+from app.analysis.core.side import HALFTIME_AFTER_ROUND, Side, parse_side
 from app.analysis.parsing.parsed_demo import ParsedDemo
 
 
-def build_team_rosters(parsed: ParsedDemo) -> dict[int, dict[int, str]]:
-    """Return ``{round_number: {steam_id: "T" | "CT"}}`` from kills + damages.
+def build_team_rosters(parsed: ParsedDemo) -> dict[int, dict[int, Side]]:
+    """Return ``{round_number: {steam_id: Side}}`` from kills + damages.
 
     Sides flip at halftime, so the same SteamID can appear on opposite
     sides in different rounds — this is per-round, not match-wide.
     """
-    rosters: dict[int, dict[int, str]] = defaultdict(dict)
+    rosters: dict[int, dict[int, Side]] = defaultdict(dict)
 
     for df_name in (AwpyFrame.KILLS.value, AwpyFrame.DAMAGES.value):
         df = getattr(parsed, df_name, None)
@@ -44,9 +44,12 @@ def build_team_rosters(parsed: ParsedDemo) -> dict[int, dict[int, str]]:
                 side = parse_side(row.get(col_side))
                 if round_num is None or steam_id is None or side is None:
                     continue
-                rosters[round_num].setdefault(steam_id, side.value)
+                rosters[round_num].setdefault(steam_id, side)
 
-    return dict(rosters)
+    out = dict(rosters)
+    # Transitional invariant for the refactor; remove in commit 11.
+    assert all(isinstance(v, Side) for r in out.values() for v in r.values())
+    return out
 
 
 def starting_sides(parsed: ParsedDemo) -> dict[int, str]:

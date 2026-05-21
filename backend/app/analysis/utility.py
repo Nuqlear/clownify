@@ -17,6 +17,7 @@ from __future__ import annotations
 
 
 from app.analysis._awpy import pick_dmg_col, to_float, to_int
+from app.analysis.core.side import Side
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 
@@ -25,7 +26,7 @@ def compute_utility(
     parsed: ParsedDemo,
     stats: dict[int, PlayerStats],
     *,
-    rosters: dict[int, dict[int, str]],
+    rosters: dict[int, dict[int, Side]],
 ) -> None:
     _count_throws(parsed, stats)
     _count_util_damage(parsed, stats)
@@ -83,7 +84,7 @@ def _count_util_damage(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> Non
 def _count_flash_effects(
     parsed: ParsedDemo,
     stats: dict[int, PlayerStats],
-    rosters: dict[int, dict[int, str]],
+    rosters: dict[int, dict[int, Side]],
 ) -> None:
     if parsed.flashes is None:
         return

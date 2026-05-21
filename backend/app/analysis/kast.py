@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from app.analysis._awpy import to_int
+from app.analysis.core.side import Side
 from app.analysis.parser import ParsedDemo
 from app.analysis.stats import PlayerStats
 from app.analysis.trades import TradeEvent
@@ -30,7 +31,7 @@ def compute_kast(
     parsed: ParsedDemo,
     stats: dict[int, PlayerStats],
     *,
-    rosters: dict[int, dict[int, str]],
+    rosters: dict[int, dict[int, Side]],
     trades: list[TradeEvent],
 ) -> None:
     """Increment ``kast_rounds`` for every (round, player) that K/A/S/Ted."""

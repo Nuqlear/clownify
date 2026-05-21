@@ -20,6 +20,7 @@ feed can re-rank without re-detection.
 
 from __future__ import annotations
 
+from app.analysis.core.side import Side
 from app.analysis.round_meta import RoundMeta
 
 # Round numbers where pistol-buy economy applies (regulation + OT openers).
@@ -91,7 +92,7 @@ def play_weight(
 
 def team_losing_streak(
     rounds: list[RoundMeta],
-    team_side: str,
+    team_side: Side,
     up_to_round: int,
 ) -> int:
     """Length of the team's losing streak going INTO ``up_to_round``.
@@ -99,17 +100,13 @@ def team_losing_streak(
     Walks backwards from ``up_to_round - 1`` and counts consecutive rounds
     where ``winner_side`` was the *opponent* of ``team_side``. A None winner
     or a draw round breaks the streak.
-
-    ``team_side`` must be ``"T"`` or ``"CT"``.
     """
-    if team_side not in ("T", "CT"):
-        raise ValueError(f"team_side must be 'T' or 'CT', got {team_side!r}")
-    opponent = "CT" if team_side == "T" else "T"
+    opponent = team_side.opposite
     by_num = {r.round_number: r for r in rounds}
     streak = 0
     for n in range(up_to_round - 1, 0, -1):
         r = by_num.get(n)
-        if r is None or r.winner_side != opponent:
+        if r is None or r.winner_side is not opponent:
             break
         streak += 1
     return streak

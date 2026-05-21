@@ -60,6 +60,7 @@ from app.analysis.persistence import (
 )
 from app.analysis.round_meta import RoundMeta, compute_round_meta
 from app.analysis.stats import compute_counting_stats
+from app.analysis.core.side import parse_side
 from app.analysis.parser import enrich_flashes
 from app.analysis.team_rosters import build_team_rosters, starting_sides
 from app.analysis.weights import (
@@ -514,9 +515,10 @@ def _apply_context_weights(
             ct_score_before=round_meta.ct_score_before,
         )
         actor_streak_broken = False
-        if h.actor_side in ("T", "CT"):
+        actor_side = parse_side(h.actor_side)
+        if actor_side is not None:
             streak = team_losing_streak(
-                rounds, h.actor_side, up_to_round=round_meta.round_number
+                rounds, actor_side, up_to_round=round_meta.round_number
             )
             actor_streak_broken = streak >= STREAK_BREAKER_THRESHOLD
         p_w = play_weight(

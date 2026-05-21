@@ -110,7 +110,7 @@ class DetectionContext:
         *,
         parsed: ParsedDemo,
         rounds: list[RoundMeta],
-        rosters: dict[int, dict[int, str]],
+        rosters: dict[int, dict[int, Side]],
         friend_steam_ids: set[int],
     ) -> None:
         self.parsed = parsed
