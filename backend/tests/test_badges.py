@@ -210,6 +210,36 @@ def test_the_investor_skipped_when_economy_data_missing() -> None:
     assert not _earns(inp, BadgeType.THE_INVESTOR)
 
 
+# ------------------------------------------------------------------ MONEY_BURNER
+
+
+def test_money_burner_fires_for_high_buy_low_adr() -> None:
+    # 4000/round buy (from BASE) and 88 rounds × 50 dmg = 4400 → ADR 50.
+    inp = replace(BASE, total_damage_dealt=4400)
+    assert _earns(inp, BadgeType.MONEY_BURNER)
+
+
+def test_money_burner_skipped_for_low_buy() -> None:
+    # 2000/round buy is below the 3000 floor — that's The Investor territory.
+    inp = replace(
+        BASE,
+        equipment_value_spent=BASE.rounds_played * 2000,
+        total_damage_dealt=4400,
+    )
+    assert not _earns(inp, BadgeType.MONEY_BURNER)
+
+
+def test_money_burner_skipped_when_adr_above_threshold() -> None:
+    # 4000/round buy but ADR 80 (= 88 × 80 = 7040 dmg). They're converting.
+    inp = replace(BASE, total_damage_dealt=7040)
+    assert not _earns(inp, BadgeType.MONEY_BURNER)
+
+
+def test_money_burner_skipped_when_economy_data_missing() -> None:
+    inp = replace(BASE, equipment_value_spent=0, total_damage_dealt=4400)
+    assert not _earns(inp, BadgeType.MONEY_BURNER)
+
+
 # ------------------------------------------------------------------ eligibility
 
 
@@ -312,16 +342,16 @@ def test_psychic_skipped_below_rate() -> None:
     assert not _earns(inp, BadgeType.PSYCHIC)
 
 
-def test_uspicious_guy_fires_above_rate() -> None:
+def test_pistol_pete_fires_above_rate() -> None:
     # 4 matches × 2.5 = 10. Use 11 pistol kills = 2.75/match.
     inp = replace(BASE, total_pistol_round_kills=11)
-    assert _earns(inp, BadgeType.USPICIOUS_GUY)
+    assert _earns(inp, BadgeType.PISTOL_PETE)
 
 
-def test_uspicious_guy_skipped_below_rate() -> None:
+def test_pistol_pete_skipped_below_rate() -> None:
     # 9 pistol kills in 4 matches = 2.25/match, below 2.5.
     inp = replace(BASE, total_pistol_round_kills=9)
-    assert not _earns(inp, BadgeType.USPICIOUS_GUY)
+    assert not _earns(inp, BadgeType.PISTOL_PETE)
 
 
 def test_sniper_fires_for_high_awp_share() -> None:
@@ -364,16 +394,16 @@ def test_the_defuser_skipped_for_low_rate() -> None:
     assert not _earns(inp, BadgeType.THE_DEFUSER)
 
 
-def test_generous_fires_above_rate() -> None:
+def test_sugar_daddy_fires_above_rate() -> None:
     # 4 matches × 4.0 = 16 drops at threshold.
     inp = replace(BASE, total_weapons_dropped_to_teammates=16)
-    assert _earns(inp, BadgeType.GENEROUS)
+    assert _earns(inp, BadgeType.SUGAR_DADDY)
 
 
-def test_generous_skipped_below_rate() -> None:
+def test_sugar_daddy_skipped_below_rate() -> None:
     # 15 drops in 4 matches = 3.75/match, below 4.0/match.
     inp = replace(BASE, total_weapons_dropped_to_teammates=15)
-    assert not _earns(inp, BadgeType.GENEROUS)
+    assert not _earns(inp, BadgeType.SUGAR_DADDY)
 
 
 def test_no_kit_fires_for_low_purchase_rate() -> None:

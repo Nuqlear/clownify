@@ -68,10 +68,60 @@ class ParsedDemo:
     # Columns: tick, user_steamid, item.
     item_purchases: Any = None
     # demoparser2 ``item_pickup`` events filtered to non-throwables — source
-    # for the Generous badge (count of weapons dropped to teammates).
+    # for the Sugar Daddy badge (count of weapons dropped to teammates).
     # Columns: tick, user_steamid, item.
     item_pickups: Any = None
     header: dict[str, Any] = field(default_factory=dict)
+
+
+def read_match_type(path: str) -> str | None:
+    """Classify a downloaded demo as Premier / Competitive / Wingman.
+
+    Reads one tick of ``CCSPlayerController.m_iCompetitiveRankType`` via
+    demoparser2 — orders of magnitude cheaper than a full awpy parse, so
+    the parser-worker can run this before deciding whether to commit to
+    the heavy parse path. The rank-type integer is set per-player at the
+    queue level the match was played in:
+
+      11 → Premier (CS Rating)
+      12 → Competitive (skill groups 0–18)
+       7 → Wingman
+       other / missing → unknown
+
+    Returns one of ``"premier" / "competitive" / "wingman" / "unknown"``
+    or ``None`` if the demo file can't be parsed at all.
+    """
+    from demoparser2 import DemoParser
+
+    try:
+        parser = DemoParser(path)
+        # Tick 1024 is comfortably past warmup but well before any natural
+        # CS2 match ends. Players join the controller entity at match start;
+        # the rank-type field is set as soon as the match is reserved.
+        df = parser.parse_ticks(
+            ["CCSPlayerController.m_iCompetitiveRankType"],
+            ticks=[1024],
+        )
+    except BaseException as e:  # noqa: BLE001
+        # demoparser2 surfaces malformed/empty demos as ``pyo3_runtime.
+        # PanicException``, which subclasses BaseException rather than
+        # Exception — a bare ``except Exception`` would miss it. We do want
+        # to keep KeyboardInterrupt / SystemExit propagating.
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        return None
+    if df is None or df.empty:
+        return None
+    col = "CCSPlayerController.m_iCompetitiveRankType"
+    if col not in df.columns:
+        return None
+    values = df[col].dropna()
+    if values.empty:
+        return None
+    # All 10 players in a single match share the same rank_type; use mode
+    # to ride out any single-player oddities (e.g. private profile).
+    rank_type = int(values.mode().iloc[0])
+    return {11: "premier", 12: "competitive", 7: "wingman"}.get(rank_type, "unknown")
 
 
 def parse_demo(path: str) -> ParsedDemo:

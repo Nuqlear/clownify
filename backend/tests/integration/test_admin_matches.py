@@ -35,8 +35,8 @@ async def client_with_admin(clean_db) -> AsyncIterator[AsyncClient]:
 async def _insert_match(
     match_id: int,
     *,
-    download_status: str = "skipped",
-    analysis_status: str = "skipped",
+    download_status: str = "queued",
+    analysis_status: str = "pending",
     share_code: str | None = "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee",
     match_type: str | None = "premier",
     map_: str = "unknown",
@@ -67,17 +67,17 @@ async def test_list_matches_returns_seeded_row(client_with_admin: AsyncClient) -
     rows = body["items"]
     assert any(r["match_id"] == str(mid) for r in rows)
     row = next(r for r in rows if r["match_id"] == str(mid))
-    assert row["download_status"] == "skipped"
-    assert row["analysis_status"] == "skipped"
+    assert row["download_status"] == "queued"
+    assert row["analysis_status"] == "pending"
     assert row["share_code"] == "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee"
     assert row["match_type"] == "premier"
 
 
 @pytest.mark.asyncio
 async def test_list_matches_status_filter(client_with_admin: AsyncClient) -> None:
-    mid_skipped = TEST_MATCH_ID_BASE + 210
+    mid_queued = TEST_MATCH_ID_BASE + 210
     mid_complete = TEST_MATCH_ID_BASE + 211
-    await _insert_match(mid_skipped, download_status="skipped", analysis_status="skipped")
+    await _insert_match(mid_queued, download_status="queued", analysis_status="pending")
     await _insert_match(
         mid_complete,
         download_status="complete",
@@ -88,7 +88,36 @@ async def test_list_matches_status_filter(client_with_admin: AsyncClient) -> Non
     body = resp.json()
     ids = {r["match_id"] for r in body["items"]}
     assert str(mid_complete) in ids
-    assert str(mid_skipped) not in ids
+    assert str(mid_queued) not in ids
+
+
+@pytest.mark.asyncio
+async def test_list_matches_shows_every_row_with_no_filter(
+    client_with_admin: AsyncClient,
+) -> None:
+    """The admin endpoint applies no implicit filters — cancelled and queued
+    rows alike show up in the default list, and filter chips let the admin
+    narrow on demand."""
+    mid_cancelled = TEST_MATCH_ID_BASE + 215
+    mid_normal = TEST_MATCH_ID_BASE + 216
+    await _insert_match(
+        mid_cancelled,
+        download_status="cancelled",
+        analysis_status="cancelled",
+        match_type="competitive",
+    )
+    await _insert_match(mid_normal, download_status="queued", analysis_status="pending")
+
+    resp = await client_with_admin.get("/api/admin/matches")
+    assert resp.status_code == 200
+    ids = {r["match_id"] for r in resp.json()["items"]}
+    assert {str(mid_normal), str(mid_cancelled)}.issubset(ids)
+
+    # Explicit filter narrows.
+    resp = await client_with_admin.get("/api/admin/matches?download_status=cancelled")
+    ids = {r["match_id"] for r in resp.json()["items"]}
+    assert str(mid_cancelled) in ids
+    assert str(mid_normal) not in ids
 
 
 @pytest.mark.asyncio
@@ -105,16 +134,16 @@ async def test_list_matches_pagination(client_with_admin: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_parse_skipped_match_requests_download(client_with_admin: AsyncClient) -> None:
+async def test_parse_cancelled_match_requeues_download(client_with_admin: AsyncClient) -> None:
     mid = TEST_MATCH_ID_BASE + 220
-    await _insert_match(mid, download_status="skipped", analysis_status="skipped")
+    await _insert_match(mid, download_status="cancelled", analysis_status="cancelled")
     resp = await client_with_admin.post(f"/api/admin/matches/{mid}/parse")
     assert resp.status_code == 202
     assert resp.json()["status"] == "queued_for_download_then_parse"
     async with async_session_maker() as db:
         m = await db.get(Match, mid)
         assert m is not None
-        assert m.download_status == "requested"
+        assert m.download_status == "queued"
         assert m.analysis_status == "pending"
 
 
@@ -133,9 +162,11 @@ async def test_parse_complete_match_only_queues_reparse(client_with_admin: Async
 
 
 @pytest.mark.asyncio
-async def test_parse_rejects_skipped_with_no_share_code(client_with_admin: AsyncClient) -> None:
+async def test_parse_rejects_cancelled_with_no_share_code(client_with_admin: AsyncClient) -> None:
     mid = TEST_MATCH_ID_BASE + 240
-    await _insert_match(mid, download_status="skipped", analysis_status="skipped", share_code=None)
+    await _insert_match(
+        mid, download_status="cancelled", analysis_status="cancelled", share_code=None
+    )
     resp = await client_with_admin.post(f"/api/admin/matches/{mid}/parse")
     assert resp.status_code == 400
     assert "share_code" in resp.json()["detail"]

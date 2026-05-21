@@ -5,10 +5,15 @@ Two-step ingest per friend:
   1. Walk the friend's share-code chain via the Steam Web API
      (`web_api.iter_chain`). This is pure HTTP, no GC.
   2. For each newly discovered share code, ask gc-bridge for match info
-     (the demo URL, played_at, map, match type). Pure HTTP from our side.
+     (the demo URL, played_at, map type). Pure HTTP from our side.
 
-Then dedupe, download demos, and persist rows so the analysis worker
-(chunk 5) picks them up.
+Then dedupe and insert each row as ``download_status='queued',
+analysis_status='pending'``. Demos are downloaded and parsed
+asynchronously by parser-worker (which also handles the Premier-vs-
+Competitive refinement post-download).
+
+Wingman matches are dropped at the gc-bridge gate when
+``ingest_premier_only=True``: no DB row, no download, no parse.
 """
 
 from __future__ import annotations
@@ -28,12 +33,9 @@ from app.models.credentials import PlayerCredentials
 from app.models.match import Match
 from app.models.poll_log import PollLog
 from app.ingest import gc_bridge, web_api
-from app.ingest.downloader import DownloadError, download_demo
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
-
-MAX_DOWNLOAD_ATTEMPTS = 3
 
 
 async def poll_one_friend(
@@ -42,11 +44,12 @@ async def poll_one_friend(
     *,
     http_client: httpx.AsyncClient | None = None,
 ) -> int:
-    """Walk the chain for one friend, ingest any new Premier matches, log result.
+    """Walk the chain for one friend and queue every new match for download.
 
-    Returns the number of new matches successfully archived (download +
-    matches row create). Per-step errors are recorded into `poll_log` with
-    a descriptive message and do not abort the rest of the loop.
+    Returns the number of new rows inserted. Per-step errors are recorded
+    into ``poll_log`` and do not abort the rest of the loop. Wingman
+    matches (when ``ingest_premier_only=True``) are silently skipped at
+    the gc-bridge gate without producing a DB row.
     """
     creds = await db.get(PlayerCredentials, steam_id)
     if creds is None or not creds.is_active:
@@ -57,18 +60,10 @@ async def poll_one_friend(
     auth_code = decrypt(creds.auth_code_encrypted)
     last_share_code = decrypt(creds.latest_share_code_encrypted)
 
-    # First poll after onboarding: walk the historical chain and record
-    # every match as 'skipped' (no demo download). Admin can then trigger
-    # parse per-match via /api/admin/matches/{id}/parse. Steady-state polls
-    # (onboarding_walked=True) use 'pending' so matches auto-download.
-    initial_status = "pending" if creds.onboarding_walked else "skipped"
-
-    # Walk the chain and ingest each code as it comes back, rather than
-    # accumulating the whole chain first. This makes admin "poll now" feel
-    # instant on first onboard (rows appear within ~2s instead of waiting
-    # ~1.5s × N codes for the full Steam chain walk).
+    # Walk the chain and ingest each code as it comes back. Every match
+    # queues identically — downloads happen asynchronously in parser-worker,
+    # so onboarding (potentially 30+ codes) returns in seconds.
     new_count = 0
-    chain_completed = False
     try:
         async for share_code in web_api.iter_chain(
             steam_id=steam_id,
@@ -81,7 +76,6 @@ async def poll_one_friend(
                     db,
                     share_code=share_code,
                     http_client=http_client,
-                    initial_download_status=initial_status,
                 )
             except Exception as e:
                 # Transient ingest failure: leave the cursor at the previous
@@ -103,21 +97,11 @@ async def poll_one_friend(
             creds.latest_share_code_encrypted = encrypt(share_code)
             creds.codes_updated_at = datetime.now(timezone.utc)
             await db.commit()
-        else:
-            # The async-for ran to natural exhaustion (Steam returned n/a).
-            chain_completed = True
     except Exception as e:
         log.exception("chain walk failed for steam_id=%s", steam_id)
         db.add(PollLog(steam_id=steam_id, status="error", error_message=str(e)[:1000]))
         await db.commit()
         return new_count
-
-    # Flip the onboarding flag only when the chain naturally reached its end.
-    # If iter_chain stopped early (MAX_CHAIN_STEPS or transient ingest error),
-    # leave the flag false so the next tick resumes the historical walk.
-    if not creds.onboarding_walked and chain_completed:
-        creds.onboarding_walked = True
-        await db.commit()
 
     db.add(
         PollLog(
@@ -135,24 +119,23 @@ async def _ingest_one_share_code(
     *,
     share_code: str,
     http_client: httpx.AsyncClient | None = None,
-    initial_download_status: str = "pending",
 ) -> bool:
-    """Resolve one share code, record the match, and (if not skipped) download.
+    """Resolve one share code and insert a queued match row.
 
-    ``initial_download_status`` is 'pending' for steady-state polls (the
-    download runs inline) or 'skipped' for the onboarding walk (no demo
-    fetch — admin must trigger it later). Idempotent.
+    No download here — parser-worker drains the ``download_status='queued'``
+    queue asynchronously. Returns True if a new row was inserted, False if
+    it was a dupe or was rejected by the wingman gate.
     """
     info = await gc_bridge.get_match_info(share_code, http_client=http_client)
     if info is None:
         log.warning("gc-bridge could not resolve share_code=%s; skipping", share_code)
         return False
-    if get_settings().ingest_premier_only and not info.is_premier:
-        log.debug(
-            "skipping non-premier match share_code=%s match_type=%s",
-            share_code,
-            info.match_type,
-        )
+
+    # Wingman gate: if INGEST_PREMIER_ONLY is on, drop wingman matches at
+    # the gc-bridge level — they're cheaply detectable (bit 0x002 or ≤4
+    # active reservation slots) and we don't want even a tombstone row.
+    if get_settings().ingest_premier_only and info.match_type == "wingman":
+        log.debug("wingman match share_code=%s skipped at gc-bridge gate", share_code)
         return False
 
     played_at = (
@@ -161,20 +144,19 @@ async def _ingest_one_share_code(
         else datetime.now(timezone.utc)
     )
 
-    # Skipped matches don't get downloaded, so analysis is also implicitly
-    # skipped until an admin triggers a re-parse.
-    analysis_status = "skipped" if initial_download_status == "skipped" else "pending"
-
     insert_stmt = (
         pg_insert(Match)
         .values(
             steam_match_id=info.match_id,
             share_code=share_code,
             match_type=info.match_type,
+            # The GC doesn't include map_name for non-participant queries; the
+            # parser backfills `Match.map` from the demo header (see
+            # app/analysis/persistence.py). Use "unknown" as a placeholder.
             map=info.map or "unknown",
             played_at=played_at,
-            download_status=initial_download_status,
-            analysis_status=analysis_status,
+            download_status="queued",
+            analysis_status="pending",
         )
         .on_conflict_do_nothing(index_elements=[Match.steam_match_id])
         .returning(Match.steam_match_id)
@@ -184,55 +166,7 @@ async def _ingest_one_share_code(
         # Already present from a previous poll or another friend's chain.
         return False
     await db.commit()
-
-    if initial_download_status == "skipped":
-        return True
-
-    if not info.demo_url:
-        await _mark_failed(db, info.match_id, "gc-bridge returned no demo URL")
-        return False
-
-    match_row = await db.get(Match, info.match_id)
-    if match_row is None:
-        return False
-
-    last_err: str | None = None
-    for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
-        try:
-            await download_demo(
-                steam_match_id=info.match_id,
-                demo_url=info.demo_url,
-                http_client=http_client,
-            )
-            match_row.download_status = "complete"
-            match_row.downloaded_at = datetime.now(timezone.utc)
-            match_row.download_attempts = attempt
-            await db.commit()
-            return True
-        except DownloadError as e:
-            last_err = str(e)
-            log.warning(
-                "download attempt %s/%s failed for match=%s: %s",
-                attempt,
-                MAX_DOWNLOAD_ATTEMPTS,
-                info.match_id,
-                e,
-            )
-
-    match_row.download_status = "failed"
-    match_row.download_attempts = MAX_DOWNLOAD_ATTEMPTS
-    match_row.error_message = last_err
-    await db.commit()
-    return False
-
-
-async def _mark_failed(db: AsyncSession, match_id: int, reason: str) -> None:
-    row = await db.get(Match, match_id)
-    if row is None:
-        return
-    row.download_status = "failed"
-    row.error_message = reason
-    await db.commit()
+    return True
 
 
 DbSessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -259,4 +193,4 @@ async def poll_all_friends(
     return dict(results)
 
 
-__all__ = ["poll_one_friend", "poll_all_friends", "MAX_DOWNLOAD_ATTEMPTS"]
+__all__ = ["poll_one_friend", "poll_all_friends"]

@@ -21,7 +21,8 @@ async def test_get_match_info_happy_path() -> None:
                 "demo_url": "https://cdn.example.com/demo.dem.bz2",
                 "played_at_unix": 1716120000,
                 "map": "de_mirage",
-                "match_type": "premier",
+                # gc-bridge returns null for ranked-5v5; parser refines later
+                "match_type": None,
             },
         )
 
@@ -35,8 +36,7 @@ async def test_get_match_info_happy_path() -> None:
     assert info.demo_url == "https://cdn.example.com/demo.dem.bz2"
     assert info.played_at_unix == 1716120000
     assert info.map == "de_mirage"
-    assert info.match_type == "premier"
-    assert info.is_premier is True
+    assert info.match_type is None
 
 
 @pytest.mark.asyncio
@@ -64,7 +64,7 @@ async def test_get_match_info_raises_on_503() -> None:
 
 
 @pytest.mark.asyncio
-async def test_match_type_competitive_is_not_premier() -> None:
+async def test_match_type_wingman_is_passed_through() -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
@@ -74,7 +74,7 @@ async def test_match_type_competitive_is_not_premier() -> None:
                 "demo_url": None,
                 "played_at_unix": None,
                 "map": "de_inferno",
-                "match_type": "competitive",
+                "match_type": "wingman",
             },
         )
 
@@ -83,4 +83,4 @@ async def test_match_type_competitive_is_not_premier() -> None:
             "CSGO-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", http_client=client
         )
     assert info is not None
-    assert info.is_premier is False
+    assert info.match_type == "wingman"

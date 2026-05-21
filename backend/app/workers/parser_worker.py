@@ -1,16 +1,23 @@
 """Parser worker.
 
-Claims one ``matches.analysis_status='pending' AND download_status='complete'``
-row at a time via ``SELECT ... FOR UPDATE SKIP LOCKED``, runs the awpy parse
-in a worker thread, persists events + stats + (future) highlights, and
-marks the match complete. On failure, captures the error message and marks
-the match failed.
+Claims and processes one unit of post-ingest work per iteration:
 
-CPU-bound work runs via ``asyncio.to_thread`` so a parse never starves the
-worker's tiny event loop. The worker is single-concurrency on purpose
-(awpy is itself sync + CPU-heavy; running multiple parses in one process
-just thrashes); horizontal scaling is achieved by running multiple
-parser-worker container replicas instead.
+  • Job ``download`` — pulls a ``download_status='queued'`` row, re-resolves
+    the demo URL via gc-bridge, fetches the demo to S3, then flips to
+    ``download='complete' / analysis='pending'`` so the parse job picks it
+    up on the next iteration.
+  • Job ``parse`` — pulls a ``download='complete' AND analysis='pending'``
+    row, stages the demo from S3, reads ``m_iCompetitiveRankType`` to
+    classify the match, then either runs the full awpy parse (Premier, or
+    ``INGEST_PREMIER_ONLY=False``) or cancels and deletes the demo
+    (non-Premier with the filter on).
+
+The two job types share one ``SELECT ... FOR UPDATE SKIP LOCKED`` claim,
+so the three parser-worker replicas interleave downloads and parses
+naturally — there's no separate downloader pool. CPU-heavy work
+(``parse_demo``) runs in ``asyncio.to_thread`` to keep the event loop
+responsive for shutdown signals; downloads are IO-bound and run on the
+loop directly.
 """
 
 from __future__ import annotations
@@ -20,13 +27,15 @@ import logging
 import os
 import signal
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.settings import get_settings
-from app.storage import decompressed_key, s3_client
+from app.storage import decompressed_key, delete_demo, s3_client
 
 from dataclasses import replace as dataclass_replace
 
@@ -37,8 +46,8 @@ from app.analysis.economy import compute_economy
 from app.analysis.purchases import compute_purchases
 from app.analysis.highlights import HighlightCandidateDetected, detect_highlights
 from app.analysis.kast import compute_kast
-from app.analysis.parser import parse_demo
-from app.analysis.persistence import mark_complete, mark_failed, persist_match
+from app.analysis.parser import parse_demo, read_match_type
+from app.analysis.persistence import mark_cancelled, mark_complete, mark_failed, persist_match
 from app.analysis.round_meta import RoundMeta, compute_round_meta
 from app.analysis.stats import compute_counting_stats
 from app.analysis.parser import enrich_flashes
@@ -52,6 +61,8 @@ from app.analysis.weights import (
 from app.analysis.trades import compute_trades
 from app.analysis.utility import compute_utility
 from app.db import async_session_maker
+from app.ingest import gc_bridge
+from app.ingest.downloader import DownloadError, download_demo
 from app.models.match import Match
 from app.models.player import Player
 
@@ -60,63 +71,167 @@ log = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 10  # How often we poll when no work is queued.
 ZOMBIE_SWEEP_INTERVAL_SECONDS = 5 * 60  # 5 min between periodic zombie sweeps.
 STALE_RUNNING_THRESHOLD_MINUTES = 15
+STALE_DOWNLOADING_THRESHOLD_MINUTES = 15
+
+
+JobKind = Literal["download", "parse"]
+
+
+@dataclass
+class Claim:
+    """A row claimed by ``claim_work``. ``kind`` tells the loop which step to run."""
+
+    match_id: int
+    kind: JobKind
+    share_code: str | None  # needed by the download path (re-resolve via gc-bridge)
 
 
 async def sweep_stale_running(db: AsyncSession) -> int:
-    """Reset zombie 'running' matches back to 'pending'.
+    """Reset zombie ``running`` and ``downloading`` rows back to claimable states.
 
-    A match goes zombie when the worker that claimed it dies (restart, OOM,
-    SIGKILL) before flipping the status to 'complete' / 'failed'. The
-    ``SELECT ... FOR UPDATE SKIP LOCKED`` claim query won't touch 'running'
-    rows, so without this sweep the match is invisible to subsequent
-    workers and never re-parsed.
+    A worker can die mid-claim (restart, OOM, SIGKILL) leaving a row in a
+    transient state forever. ``SELECT ... FOR UPDATE SKIP LOCKED`` won't
+    touch those rows, so without this sweep they're invisible. We pair
+    each transient state with its prior state:
 
-    Returns the count of rows reset so the caller can log it. Tolerant of
-    rows with no ``analysis_started_at`` (legacy data pre-migration).
+      * ``analysis_status='running'`` → reset to ``'pending'``
+      * ``download_status='downloading'`` → reset to ``'queued'``
+
+    Rows are considered stale only if they've been in the transient state
+    longer than ``STALE_*_THRESHOLD_MINUTES``. Returns the total count
+    reset so the caller can log it.
     """
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALE_RUNNING_THRESHOLD_MINUTES)
-    stmt = (
+    now = datetime.now(timezone.utc)
+    parse_cutoff = now - timedelta(minutes=STALE_RUNNING_THRESHOLD_MINUTES)
+    download_cutoff = now - timedelta(minutes=STALE_DOWNLOADING_THRESHOLD_MINUTES)
+
+    # The downloading-state stale check uses ``downloaded_at`` as the
+    # liveness marker: it's set when a download finishes successfully, so
+    # a row stuck in 'downloading' with ``downloaded_at`` older than the
+    # cutoff (or NULL) is a zombie.
+    reset_parse = await db.execute(
         update(Match)
         .where(
             Match.analysis_status == "running",
-            (Match.analysis_started_at.is_(None)) | (Match.analysis_started_at < cutoff),
+            (Match.analysis_started_at.is_(None)) | (Match.analysis_started_at < parse_cutoff),
         )
         .values(analysis_status="pending", analysis_started_at=None)
     )
-    result = await db.execute(stmt)
-    await db.commit()
-    return result.rowcount or 0
-
-
-async def claim_one_match(db: AsyncSession) -> int | None:
-    """Atomically claim a single pending match.
-
-    Returns ``steam_match_id`` on success, or None when no rows are queued.
-
-    The row-level lock is held only for the brief window where we flip
-    ``analysis_status`` from ``pending`` to ``running``; we commit the
-    status change immediately so the actual parse runs outside any lock.
-    Other parser-worker replicas use ``SKIP LOCKED`` to grab a different
-    match in parallel.
-    """
-    stmt = (
-        select(Match)
+    reset_download = await db.execute(
+        update(Match)
         .where(
-            Match.analysis_status == "pending",
-            Match.download_status == "complete",
+            Match.download_status == "downloading",
+            (Match.downloaded_at.is_(None)) | (Match.downloaded_at < download_cutoff),
         )
-        .order_by(Match.played_at.asc())
-        .with_for_update(skip_locked=True)
-        .limit(1)
+        .values(download_status="queued")
     )
-    row = (await db.execute(stmt)).scalar_one_or_none()
-    if row is None:
-        return None
-
-    row.analysis_status = "running"
-    row.analysis_started_at = datetime.now(timezone.utc)
     await db.commit()
-    return row.steam_match_id
+    return (reset_parse.rowcount or 0) + (reset_download.rowcount or 0)
+
+
+async def claim_work(db: AsyncSession) -> Claim | None:
+    """Atomically claim one unit of work, returning the kind to run.
+
+    Prefers parse claims over download claims so completed-but-unparsed
+    rows don't pile up while downloads run. Returns ``None`` when neither
+    queue has work.
+    """
+    parse_row = (
+        await db.execute(
+            select(Match)
+            .where(
+                Match.analysis_status == "pending",
+                Match.download_status == "complete",
+            )
+            .order_by(Match.played_at.asc())
+            .with_for_update(skip_locked=True)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if parse_row is not None:
+        parse_row.analysis_status = "running"
+        parse_row.analysis_started_at = datetime.now(timezone.utc)
+        await db.commit()
+        return Claim(
+            match_id=parse_row.steam_match_id,
+            kind="parse",
+            share_code=parse_row.share_code,
+        )
+
+    download_row = (
+        await db.execute(
+            select(Match)
+            .where(Match.download_status == "queued")
+            .order_by(Match.played_at.asc())
+            .with_for_update(skip_locked=True)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if download_row is not None:
+        download_row.download_status = "downloading"
+        await db.commit()
+        return Claim(
+            match_id=download_row.steam_match_id,
+            kind="download",
+            share_code=download_row.share_code,
+        )
+
+    return None
+
+
+async def do_download(match_id: int, share_code: str | None) -> None:
+    """Resolve a fresh demo URL via gc-bridge and download to S3.
+
+    On success: flips the row to ``download='complete' / analysis='pending'``
+    so the next claim iteration picks it up for parsing.
+    On failure: marks ``download='failed'`` with the error message.
+    """
+    log.info("parser: download starting match=%s", match_id)
+    if not share_code:
+        await _mark_download_failed(match_id, "match row has no share_code")
+        return
+
+    try:
+        info = await gc_bridge.get_match_info(share_code)
+    except Exception as e:
+        await _mark_download_failed(match_id, f"gc-bridge: {e}")
+        return
+    if info is None or not info.demo_url:
+        await _mark_download_failed(match_id, "gc-bridge returned no demo URL")
+        return
+
+    try:
+        await download_demo(steam_match_id=match_id, demo_url=info.demo_url)
+    except DownloadError as e:
+        await _mark_download_failed(match_id, str(e))
+        return
+
+    async with async_session_maker() as db:
+        row = await db.get(Match, match_id)
+        if row is None:
+            return
+        row.download_status = "complete"
+        row.downloaded_at = datetime.now(timezone.utc)
+        row.error_message = None
+        # Brand-new queued rows are already 'pending', but admin re-downloads
+        # of previously cancelled/failed matches need the analysis side reset
+        # so parser-worker re-claims them on the next iteration.
+        row.analysis_status = "pending"
+        row.analysis_started_at = None
+        row.analysis_completed_at = None
+        await db.commit()
+    log.info("parser: download complete match=%s", match_id)
+
+
+async def _mark_download_failed(match_id: int, reason: str) -> None:
+    async with async_session_maker() as db:
+        row = await db.get(Match, match_id)
+        if row is None:
+            return
+        row.download_status = "failed"
+        row.error_message = reason[:1024]
+        await db.commit()
+    log.warning("parser: download failed match=%s: %s", match_id, reason)
 
 
 async def _stage_demo(match_id: int) -> str:
@@ -145,6 +260,53 @@ async def process_match(match_id: int) -> None:
         async with async_session_maker() as db:
             await mark_failed(db, match_id, f"fetch failed: {e}")
         return
+
+    # Cheap pre-parse: read CCSPlayerController.m_iCompetitiveRankType from
+    # one tick. If INGEST_PREMIER_ONLY is on and the read SUCCEEDED with a
+    # non-Premier value, short-circuit before paying for the full awpy parse.
+    # If the read returned None (e.g. truncated demo), fall through to the
+    # full parse so the real error surfaces as analysis_status='failed'
+    # rather than a silent cancellation.
+    try:
+        match_type = await asyncio.to_thread(read_match_type, demo_path)
+    except Exception:
+        log.exception("parser: rank-type check raised for match=%s", match_id)
+        match_type = None
+
+    settings = get_settings()
+    if (
+        settings.ingest_premier_only
+        and match_type is not None
+        and match_type != "premier"
+    ):
+        log.info(
+            "parser: match=%s rejected by INGEST_PREMIER_ONLY (match_type=%s); "
+            "cancelling and deleting demo",
+            match_id,
+            match_type,
+        )
+        if demo_path is not None:
+            try:
+                os.unlink(demo_path)
+            except OSError:
+                pass
+        try:
+            await delete_demo(match_id)
+        except Exception:
+            log.exception("parser: S3 demo delete failed for match=%s", match_id)
+        async with async_session_maker() as db:
+            await mark_cancelled(db, match_id, match_type=match_type)
+        return
+
+    # Premier (or premier filter off): record the refined match_type before
+    # committing to the full parse. If the parse later crashes, the row
+    # still carries the truthful match_type for debugging.
+    if match_type is not None:
+        async with async_session_maker() as db:
+            row = await db.get(Match, match_id)
+            if row is not None:
+                row.match_type = match_type
+                await db.commit()
 
     try:
         # awpy is sync; offload to a thread so the event loop can still
@@ -299,48 +461,59 @@ async def main() -> None:
 
     log.info("parser-worker starting (poll interval %ds)", POLL_INTERVAL_SECONDS)
 
-    # Startup sweep: reset any 'running' rows from previous workers that
-    # died before completing. Without this, a `docker compose restart` (or
-    # OOM, host reboot) leaves the in-progress match stuck forever — the
-    # claim query only sees 'pending' rows.
+    # Startup sweep: reset any transient-state rows from workers that died
+    # before completing. Without this, a `docker compose restart` (or OOM,
+    # host reboot) leaves in-progress matches stuck forever — the claim
+    # queries skip rows in transient states.
     try:
         async with async_session_maker() as db:
             reset = await sweep_stale_running(db)
             if reset:
-                log.warning("parser-worker: reset %d zombie 'running' match(es) on startup", reset)
+                log.warning("parser-worker: reset %d zombie row(s) on startup", reset)
     except Exception:
         log.exception("parser-worker: startup zombie sweep raised")
 
     last_sweep = asyncio.get_event_loop().time()
     while not stop_event.is_set():
-        # Periodic zombie sweep — catches matches stuck in 'running' by a
-        # still-alive worker (e.g. awpy hung on a corrupt demo) AND zombies
-        # from a sibling replica that died.
+        # Periodic zombie sweep — catches stuck transient-state rows from
+        # still-alive workers (hung on a corrupt demo) and sibling-replica
+        # crashes.
         now = asyncio.get_event_loop().time()
         if now - last_sweep >= ZOMBIE_SWEEP_INTERVAL_SECONDS:
             try:
                 async with async_session_maker() as db:
                     reset = await sweep_stale_running(db)
                     if reset:
-                        log.warning("parser-worker: reset %d zombie 'running' match(es)", reset)
+                        log.warning("parser-worker: reset %d zombie row(s)", reset)
             except Exception:
                 log.exception("parser-worker: periodic zombie sweep raised")
             last_sweep = now
 
-        match_id: int | None = None
+        claim: Claim | None = None
         try:
             async with async_session_maker() as db:
-                match_id = await claim_one_match(db)
+                claim = await claim_work(db)
         except Exception:
             log.exception("parser-worker: claim raised; sleeping before retry")
             await _sleep_or_stop(stop_event, POLL_INTERVAL_SECONDS)
             continue
 
-        if match_id is None:
+        if claim is None:
             await _sleep_or_stop(stop_event, POLL_INTERVAL_SECONDS)
             continue
 
-        await process_match(match_id)
+        try:
+            if claim.kind == "download":
+                await do_download(claim.match_id, claim.share_code)
+            else:
+                await process_match(claim.match_id)
+        except Exception:
+            # Both ``do_download`` and ``process_match`` already handle their
+            # own DB writes on failure paths; this catches programming
+            # errors that escape both. Don't leave the loop wedged.
+            log.exception(
+                "parser-worker: %s job for match=%s raised", claim.kind, claim.match_id
+            )
 
     log.info("parser-worker exiting")
 

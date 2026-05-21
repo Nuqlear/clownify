@@ -31,11 +31,10 @@ class MatchInfo:
     demo_url: str | None
     played_at_unix: int | None
     map: str | None
-    match_type: str | None  # "premier" | "competitive" | "wingman" | "unknown"
-
-    @property
-    def is_premier(self) -> bool:
-        return self.match_type == "premier"
+    # gc-bridge values: "wingman" | "unknown" | None (ranked 5v5). The parser
+    # refines None → "premier" / "competitive" by reading the demo's
+    # CCSPlayerController.m_iCompetitiveRankType after download.
+    match_type: str | None
 
 
 async def get_match_info(

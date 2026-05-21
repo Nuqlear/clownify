@@ -1,11 +1,9 @@
 """Ingest worker entry point.
 
-Polls each registered friend's Premier match history via the Steam Web API,
-resolves demo URLs through the gc-bridge sidecar, downloads and decompresses
-demos, and writes `matches` rows in the `pending` analysis state.
-
-Runs as its own process so it never competes with HTTP traffic served by the
-api service.
+Walks each registered friend's match-share-code chain via the Steam Web
+API, asks gc-bridge to resolve each new code into demo metadata, and
+inserts a queued ``matches`` row. Downloads + parsing are owned by
+parser-worker — this service never touches Valve's CDN or S3.
 
 Run as:
     python -m app.workers.ingest_worker
@@ -19,7 +17,6 @@ import asyncio
 import logging
 import signal
 
-from app.ingest.download_queue import run_download_queue_loop
 from app.ingest.loop import run_poll_loop
 from app.ingest.wake import listen_for_wake
 from app.settings import get_settings
@@ -46,15 +43,13 @@ async def main() -> None:
         loop.add_signal_handler(sig, stop_event.set)
 
     log.info("ingest-worker starting; gc-bridge at %s", settings.gc_bridge_url)
-    # Three concurrent tasks:
+    # Two concurrent tasks:
     #  • Steady-state chain walk on a timer.
-    #  • Admin-triggered demo download queue (poll-based, 10s cadence).
     #  • Wake listener (Postgres LISTEN/NOTIFY) so the admin "poll now"
     #    button skips the configured interval.
     wake_event = asyncio.Event()
     await asyncio.gather(
         run_poll_loop(stop_event=stop_event, wake_event=wake_event),
-        run_download_queue_loop(stop_event=stop_event),
         listen_for_wake(wake_event, stop_event),
     )
     log.info("ingest-worker exiting")

@@ -33,9 +33,8 @@ class PlayerCredentials(Base):
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     codes_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
-    # False until the ingest-worker has walked the historical chain on the
-    # friend's first poll. While False, the walk inserts rows with
-    # download_status='skipped' (admin must manually trigger backfill).
-    # Once True, steady-state polls insert rows as 'pending' so they
-    # auto-download.
+    # Legacy column from the previous "onboarding inserts as skipped, steady
+    # state inserts as pending" flow. The resolver no longer reads or writes
+    # this — every match queues identically. Kept on the model to avoid an
+    # unnecessary migration; defaults to False forever.
     onboarding_walked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

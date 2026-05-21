@@ -36,19 +36,20 @@ class BadgeType(StrEnum):
     ENTRY_FRAGGER = "entry_fragger"
     CLUTCH_MINISTER = "clutch_minister"
     PSYCHIC = "psychic"
-    USPICIOUS_GUY = "uspicious_guy"
+    PISTOL_PETE = "pistol_pete"
     # Positive — v2 (per-weapon kill aggregation)
     SNIPER = "sniper"
     SHOTGUN_GOBLIN = "shotgun_goblin"
     # Positive — v2 (new data)
     THE_DEFUSER = "the_defuser"
-    GENEROUS = "generous"
+    SUGAR_DADDY = "sugar_daddy"
     # Lowlight — v1
     PACIFIST = "pacifist"
     NO_NADES = "no_nades"
     THE_RENEGADE = "the_renegade"
     THE_CLOWN = "the_clown"
     THE_INVESTOR = "the_investor"
+    MONEY_BURNER = "money_burner"
     # Lowlight — v2 (new data)
     NO_KIT = "no_kit"
     # Neutral — v2 (new data)
@@ -125,6 +126,11 @@ META: dict[BadgeType, BadgeMeta] = {
         "Perma-saves more than they buy.",
         "lowlight",
     ),
+    BadgeType.MONEY_BURNER: BadgeMeta(
+        BadgeType.MONEY_BURNER, "Money Burner",
+        "Spends big every round and has little to show for it.",
+        "lowlight",
+    ),
     # --- v2 Positive: existing-data quick wins ---
     BadgeType.DAMAGE_DEALER: BadgeMeta(
         BadgeType.DAMAGE_DEALER, "Damage Dealer",
@@ -146,8 +152,8 @@ META: dict[BadgeType, BadgeMeta] = {
         "Reads through smokes — frequent through-smoke kills.",
         "positive",
     ),
-    BadgeType.USPICIOUS_GUY: BadgeMeta(
-        BadgeType.USPICIOUS_GUY, "USPicious Guy",
+    BadgeType.PISTOL_PETE: BadgeMeta(
+        BadgeType.PISTOL_PETE, "Pistol Pete",
         "Crushes pistol rounds.",
         "positive",
     ),
@@ -168,8 +174,8 @@ META: dict[BadgeType, BadgeMeta] = {
         "Often the one defusing when CTs save the round.",
         "positive",
     ),
-    BadgeType.GENEROUS: BadgeMeta(
-        BadgeType.GENEROUS, "Generous",
+    BadgeType.SUGAR_DADDY: BadgeMeta(
+        BadgeType.SUGAR_DADDY, "Sugar Daddy",
         "Drops weapons for teammates more than most.",
         "positive",
     ),
@@ -339,6 +345,17 @@ def _qualifies(badge: BadgeType, inp: BadgeInput) -> bool:
         # corpus grows toward balanced matches.
         return (inp.equipment_value_spent / inp.rounds_played) <= 700
 
+    if badge is BadgeType.MONEY_BURNER:
+        # Opposite end of the economy axis from The Investor: spends like a
+        # full-buyer (avg ≥ $3000/round) but converts at sub-Damage-Dealer
+        # ADR (≤ 60). Requires both signals to avoid firing on perma-ecos
+        # who happen to land few hits.
+        if inp.rounds_played <= 0 or inp.equipment_value_spent <= 0:
+            return False
+        avg_buy = inp.equipment_value_spent / inp.rounds_played
+        adr = inp.total_damage_dealt / inp.rounds_played
+        return avg_buy >= 3000 and adr <= 60
+
     # --- v2 quick wins (existing data) ---
 
     if badge is BadgeType.DAMAGE_DEALER:
@@ -364,7 +381,7 @@ def _qualifies(badge: BadgeType, inp: BadgeInput) -> bool:
         # output, not just one lucky pre-fire.
         return (inp.total_smoke_kills / m) >= 1.2
 
-    if badge is BadgeType.USPICIOUS_GUY:
+    if badge is BadgeType.PISTOL_PETE:
         return (inp.total_pistol_round_kills / m) >= 2.5
 
     # --- v2 per-weapon ---
@@ -386,7 +403,7 @@ def _qualifies(badge: BadgeType, inp: BadgeInput) -> bool:
             return False
         return (inp.total_defuses / inp.ct_rounds_with_defuse) >= 0.20
 
-    if badge is BadgeType.GENEROUS:
+    if badge is BadgeType.SUGAR_DADDY:
         # Per-match rate. drops.py uses per-round owner tracking +
         # single-credit-per-purchase-chain. Even so, weapon pickups after
         # the original buyer dies inflate counts a bit. Empirically the

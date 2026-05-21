@@ -111,7 +111,7 @@ class PlayerStats:
     # the Ancient One badge (high alive-time players).
     seconds_alive: int = 0
     # Count of weapon-drop events where the picker-up was a teammate. Source
-    # for the Generous badge.
+    # for the Sugar Daddy badge.
     weapons_dropped_to_teammates: int = 0
     # Count of item_purchase events with item == "item_defuser". Source for
     # the No Kit badge (low purchase rate on CT).

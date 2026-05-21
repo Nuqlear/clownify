@@ -9,18 +9,20 @@ import { useEffect, useRef, useState } from "react";
 import { FilterPill } from "./ui/SectionHeader.jsx";
 import { DateField } from "./ui/DateField.jsx";
 
-export function DateRangePicker({ value, onChange }) {
-  const [mode, setMode] = useState(() => detectMode(value));
+const DEFAULT_PRESETS = ["all", "30d", "7d", "custom"];
+
+export function DateRangePicker({ value, onChange, presets = DEFAULT_PRESETS }) {
+  const [mode, setMode] = useState(() => detectMode(value, presets));
   const [customOpen, setCustomOpen] = useState(false);
   const [customSince, setCustomSince] = useState(() => isoToInput(value.since));
   const [customUntil, setCustomUntil] = useState(() => isoToInput(value.until));
   const rootRef = useRef(null);
 
   useEffect(() => {
-    setMode(detectMode(value));
+    setMode(detectMode(value, presets));
     setCustomSince(isoToInput(value.since));
     setCustomUntil(isoToInput(value.until));
-  }, [value.since, value.until]);
+  }, [value.since, value.until, presets]);
 
   // Click outside closes the custom popover (but not the calendar inside it —
   // DateField has its own outside-click handler).
@@ -59,12 +61,20 @@ export function DateRangePicker({ value, onChange }) {
   return (
     <div ref={rootRef} style={{ position: "relative", display: "inline-block" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-        <FilterPill active={mode === "all"} onClick={() => pick("all")}>all time</FilterPill>
-        <FilterPill active={mode === "30d"} onClick={() => pick("30d")}>30 days</FilterPill>
-        <FilterPill active={mode === "7d"} onClick={() => pick("7d")}>7 days</FilterPill>
-        <FilterPill active={mode === "custom"} onClick={() => pick("custom")}>
-          {mode === "custom" ? formatRangeLabel(value) : "custom"}
-        </FilterPill>
+        {presets.includes("all") && (
+          <FilterPill active={mode === "all"} onClick={() => pick("all")}>all time</FilterPill>
+        )}
+        {presets.includes("30d") && (
+          <FilterPill active={mode === "30d"} onClick={() => pick("30d")}>30 days</FilterPill>
+        )}
+        {presets.includes("7d") && (
+          <FilterPill active={mode === "7d"} onClick={() => pick("7d")}>7 days</FilterPill>
+        )}
+        {presets.includes("custom") && (
+          <FilterPill active={mode === "custom"} onClick={() => pick("custom")}>
+            {mode === "custom" ? formatRangeLabel(value) : "custom"}
+          </FilterPill>
+        )}
       </div>
 
       {mode === "custom" && customOpen && (
@@ -192,12 +202,12 @@ function daysAgoIso(d) {
   return new Date(Date.now() - d * 24 * 3600 * 1000).toISOString();
 }
 
-function detectMode({ since, until }) {
+function detectMode({ since, until }, presets = DEFAULT_PRESETS) {
   if (!since && !until) return "all";
   if (since && !until) {
     const ageDays = (Date.now() - new Date(since).getTime()) / (24 * 3600 * 1000);
-    if (Math.abs(ageDays - 30) < 1) return "30d";
-    if (Math.abs(ageDays - 7) < 1) return "7d";
+    if (presets.includes("30d") && Math.abs(ageDays - 30) < 1) return "30d";
+    if (presets.includes("7d") && Math.abs(ageDays - 7) < 1) return "7d";
   }
   return "custom";
 }

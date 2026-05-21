@@ -197,6 +197,35 @@ patching as Valve evolves the protocol. All GC concerns live in
 `gc-bridge/src/gc-client.js`. If `match-info` returns wrong fields,
 look there first.
 
+**Premier vs Competitive can only be told from the demo.** The GC's
+`reservation.game_type` bitfield uses `0x008` for *all* ranked 5v5
+matches; `reservation.rankings[]` comes back empty for matches the bot
+wasn't a participant in. So gc-bridge returns `match_type=null` for
+ranked 5v5 and `"wingman"` only when bit `0x002` is set. The parser
+refines `match_type` to `"premier" / "competitive"` by reading
+`CCSPlayerController.m_iCompetitiveRankType` from one tick (`11`=Premier,
+`12`=Competitive, `7`=Wingman); see `app.analysis.parser.read_match_type`.
+If `INGEST_PREMIER_ONLY=True`, non-Premier matches end up as
+`download_status='cancelled' / analysis_status='cancelled'` with the demo
+deleted from S3.
+
+**Match lifecycle.** `ingest-worker` chain-walks Steam Web API and
+inserts each new match as `download_status='queued' / analysis_status=
+'pending'`. It never touches Valve's CDN or S3. `parser-worker` owns
+everything downstream via a single claim loop with two job kinds:
+
+  * `download` — picks up `download='queued'`, re-resolves the demo URL
+    via gc-bridge, fetches to S3, flips to `download='complete' /
+    analysis='pending'`.
+  * `parse` — picks up `download='complete' AND analysis='pending'`,
+    stages the demo, reads `m_iCompetitiveRankType` (one tick), then
+    either runs the full awpy parse or cancels and deletes the demo.
+
+The two job types share one `FOR UPDATE SKIP LOCKED` claim path so the
+three parser-worker replicas interleave downloads and parses naturally.
+`cancelled` is the explicit terminal state for "rejected by
+`INGEST_PREMIER_ONLY`"; `skipped` no longer exists.
+
 ### awpy schema drift
 
 awpy's per-event DataFrame attribute (`demo.kills`, `demo.footsteps`)

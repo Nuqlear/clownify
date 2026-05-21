@@ -163,25 +163,29 @@ export function extractMatchInfo(match, shareCode) {
 
   // game_type is a CS2 gametype bitfield set by the matchmaking server. The
   // GC populates `reservation.game_type` only on the final roundstats entry
-  // (the match-summary one) — round 0's reservation has it null. Bits:
-  //   0x002 = Wingman, 0x008 = Competitive, 0x200 = Premier-ranked.
-  // Premier matches set 0x208 (= 520).
+  // (round 0's reservation has it null).
+  //   0x002 = Wingman (2v2)
+  //   0x008 = ranked 5v5 (the same bit for both Premier and standard
+  //           Competitive — `rankings[]` would tell them apart but Valve
+  //           returns it empty for matches the bot wasn't a participant in).
+  //
+  // We can honestly classify wingman vs ranked-5v5 vs neither. Premier vs
+  // Competitive is impossible from gc-bridge alone; the parser reads
+  // `CCSPlayerController.m_iCompetitiveRankType` from the demo and refines
+  // the label later. Return null for ranked-5v5 here so the UI shows "—"
+  // during the queued/downloading window rather than a transient label.
   const gameType =
     lastRoundStats?.reservation?.game_type ?? firstRoundStats?.reservation?.game_type ?? null;
 
   let matchType = "unknown";
   if (gameType != null) {
-    if (gameType & 0x200) matchType = "premier";
-    else if (gameType & 0x002) matchType = "wingman";
-    else if (gameType & 0x008) matchType = "competitive";
+    if (gameType & 0x002) matchType = "wingman";
+    else if (gameType & 0x008) matchType = null;
   } else {
-    // Fallback for matches where game_type is missing entirely (old demos?).
-    // Uses cs-demo-downloader's heuristic: ≤4 active reservation slots →
-    // wingman, b_switched_teams on round 0 → premier, else competitive.
+    // Fallback for matches where game_type is missing entirely.
     const playerCount = firstRoundStats?.reservation?.account_ids?.filter((id) => id !== 0)?.length;
     if (playerCount && playerCount <= 4) matchType = "wingman";
-    else if (firstRoundStats?.b_switched_teams) matchType = "premier";
-    else if (firstRoundStats != null) matchType = "competitive";
+    else if (firstRoundStats != null) matchType = null;
   }
 
   return {

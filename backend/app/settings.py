@@ -84,10 +84,14 @@ class Settings(BaseSettings):
     # development without a throwaway Steam account.
     ingest_enabled: bool = True
 
-    # If True (default), the chain walk only ingests matches reported as
-    # Premier by gc-bridge. Set False to also ingest competitive/wingman/
-    # unknown matches — useful for development against accounts that
-    # haven't played Premier recently.
+    # If True, the pipeline keeps only Premier matches. Wingman is dropped
+    # at the gc-bridge gate (no DB row). Standard Competitive is detected
+    # post-download in parser-worker (via CCSPlayerController.
+    # m_iCompetitiveRankType in the demo) and rejected as
+    # download_status='cancelled' / analysis_status='cancelled' with the
+    # demo deleted from S3. The GC cannot distinguish Premier from
+    # Competitive for non-participant matches, so this check has to happen
+    # after download — no pre-download signal exists.
     ingest_premier_only: bool = True
 
     @property

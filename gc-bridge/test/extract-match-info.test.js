@@ -11,7 +11,11 @@ const tenPlayerReservation = { account_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] };
 const fourPlayerReservation = { account_ids: [1, 2, 3, 4, 0, 0, 0, 0, 0, 0] };
 
 describe("extractMatchInfo", () => {
-  test("premier match — reservation.game_type=520 on last roundstats", () => {
+  test("ranked 5v5 — reservation.game_type=520 → match_type null (parser refines)", () => {
+    // 520 = 0x208 = 0x008 (ranked 5v5 base bit) | 0x200 (a map-pool bit, not
+    // a Premier marker). Both standard Competitive and Premier surface this
+    // shape; the parser reads CCSPlayerController.m_iCompetitiveRankType
+    // from the demo to refine match_type later.
     const out = extractMatchInfo(
       {
         matchid: 12345,
@@ -28,7 +32,7 @@ describe("extractMatchInfo", () => {
     );
     assert.equal(out.match_id, "12345");
     assert.equal(out.share_code, "CSGO-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE");
-    assert.equal(out.match_type, "premier");
+    assert.equal(out.match_type, null);
     assert.equal(out.map, "de_anubis");
     assert.equal(out.demo_url, "https://example.com/match.dem.bz2");
     assert.equal(out.played_at_unix, 1700000000);
@@ -48,7 +52,7 @@ describe("extractMatchInfo", () => {
     assert.equal(out.match_type, "wingman");
   });
 
-  test("competitive match — reservation.game_type=8", () => {
+  test("ranked 5v5 — reservation.game_type=8 → match_type null", () => {
     const out = extractMatchInfo(
       {
         matchid: 3,
@@ -59,7 +63,7 @@ describe("extractMatchInfo", () => {
       },
       "X",
     );
-    assert.equal(out.match_type, "competitive");
+    assert.equal(out.match_type, null);
   });
 
   test("fallback — no game_type, ≤4 players → wingman", () => {
@@ -76,21 +80,7 @@ describe("extractMatchInfo", () => {
     assert.equal(out.match_type, "wingman");
   });
 
-  test("fallback — no game_type, b_switched_teams=true → premier", () => {
-    const out = extractMatchInfo(
-      {
-        matchid: 22,
-        roundstatsall: [
-          { map: "de_mirage", b_switched_teams: true, reservation: tenPlayerReservation },
-          {},
-        ],
-      },
-      "X",
-    );
-    assert.equal(out.match_type, "premier");
-  });
-
-  test("fallback — no game_type, no switch → competitive", () => {
+  test("fallback — no game_type, 10 players → match_type null", () => {
     const out = extractMatchInfo(
       {
         matchid: 23,
@@ -101,7 +91,7 @@ describe("extractMatchInfo", () => {
       },
       "X",
     );
-    assert.equal(out.match_type, "competitive");
+    assert.equal(out.match_type, null);
   });
 
   test("empty roundstatsall → unknown + nulls", () => {
@@ -145,8 +135,8 @@ describe("extractMatchInfo", () => {
       "X",
     );
     assert.equal(out.map, null);
-    // Still classifiable as competitive — heuristic doesn't depend on map.
-    assert.equal(out.match_type, "competitive");
+    // Still classifiable as ranked-5v5 (null) — heuristic doesn't depend on map.
+    assert.equal(out.match_type, null);
   });
 
   test("matchid is stringified even when source is numeric", () => {

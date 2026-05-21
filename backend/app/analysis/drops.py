@@ -1,6 +1,6 @@
 """Count weapons dropped-to-teammates per player.
 
-Powers the ``Generous`` badge. CS doesn't surface a direct "drop X picked
+Powers the ``Sugar Daddy`` badge. CS doesn't surface a direct "drop X picked
 up by Y" event, so we correlate ``item_purchase`` with ``item_pickup``:
 
   1. **Per-round tracking** — clear the owner map at every round boundary.

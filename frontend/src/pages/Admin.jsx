@@ -602,13 +602,13 @@ function MatchesPanel() {
               label="download"
               value={downloadFilter}
               onChange={setDownloadFilter}
-              options={["pending", "requested", "downloading", "complete", "failed", "skipped"]}
+              options={["queued", "downloading", "complete", "failed", "cancelled"]}
             />
             <FilterSelect
               label="analysis"
               value={analysisFilter}
               onChange={setAnalysisFilter}
-              options={["pending", "running", "complete", "failed", "skipped", "cancelled"]}
+              options={["pending", "running", "complete", "failed", "cancelled"]}
             />
           </div>
         }
@@ -853,9 +853,9 @@ function StatusChip({ status }) {
   const color =
     status === "complete"
       ? "var(--positive)"
-      : status === "failed" || status === "cancelled"
+      : status === "failed"
       ? "var(--negative)"
-      : status === "skipped"
+      : status === "cancelled"
       ? "var(--fg-3)"
       : "var(--warning)";
   return (

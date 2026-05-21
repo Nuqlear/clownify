@@ -97,8 +97,8 @@ export function PlayerProfile() {
 
 // Title-case fallback for when the badge registry hasn't loaded yet (or
 // when the backend has added a new badge that the cached registry response
-// doesn't include). Capitalises each word so "uspicious_guy" → "Uspicious
-// Guy" instead of "uspicious guy". The real label from the registry takes
+// doesn't include). Capitalises each word so "money_burner" → "Money
+// Burner" instead of "money burner". The real label from the registry takes
 // precedence whenever it's available.
 function titleCaseFallback(key) {
   return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());

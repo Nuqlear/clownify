@@ -70,5 +70,5 @@ module = "tests.*"
 disallow_untyped_defs = false
 # Third-party libraries without type stubs we depend on.
 [[tool.mypy.overrides]]
-module = ["awpy.*", "demoparser2.*", "openid.*", "aioboto3.*", "aiobotocore.*", "botocore.*"]
+module = ["awpy.*", "demoparser2.*", "openid.*", "aioboto3.*", "aiobotocore.*", "botocore.*", "pandas.*"]
 ignore_missing_imports = true

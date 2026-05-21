@@ -153,7 +153,7 @@ describe("POST /match-info", () => {
       assert.equal(capturedShareCode, "CSGO-XYZ");
       assert.equal(body.match_id, "88");
       assert.equal(body.share_code, "CSGO-XYZ");
-      assert.equal(body.match_type, "premier");
+      assert.equal(body.match_type, null);
       assert.equal(body.map, "de_anubis");
       assert.equal(body.demo_url, "https://example.com/demo.dem.bz2");
     } finally {

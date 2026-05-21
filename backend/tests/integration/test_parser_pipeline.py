@@ -26,10 +26,9 @@ from sqlalchemy import func, select
 
 from app.analysis.parser import ParsedDemo
 from app.db import async_session_maker
-from app.models.event import Damage, Kill
+from app.models.event import Kill
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
-from app.models.match_player import MatchPlayer
 from app.models.player import Player
 from app.models.round import Round
 from app.models.stats import MatchPlayerStats

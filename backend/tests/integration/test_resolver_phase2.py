@@ -1,4 +1,4 @@
-"""Resolver behavior: skipped (onboarding) vs pending (steady-state)."""
+"""Resolver behavior: chain walks insert queued matches, wingman is gated."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ SHARE = "CSGO-aaaaa-bbbbb-ccccc-ddddd-eeeee"
 MATCH_ID = TEST_MATCH_ID_BASE + 500
 
 
-def _fake_get_match_info(monkeypatch: pytest.MonkeyPatch, *, match_type: str = "premier") -> None:
+def _fake_get_match_info(monkeypatch: pytest.MonkeyPatch, *, match_type: str | None = None) -> None:
     """Mock gc_bridge.get_match_info to skip the network round-trip."""
 
     async def _fake(share_code: str, http_client=None) -> gc_bridge.MatchInfo:
@@ -32,83 +32,38 @@ def _fake_get_match_info(monkeypatch: pytest.MonkeyPatch, *, match_type: str = "
 
 
 @pytest.mark.asyncio
-async def test_ingest_one_share_code_skipped_does_not_download(
+async def test_ingest_one_share_code_queues_match(
     clean_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """initial_download_status='skipped' inserts a row, no download attempted."""
-    _fake_get_match_info(monkeypatch)
-
-    # If anything calls download_demo, fail loudly.
-    async def _explode(**_kwargs) -> None:
-        raise AssertionError("download_demo must not be called for skipped ingest")
-
-    from app.ingest import resolver
-
-    monkeypatch.setattr(resolver, "download_demo", _explode)
+    """Ranked-5v5 ingest (match_type=None from gc-bridge) inserts a queued row."""
+    _fake_get_match_info(monkeypatch, match_type=None)
 
     async with async_session_maker() as db:
-        created = await _ingest_one_share_code(
-            db,
-            share_code=SHARE,
-            initial_download_status="skipped",
-        )
+        created = await _ingest_one_share_code(db, share_code=SHARE)
     assert created is True
 
     async with async_session_maker() as db:
-        m = (await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))).scalar_one()
-        assert m.download_status == "skipped"
-        assert m.analysis_status == "skipped"
-        assert m.share_code == SHARE
-        assert m.match_type == "premier"
-
-
-@pytest.mark.asyncio
-async def test_ingest_one_share_code_pending_runs_download(
-    clean_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """initial_download_status='pending' triggers the download path."""
-    _fake_get_match_info(monkeypatch)
-
-    calls: list[int] = []
-
-    async def _record(**kwargs) -> None:
-        calls.append(int(kwargs["steam_match_id"]))
-
-    from app.ingest import resolver
-
-    monkeypatch.setattr(resolver, "download_demo", _record)
-
-    async with async_session_maker() as db:
-        created = await _ingest_one_share_code(
-            db,
-            share_code=SHARE,
-            initial_download_status="pending",
-        )
-    assert created is True
-    assert calls == [MATCH_ID]
-
-    async with async_session_maker() as db:
-        m = (await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))).scalar_one()
-        assert m.download_status == "complete"
+        m = (
+            await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
+        ).scalar_one()
+        assert m.download_status == "queued"
         assert m.analysis_status == "pending"
+        assert m.share_code == SHARE
+        assert m.match_type is None
 
 
 @pytest.mark.asyncio
-async def test_ingest_non_premier_skipped_when_filter_on(
+async def test_ingest_wingman_skipped_at_gate(
     clean_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With ingest_premier_only=True, non-premier matches are skipped silently."""
-    _fake_get_match_info(monkeypatch, match_type="competitive")
-    # Ensure the setting is True (default), then verify the resolver bails
-    # out before any insert.
+    """With ingest_premier_only=True, wingman matches drop at the gc-bridge gate."""
+    _fake_get_match_info(monkeypatch, match_type="wingman")
     from app.settings import get_settings
 
     monkeypatch.setattr(get_settings(), "ingest_premier_only", True, raising=False)
 
     async with async_session_maker() as db:
-        created = await _ingest_one_share_code(
-            db, share_code=SHARE, initial_download_status="skipped"
-        )
+        created = await _ingest_one_share_code(db, share_code=SHARE)
     assert created is False
 
     async with async_session_maker() as db:
@@ -116,3 +71,25 @@ async def test_ingest_non_premier_skipped_when_filter_on(
             await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
         ).scalar_one_or_none()
         assert m is None
+
+
+@pytest.mark.asyncio
+async def test_ingest_wingman_inserted_when_filter_off(
+    clean_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ingest_premier_only=False, wingman matches do get queued."""
+    _fake_get_match_info(monkeypatch, match_type="wingman")
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "ingest_premier_only", False, raising=False)
+
+    async with async_session_maker() as db:
+        created = await _ingest_one_share_code(db, share_code=SHARE)
+    assert created is True
+
+    async with async_session_maker() as db:
+        m = (
+            await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
+        ).scalar_one()
+        assert m.match_type == "wingman"
+        assert m.download_status == "queued"

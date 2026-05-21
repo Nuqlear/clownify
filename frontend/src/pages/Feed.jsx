@@ -78,7 +78,7 @@ export function Feed() {
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-end" }}>
           <FriendFilter selected={friends} onChange={setFriends} />
-          <DateRangePicker value={{ since, until }} onChange={setRange} />
+          <DateRangePicker value={{ since, until }} onChange={setRange} presets={["all", "custom"]} />
         </div>
       </div>
 

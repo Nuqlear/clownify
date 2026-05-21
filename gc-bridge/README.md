@@ -14,7 +14,11 @@ POST /match-info        request body: { share_code }
                                         played_at_unix, map, match_type }
 ```
 
-`match_type` is one of `premier`, `competitive`, `wingman`, `unknown`.
+`match_type` is one of:
+
+- `"wingman"` — `reservation.game_type & 0x002` (or the player-count fallback found ≤4 active slots).
+- `null` — ranked 5v5 (`reservation.game_type & 0x008`). The GC does not distinguish Premier from standard Competitive in any match-info field we can read from a non-participant bot account; the backend's parser refines `match_type` to `"premier"` or `"competitive"` by reading `CCSPlayerController.m_iCompetitiveRankType` from the demo.
+- `"unknown"` — couldn't classify the response at all (no `roundstatsall`, neither `game_type` nor player count present).
 
 ## Environment
 

@@ -351,11 +351,11 @@ async def trigger_parse(
 ) -> dict[str, object]:
     """Trigger parse for one match (downloading first if needed).
 
-    - download_status='complete' → flips analysis_status='pending'; parser-
-      worker picks it up.
-    - download_status in {'skipped', 'failed'} → flips download_status=
-      'requested' so the ingest-worker download-queue runs the fetch,
-      then parser-worker takes it from there.
+    - ``download_status='complete'`` → flip ``analysis_status='pending'``;
+      parser-worker picks it up.
+    - ``download_status in {'cancelled', 'failed'}`` → flip
+      ``download_status='queued'``; parser-worker re-resolves the demo URL
+      via gc-bridge, downloads, then parses.
     - any other state is a no-op with 400.
     """
     match = await db.get(Match, match_id)
@@ -368,13 +368,13 @@ async def trigger_parse(
         await db.commit()
         return {"status": "queued_for_parse", "match_id": str(match_id)}
 
-    if match.download_status in ("skipped", "failed"):
+    if match.download_status in ("cancelled", "failed"):
         if not match.share_code:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="cannot download: match row has no share_code",
             )
-        match.download_status = "requested"
+        match.download_status = "queued"
         match.analysis_status = "pending"
         match.error_message = None
         await db.commit()

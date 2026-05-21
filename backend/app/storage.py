@@ -63,10 +63,24 @@ async def ensure_bucket(client: object, bucket: str) -> None:
         raise
 
 
+async def delete_demo(match_id: int) -> None:
+    """Delete both the compressed and decompressed demo objects for a match.
+
+    Idempotent — missing objects are not an error (S3's delete_object is
+    already idempotent and we don't bother with HEAD pre-checks).
+    """
+    bucket = get_settings().s3_bucket
+    keys = [compressed_key(match_id), decompressed_key(match_id)]
+    async with s3_client() as s3:
+        for key in keys:
+            await s3.delete_object(Bucket=bucket, Key=key)  # type: ignore[attr-defined]
+
+
 __all__ = [
     "s3_client",
     "compressed_key",
     "decompressed_key",
     "object_exists",
     "ensure_bucket",
+    "delete_demo",
 ]

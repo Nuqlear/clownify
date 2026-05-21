@@ -690,6 +690,28 @@ async def mark_failed(db: AsyncSession, match_id: int, error: str) -> None:
     await db.commit()
 
 
+async def mark_cancelled(
+    db: AsyncSession, match_id: int, *, match_type: str | None
+) -> None:
+    """Terminal state for matches rejected by INGEST_PREMIER_ONLY.
+
+    Both download and analysis statuses flip to 'cancelled' because the demo
+    file gets deleted from S3 in the same step — neither artifact survives.
+    The refined ``match_type`` (e.g. ``'competitive'``) is recorded so admin
+    can still see why the match was dropped.
+    """
+    match = await db.get(Match, match_id)
+    if match is None:
+        return
+    match.download_status = "cancelled"
+    match.analysis_status = "cancelled"
+    match.analysis_completed_at = datetime.now(timezone.utc)
+    if match_type is not None:
+        match.match_type = match_type
+    match.error_message = None
+    await db.commit()
+
+
 # ------------------------------------------------------------------ helpers
 
 
@@ -743,4 +765,4 @@ def _pick(df: Any, *names: str) -> str | None:
     return None
 
 
-__all__ = ["persist_match", "mark_complete", "mark_failed"]
+__all__ = ["persist_match", "mark_complete", "mark_failed", "mark_cancelled"]
