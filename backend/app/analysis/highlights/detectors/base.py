@@ -18,12 +18,12 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Iterator
 
-from app.analysis._awpy import pick_col as _pick_col
-from app.analysis._awpy import to_int as _int
-from app.analysis.highlight_types import META, HighlightType, Polarity
-from app.analysis.parser import ParsedDemo
-from app.analysis.round_meta import RoundMeta
-from app.analysis.side import Side, parse_side
+from app.analysis.core.pick import pick_col as _pick_col
+from app.analysis.core.coerce import to_int as _int
+from app.analysis.highlights.types import META, HighlightType, Polarity
+from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.rounds.round_meta import RoundMeta
+from app.analysis.core.side import Side, parse_side
 
 
 @dataclass(frozen=True)

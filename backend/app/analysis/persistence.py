@@ -32,7 +32,7 @@ from app.analysis._awpy import (
 from app.analysis.highlights import HighlightCandidateDetected
 from app.auth.steam_api import SteamAPIError, get_player_bans, get_player_summaries
 from app.analysis.parser import ParsedDemo, PremierRatingProbe
-from app.analysis.round_meta import RoundMeta
+from app.analysis.rounds.round_meta import RoundMeta
 from app.analysis.side import is_round_flipped
 from app.analysis.stats import PlayerStats, adr
 from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke

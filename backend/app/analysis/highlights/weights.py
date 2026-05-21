@@ -21,7 +21,7 @@ feed can re-rank without re-detection.
 from __future__ import annotations
 
 from app.analysis.core.side import Side
-from app.analysis.round_meta import RoundMeta
+from app.analysis.rounds.round_meta import RoundMeta
 
 # Round numbers where pistol-buy economy applies (regulation + OT openers).
 PISTOL_ROUND_NUMBERS: frozenset[int] = frozenset({1, 13, 25, 31})

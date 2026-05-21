@@ -57,7 +57,7 @@ from app.analysis.persistence import (
 from app.analysis.rounds.round_meta import RoundMeta, compute_round_meta
 from app.analysis.rounds.rosters import build_team_rosters, starting_sides
 from app.analysis.stats import ComputeContext, run_all_computers
-from app.analysis.weights import (
+from app.analysis.highlights.weights import (
     STREAK_BREAKER_THRESHOLD,
     match_weight,
     play_weight,

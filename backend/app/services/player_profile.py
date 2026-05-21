@@ -21,7 +21,7 @@ from sqlalchemy import ColumnElement, case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analysis.badges import BadgeInput, compute_badges
-from app.analysis.highlight_types import META as HIGHLIGHT_TYPE_META
+from app.analysis.highlights.types import META as HIGHLIGHT_TYPE_META
 from app.analysis.side import player_side_in_round_sql
 from app.analysis.weapons import SHOTGUN_WEAPONS
 from app.models.event import Damage, Kill

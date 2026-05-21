@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from app.analysis.detectors.base import (
+from app.analysis.highlights.detectors.base import (
     Detector,
     DetectionContext,
     HighlightCandidateDetected,
 )
-from app.analysis.highlight_types import HighlightType
-from app.analysis.weapons import WeaponKind, classify_weapon, is_explosive_or_fire
+from app.analysis.highlights.types import HighlightType
+from app.analysis.core.weapons import WeaponKind, classify_weapon, is_explosive_or_fire
 
 # 5-second multi-kill window in 64-tick units.
 MULTI_KILL_WINDOW_TICKS = 5 * 64

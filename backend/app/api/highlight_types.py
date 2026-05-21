@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response
 
-from app.analysis.highlight_types import META
+from app.analysis.highlights.types import META
 from app.schemas.highlight_types import HighlightTypeRead, HighlightTypesResponse
 
 router = APIRouter(prefix="/api/highlight-types", tags=["highlight-types"])

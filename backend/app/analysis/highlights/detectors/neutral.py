@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from app.analysis.detectors.base import (
+from app.analysis.highlights.detectors.base import (
     Detector,
     DetectionContext,
     HighlightCandidateDetected,
 )
-from app.analysis.highlight_types import HighlightType
-from app.analysis.weapons import is_knife
+from app.analysis.highlights.types import HighlightType
+from app.analysis.core.weapons import is_knife
 
 # Knife fight: two players each landed a knife hit within this window.
 KNIFE_FIGHT_TICK_WINDOW = 4 * 64  # 4 seconds

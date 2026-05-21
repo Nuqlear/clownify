@@ -6,7 +6,7 @@ import math
 
 from app.analysis.core.side import Side
 from app.analysis.round_meta import RoundMeta
-from app.analysis.weights import (
+from app.analysis.highlights.weights import (
     MATCH_WEIGHT_CAP,
     match_weight,
     play_weight,

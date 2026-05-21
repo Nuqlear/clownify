@@ -11,14 +11,14 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from app.analysis.detectors.base import (
+from app.analysis.highlights.detectors.base import (
     Detector,
     DetectionContext,
     HighlightCandidateDetected,
 )
 from app.analysis.core.side import Side
 from app.analysis.core.values import RoundWinType
-from app.analysis.highlight_types import HighlightType
+from app.analysis.highlights.types import HighlightType
 
 # Last-second defuse: bomb defused with under this many ticks of fuse left.
 LAST_SECOND_DEFUSE_MAX_REMAINING_TICKS = 2 * 64  # 2 seconds

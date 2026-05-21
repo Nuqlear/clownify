@@ -8,13 +8,13 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
-from app.analysis.detectors.base import (
+from app.analysis.highlights.detectors.base import (
     Detector,
     DetectionContext,
     HighlightCandidateDetected,
 )
-from app.analysis.highlight_types import HighlightType
-from app.analysis.weapons import (
+from app.analysis.highlights.types import HighlightType
+from app.analysis.core.weapons import (
     WeaponKind,
     classify_weapon,
     is_fire_grenade,
