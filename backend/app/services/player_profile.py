@@ -393,6 +393,7 @@ async def _player_recent_matches(
             Match.final_score_ct,
             MatchPlayer.side_start,
             MatchPlayer.team_score,
+            MatchPlayer.premier_rank_before,
             MatchPlayerStats.kills,
             MatchPlayerStats.deaths,
             MatchPlayerStats.assists,
@@ -480,6 +481,7 @@ async def _player_recent_matches(
                 assists=r.assists,
                 adr=r.adr,
                 rating_hltv=r.rating_hltv,
+                premier_rank_before=r.premier_rank_before,
                 friends=friends_by_match.get(r.steam_match_id, []),
             )
         )

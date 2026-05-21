@@ -12,6 +12,7 @@ import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { FriendFilter } from "../components/FriendFilter.jsx";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
+import { CsRatingBadge } from "../components/ui/CsRatingBadge.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { ErrorBox, Loading } from "../components/Loading.jsx";
 import { aliasTag, displayName, fmtNumber, fmtRelativeTime } from "../lib/format.js";
@@ -21,6 +22,8 @@ const COLUMNS = [
   { key: "rank",         label: "#",          width: 36,  align: "left",  sortable: false },
   { key: "player",       label: "player",     width: null, align: "left",  sortable: true,
     title: "display name (click to sort A→Z)" },
+  { key: "premier_rank_current", label: "CSR", width: 80, align: "left", sortable: true,
+    title: "current Premier CS Rating — latest known value (all-time, ignores window filter)" },
   { key: "matches",      label: "matches",    width: 80,  align: "right", sortable: true,
     title: "matches played in the selected window" },
   { key: "rating_hltv",  label: "rating",     width: 80,  align: "right", sortable: true,
@@ -294,6 +297,9 @@ function Row({ row, rank }) {
             )}
           </div>
         </Link>
+      </td>
+      <td style={cell({ align: "left" })}>
+        <CsRatingBadge rating={row.premier_rank_current} />
       </td>
       <td style={cellMono()}>{row.matches_played ?? "—"}</td>
       <td style={cellMono({ color: ratingColor(row.rating_hltv) })}>

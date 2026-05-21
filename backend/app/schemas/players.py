@@ -95,6 +95,9 @@ class RecentMatchRow(BaseModel):
     assists: int | None
     adr: float | None
     rating_hltv: float | None
+    # Premier CS Rating the player had entering this match (null for non-Premier
+    # matches and for any match parsed before rating extraction landed).
+    premier_rank_before: int | None
     # Registered friends who were on the player's team. Excludes the profile
     # player themselves. Empty when the player solo-queued.
     friends: list[RecentMatchTeammate] = []
@@ -286,6 +289,10 @@ class LeaderboardRow(BaseModel):
     clutches_attempted: int | None = None
     win_percent: float | None = None
     last_match_played_at: datetime | None = None
+    # Latest known Premier CS Rating — same value as PlayerProfile.premier_rank_current.
+    # Lives outside the date window: we always show "current", not "current
+    # within the selected window."
+    premier_rank_current: int | None = None
 
 
 class LeaderboardResponse(BaseModel):

@@ -28,6 +28,7 @@ from app.schemas.players import (
     LeaderboardRow,
 )
 from app.services._sqlx import (
+    clutches_att_sum,
     clutches_won_sum,
     losses_sum_expr,
     match_window_filter,
@@ -129,6 +130,14 @@ async def get_leaderboard(
     if friend_ids:
         conditions.append(Player.steam_id.in_(friend_ids))
 
+    # enemies_flashed_per_round shares the same SUM/rounds shape used by
+    # _util_damage_per_round above. Inlined here because no other call site
+    # needs it.
+    rounds_total = _rounds_played_sum()
+    enemies_flashed_per_round = case(
+        (rounds_total > 0, func.sum(MatchPlayerStats.enemies_flashed) * 1.0 / rounds_total),
+        else_=None,
+    )
     stmt = (
         select(
             Player.steam_id,
@@ -142,6 +151,11 @@ async def get_leaderboard(
             func.avg(MatchPlayerStats.adr).label("adr"),
             func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
             func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),
+            _opening_duel_win_percent().label("opening_duel_win_percent"),
+            _util_damage_per_round().label("util_damage_per_round"),
+            enemies_flashed_per_round.label("enemies_flashed_per_round"),
+            clutches_won_sum().label("clutches_won"),
+            clutches_att_sum().label("clutches_attempted"),
             win_pct_expr(wins_sum_expr(win), losses_sum_expr(win)).label("win_percent"),
             func.max(Match.played_at).label("last_match_played_at"),
         )
@@ -159,6 +173,7 @@ async def get_leaderboard(
         .order_by(desc("metric_value").nulls_last())
     )
     rows = (await db.execute(stmt)).all()
+    premier_ranks = await _premier_ranks_current(db, [int(r.steam_id) for r in rows])
     leaderboard_rows = [
         LeaderboardRow(
             rank=i + 1,
@@ -173,8 +188,14 @@ async def get_leaderboard(
             adr=float(r.adr) if r.adr is not None else None,
             kast_percent=float(r.kast_percent) if r.kast_percent is not None else None,
             headshot_percent=float(r.headshot_percent) if r.headshot_percent is not None else None,
+            opening_duel_win_percent=float(r.opening_duel_win_percent) if r.opening_duel_win_percent is not None else None,
+            util_damage_per_round=float(r.util_damage_per_round) if r.util_damage_per_round is not None else None,
+            enemies_flashed_per_round=float(r.enemies_flashed_per_round) if r.enemies_flashed_per_round is not None else None,
+            clutches_won=int(r.clutches_won) if r.clutches_won is not None else None,
+            clutches_attempted=int(r.clutches_attempted) if r.clutches_attempted is not None else None,
             win_percent=float(r.win_percent) if r.win_percent is not None else None,
             last_match_played_at=r.last_match_played_at,
+            premier_rank_current=premier_ranks.get(int(r.steam_id)),
         )
         for i, r in enumerate(rows)
     ]
@@ -193,6 +214,35 @@ async def get_leaderboard(
         friends=[str(s) for s in friend_ids] if friend_ids else None,
         rows=leaderboard_rows,
     )
+
+
+async def _premier_ranks_current(
+    db: AsyncSession,
+    steam_ids: list[int],
+) -> dict[int, int]:
+    """Latest known Premier CS Rating per player across all their Premier matches.
+
+    Lives outside the leaderboard's window/map filters — "current rating"
+    is by definition all-time-latest. One PG ``DISTINCT ON`` does the
+    per-player tail in a single round-trip; cheaper than a correlated
+    subquery per row.
+    """
+    if not steam_ids:
+        return {}
+    stmt = (
+        select(MatchPlayer.steam_id, MatchPlayer.premier_rank_after)
+        .select_from(MatchPlayer)
+        .join(Match, Match.steam_match_id == MatchPlayer.match_id)
+        .where(MatchPlayer.steam_id.in_(steam_ids))
+        .where(MatchPlayer.premier_rank_after.isnot(None))
+        .where(Match.match_type == "premier")
+        .order_by(MatchPlayer.steam_id, Match.played_at.desc())
+        .distinct(MatchPlayer.steam_id)
+    )
+    out: dict[int, int] = {}
+    for row in (await db.execute(stmt)).all():
+        out[int(row.steam_id)] = int(row.premier_rank_after)
+    return out
 
 
 __all__ = ["get_leaderboard"]

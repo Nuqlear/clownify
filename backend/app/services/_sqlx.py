@@ -88,6 +88,23 @@ def clutches_won_sum() -> ColumnElement[Any]:
     return func.sum(expr)
 
 
+_CLUTCH_ATT_COLS = (
+    MatchPlayerStats.clutch_1v1_att,
+    MatchPlayerStats.clutch_1v2_att,
+    MatchPlayerStats.clutch_1v3_att,
+    MatchPlayerStats.clutch_1v4_att,
+    MatchPlayerStats.clutch_1v5_att,
+)
+
+
+def clutches_att_sum() -> ColumnElement[Any]:
+    """``SUM(clutch_1v1_att + ... + clutch_1v5_att)`` — total clutch attempts."""
+    expr: Any = _CLUTCH_ATT_COLS[0]
+    for c in _CLUTCH_ATT_COLS[1:]:
+        expr = expr + c
+    return func.sum(expr)
+
+
 def multi_kill_rounds_sum() -> ColumnElement[Any]:
     """``SUM(multi_3k + multi_4k + multi_5k)`` — 3K+ rounds."""
     return func.sum(

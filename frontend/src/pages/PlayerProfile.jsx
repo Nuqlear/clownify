@@ -516,7 +516,7 @@ function CompactMatchRow({ row: m }) {
       to={`/match/${m.match_id}`}
       style={{
         display: "grid",
-        gridTemplateColumns: "60px 1fr 110px 100px 90px 16px",
+        gridTemplateColumns: "60px 1fr 110px 80px 100px 90px 16px",
         alignItems: "center",
         gap: 14,
         padding: "10px 18px",
@@ -566,6 +566,10 @@ function CompactMatchRow({ row: m }) {
         {m.won === true ? "win" : m.won === false ? "loss" : "draw"}{" "}
         {m.team_score ?? "—"}–{m.opponent_score ?? "—"}
       </Chip>
+      <CsRatingBadge
+        rating={m.premier_rank_before}
+        title="Premier CS Rating entering this match"
+      />
       <span
         style={{
           fontFamily: "var(--font-mono)",
