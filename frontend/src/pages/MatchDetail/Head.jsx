@@ -123,27 +123,12 @@ export function Head({ match }) {
 
       <Card padded={false}>
         <SectionHeader icon="swords">weapon breakdown</SectionHeader>
-        <div
-          style={{
-            padding: "18px 18px 22px",
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 32,
-          }}
-        >
-          <WeaponBreakdown
-            heading={`kills against ${displayName(playerB)}`}
-            weaponKills={aVsB?.weapon_kills ?? {}}
-            color="var(--accent)"
-            barBg="color-mix(in oklab, var(--accent) 24%, transparent)"
-          />
-          <WeaponBreakdown
-            heading={`kills against ${displayName(playerA)}`}
-            weaponKills={bVsA?.weapon_kills ?? {}}
-            color="var(--negative)"
-            barBg="color-mix(in oklab, var(--negative) 24%, transparent)"
-          />
-        </div>
+        <WeaponBreakdownPair
+          leftHeading={`kills against ${displayName(playerB)}`}
+          leftWeaponKills={aVsB?.weapon_kills ?? {}}
+          rightHeading={`kills against ${displayName(playerA)}`}
+          rightWeaponKills={bVsA?.weapon_kills ?? {}}
+        />
       </Card>
     </div>
   );
@@ -365,27 +350,64 @@ function Stat({ label, value, color, icon, hint }) {
   );
 }
 
-function WeaponBreakdown({ heading, weaponKills, color, barBg }) {
-  // Bucket per-weapon kills into categories preserving display order.
-  const totals = useMemo(() => {
-    const buckets = Object.fromEntries(
-      CATEGORY_ORDER.map((c) => [c.key, { count: 0, sample: c.sample }]),
-    );
-    for (const [weapon, count] of Object.entries(weaponKills ?? {})) {
-      const cat = weaponMeta(weapon).category;
-      const bucket = buckets[cat];
-      if (!bucket) continue;
-      bucket.count += count;
-      if (!bucket.sample) bucket.sample = weapon;
-    }
-    return CATEGORY_ORDER
-      .map((c) => ({ ...c, ...buckets[c.key] }))
-      .filter((c) => c.count > 0);
-  }, [weaponKills]);
+// Bucket per-weapon kills into category totals, preserving CATEGORY_ORDER and
+// dropping empty buckets.
+function bucketKills(weaponKills) {
+  const buckets = Object.fromEntries(
+    CATEGORY_ORDER.map((c) => [c.key, { count: 0, sample: c.sample }]),
+  );
+  for (const [weapon, count] of Object.entries(weaponKills ?? {})) {
+    const cat = weaponMeta(weapon).category;
+    const bucket = buckets[cat];
+    if (!bucket) continue;
+    bucket.count += count;
+    if (!bucket.sample) bucket.sample = weapon;
+  }
+  return CATEGORY_ORDER
+    .map((c) => ({ ...c, ...buckets[c.key] }))
+    .filter((c) => c.count > 0);
+}
 
-  const total = totals.reduce((s, c) => s + c.count, 0);
+// Both directions share one max so bar lengths are comparable across the pair —
+// a single-category direction shouldn't fill 100% just because it's alone.
+function WeaponBreakdownPair({ leftHeading, leftWeaponKills, rightHeading, rightWeaponKills }) {
+  const left = useMemo(() => bucketKills(leftWeaponKills), [leftWeaponKills]);
+  const right = useMemo(() => bucketKills(rightWeaponKills), [rightWeaponKills]);
+  const max = Math.max(
+    1,
+    ...left.map((c) => c.count),
+    ...right.map((c) => c.count),
+  );
 
-  if (total === 0) {
+  return (
+    <div
+      style={{
+        padding: "18px 18px 22px",
+        display: "grid",
+        gridTemplateColumns: "1fr 1fr",
+        gap: 32,
+      }}
+    >
+      <WeaponBreakdown
+        heading={leftHeading}
+        totals={left}
+        max={max}
+        color="var(--accent)"
+        barBg="color-mix(in oklab, var(--accent) 24%, transparent)"
+      />
+      <WeaponBreakdown
+        heading={rightHeading}
+        totals={right}
+        max={max}
+        color="var(--negative)"
+        barBg="color-mix(in oklab, var(--negative) 24%, transparent)"
+      />
+    </div>
+  );
+}
+
+function WeaponBreakdown({ heading, totals, max, color, barBg }) {
+  if (totals.length === 0) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <Subheading>{heading}</Subheading>
@@ -399,13 +421,13 @@ function WeaponBreakdown({ heading, weaponKills, color, barBg }) {
       <Subheading>{heading}</Subheading>
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         {totals.map((c) => {
-          const pct = (c.count / total) * 100;
+          const pct = (c.count / max) * 100;
           return (
             <div
               key={c.key}
               style={{
                 display: "grid",
-                gridTemplateColumns: "24px 90px 1fr 24px",
+                gridTemplateColumns: "52px 90px 1fr 24px",
                 gap: 10,
                 alignItems: "center",
               }}

@@ -16,7 +16,7 @@ import { useTickSnapshot } from "../../api/queries.js";
 import { buildProjection, useMapData } from "../../lib/mapProjection.js";
 import { buildRoundClocks, tickToClock } from "../../lib/weapons.js";
 import { Fragment } from "react";
-import { displayName } from "../../lib/format.js";
+import { aliasTag, displayName } from "../../lib/format.js";
 import { playerSideAt, sideSwitchRounds } from "../../lib/teams.js";
 import { HalftimeRow } from "./Kills.jsx";
 import { SortHeader, useSort } from "./_sort.jsx";
@@ -369,6 +369,10 @@ export function Nades({ match }) {
               const yawRad = hasYaw ? (sp.yaw * Math.PI) / 180 : 0;
               const dx = hasYaw ? Math.cos(yawRad) * 9 : 0;
               const dy = hasYaw ? -Math.sin(yawRad) * 9 : 0;
+              const r = isThrower ? 5 : 4;
+              const name = playerMeta
+                ? (aliasTag(playerMeta) ?? displayName(playerMeta))
+                : sp.steam_id;
               return (
                 <g key={`pp-${sp.steam_id}`}>
                   {hasYaw && (
@@ -381,7 +385,7 @@ export function Nades({ match }) {
                     />
                   )}
                   <circle
-                    cx={pt[0]} cy={pt[1]} r={isThrower ? 5 : 4}
+                    cx={pt[0]} cy={pt[1]} r={r}
                     fill={color}
                     stroke="rgba(0,0,0,0.6)"
                     strokeWidth={1}
@@ -391,6 +395,20 @@ export function Nades({ match }) {
                       {isThrower ? " (thrower)" : ""}
                     </title>
                   </circle>
+                  <text
+                    x={pt[0]} y={pt[1] - r - 4}
+                    fill={isThrower ? "var(--fg-0)" : playerMeta?.is_friend ? "var(--fg-1)" : "var(--fg-2)"}
+                    fontSize={isThrower ? 11 : 10}
+                    fontWeight={isThrower ? 700 : playerMeta?.is_friend ? 600 : 400}
+                    textAnchor="middle"
+                    fontFamily="var(--font-mono)"
+                    paintOrder="stroke"
+                    stroke="rgba(0,0,0,0.8)"
+                    strokeWidth={2.5}
+                    style={{ pointerEvents: "none" }}
+                  >
+                    {name}
+                  </text>
                 </g>
               );
             })}
