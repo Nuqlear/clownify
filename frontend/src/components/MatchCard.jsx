@@ -74,11 +74,12 @@ function deriveOutcome(card) {
 
 export function MatchCard({ card }) {
   const outcome = deriveOutcome(card);
-  // Top performer by rating — earns the "top" inline label.
-  const topPerformer = (card.friends ?? []).reduce(
-    (best, f) => (best == null || (f.rating_hltv ?? 0) > (best.rating_hltv ?? 0) ? f : best),
-    null,
-  );
+  // Order friends by HLTV rating desc; null ratings sink to the bottom.
+  const orderedFriends = [...(card.friends ?? [])].sort((a, b) => {
+    const ra = a.rating_hltv ?? -Infinity;
+    const rb = b.rating_hltv ?? -Infinity;
+    return rb - ra;
+  });
 
   // Highlight teasers: prefer top 2 by significance (already sorted by API).
   const teasers = (card.highlights ?? []).slice(0, 2);
@@ -88,12 +89,11 @@ export function MatchCard({ card }) {
     <Card padded={false}>
       <Header card={card} outcome={outcome} />
       <div style={{ padding: "8px 0" }}>
-        {card.friends.map((f) => (
+        {orderedFriends.map((f) => (
           <FriendRow
             key={f.steam_id}
             friend={f}
             matchId={card.match_id}
-            isTop={topPerformer?.steam_id === f.steam_id}
             inlineHighlight={f.top_highlight_type}
           />
         ))}
@@ -157,7 +157,7 @@ function MapTile({ map }) {
   );
 }
 
-function FriendRow({ friend, matchId, isTop, inlineHighlight }) {
+function FriendRow({ friend, matchId, inlineHighlight }) {
   const types = useHighlightTypeLookup();
   const inlineMeta = inlineHighlight ? highlightMeta(types, inlineHighlight) : null;
   const rating = friend.rating_hltv;
@@ -200,19 +200,6 @@ function FriendRow({ friend, matchId, isTop, inlineHighlight }) {
         >
           {displayName(friend)}
         </span>
-        {isTop && (
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 10,
-              color: "var(--accent)",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
-            }}
-          >
-            top
-          </span>
-        )}
       </div>
       <span
         style={{
