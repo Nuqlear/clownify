@@ -375,6 +375,7 @@ async def trigger_parse(
                 detail="cannot download: match row has no share_code",
             )
         match.download_status = "queued"
+        match.download_started_at = None
         match.analysis_status = "pending"
         match.error_message = None
         await db.commit()

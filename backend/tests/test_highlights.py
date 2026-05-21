@@ -92,7 +92,7 @@ def test_base_scores_pinned_to_catalog() -> None:
     assert BASE_SCORES["multi_kill_4_in_5s"] == 70
     assert BASE_SCORES["multi_kill_5_in_5s"] == 120
     assert BASE_SCORES["pistol_round_mvp"] == 30
-    assert BASE_SCORES["ninja_defuse"] == 60
+    assert BASE_SCORES["clutch_defuse"] == 60
     # Dropped types should not be in BASE_SCORES.
     assert "clutch_1v1_won" not in BASE_SCORES
     assert "double" not in BASE_SCORES
@@ -166,8 +166,8 @@ def test_util_heavy_round_threshold() -> None:
     assert util_heavy[0].player_steam_id == 1
 
 
-def test_ninja_defuse_only_when_lone_ct_survives() -> None:
-    """4 CTs dead, defuse wins, surviving CT is a friend → ninja defuse."""
+def test_clutch_defuse_only_when_lone_ct_survives() -> None:
+    """4 CTs dead, defuse wins, surviving CT is a friend → clutch defuse."""
     parsed = ParsedDemo(
         kills=_kills(
             [
@@ -191,10 +191,10 @@ def test_ninja_defuse_only_when_lone_ct_survives() -> None:
     # CT 25 is the survivor — make it a friend.
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={25})
 
-    ninja = [h for h in highlights if h.type == "ninja_defuse"]
-    assert len(ninja) == 1
-    assert ninja[0].player_steam_id == 25
-    assert ninja[0].base_score == 60
+    clutch = [h for h in highlights if h.type == "clutch_defuse"]
+    assert len(clutch) == 1
+    assert clutch[0].player_steam_id == 25
+    assert clutch[0].base_score == 60
 
 
 def _ticks(rows: list[dict[str, object]]) -> pl.DataFrame:

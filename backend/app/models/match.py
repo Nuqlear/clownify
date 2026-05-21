@@ -37,10 +37,16 @@ class Match(Base):
     download_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(String(1024), nullable=True)
 
+    # Set when a worker claims the row to download (flips download_status
+    # 'queued' → 'downloading'). The zombie sweep uses it as the liveness
+    # marker to detect downloads that died mid-flight — a row stuck in
+    # 'downloading' with download_started_at older than the threshold is
+    # reset to 'queued'.
+    download_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set when a download successfully completes (status flips to 'complete').
     downloaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Set when a worker claims the row (flips status to 'running'). Used by
-    # the stale-claim sweep to detect zombies — rows running for >15 min
-    # without an analysis_started_at update are assumed orphaned and reset
-    # to 'pending'.
+    # Set when a worker claims the row to parse (flips analysis_status
+    # 'pending' → 'running'). Same liveness role as download_started_at for
+    # the parse side of the pipeline.
     analysis_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     analysis_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -41,7 +41,7 @@ class HighlightType(StrEnum):
     WALLBANG_MULTI = "wallbang_multi"
     AWP_MULTI_FRAG = "awp_multi_frag"
     AWP_COLLAT = "awp_collat"
-    NINJA_DEFUSE = "ninja_defuse"
+    CLUTCH_DEFUSE = "clutch_defuse"
     UTIL_HEAVY_ROUND = "util_heavy_round"
     PISTOL_ROUND_MVP = "pistol_round_mvp"
     MULTI_BLIND = "multi_blind"
@@ -163,8 +163,8 @@ META: dict[HighlightType, HighlightTypeMeta] = {
         "Two AWP kills with one bullet — penetration double.",
         "positive", 60,
     ),
-    HighlightType.NINJA_DEFUSE: HighlightTypeMeta(
-        HighlightType.NINJA_DEFUSE, "Ninja defuse",
+    HighlightType.CLUTCH_DEFUSE: HighlightTypeMeta(
+        HighlightType.CLUTCH_DEFUSE, "Clutch defuse",
         "Defused the bomb while four CT teammates were already dead.",
         "positive", 60,
     ),

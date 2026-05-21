@@ -25,7 +25,7 @@ class RoundMeta:
     winner_side: str | None = None  # "T" | "CT"
     duration_seconds: float | None = None
     # awpy ``rounds_df`` row bounds. Captured so highlight emitters that
-    # span an entire round (pistol MVP, ninja defuse fallback) can write a
+    # span an entire round (pistol MVP, clutch defuse fallback) can write a
     # correct tick window into ``highlight_candidates``. ``start_tick``
     # corresponds to freeze-end (round live tick), not the freeze-time
     # start; ``end_tick`` to round-end / win condition.

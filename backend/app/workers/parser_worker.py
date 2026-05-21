@@ -92,23 +92,22 @@ async def sweep_stale_running(db: AsyncSession) -> int:
     A worker can die mid-claim (restart, OOM, SIGKILL) leaving a row in a
     transient state forever. ``SELECT ... FOR UPDATE SKIP LOCKED`` won't
     touch those rows, so without this sweep they're invisible. We pair
-    each transient state with its prior state:
+    each transient state with its claim-time liveness marker and its
+    prior state:
 
-      * ``analysis_status='running'`` → reset to ``'pending'``
-      * ``download_status='downloading'`` → reset to ``'queued'``
+      * ``analysis_status='running'`` + ``analysis_started_at`` →
+        reset to ``'pending'``
+      * ``download_status='downloading'`` + ``download_started_at`` →
+        reset to ``'queued'``
 
     Rows are considered stale only if they've been in the transient state
     longer than ``STALE_*_THRESHOLD_MINUTES``. Returns the total count
-    reset so the caller can log it.
+    reset.
     """
     now = datetime.now(timezone.utc)
     parse_cutoff = now - timedelta(minutes=STALE_RUNNING_THRESHOLD_MINUTES)
     download_cutoff = now - timedelta(minutes=STALE_DOWNLOADING_THRESHOLD_MINUTES)
 
-    # The downloading-state stale check uses ``downloaded_at`` as the
-    # liveness marker: it's set when a download finishes successfully, so
-    # a row stuck in 'downloading' with ``downloaded_at`` older than the
-    # cutoff (or NULL) is a zombie.
     reset_parse = await db.execute(
         update(Match)
         .where(
@@ -121,9 +120,9 @@ async def sweep_stale_running(db: AsyncSession) -> int:
         update(Match)
         .where(
             Match.download_status == "downloading",
-            (Match.downloaded_at.is_(None)) | (Match.downloaded_at < download_cutoff),
+            (Match.download_started_at.is_(None)) | (Match.download_started_at < download_cutoff),
         )
-        .values(download_status="queued")
+        .values(download_status="queued", download_started_at=None)
     )
     await db.commit()
     return (reset_parse.rowcount or 0) + (reset_download.rowcount or 0)
@@ -169,6 +168,7 @@ async def claim_work(db: AsyncSession) -> Claim | None:
     ).scalar_one_or_none()
     if download_row is not None:
         download_row.download_status = "downloading"
+        download_row.download_started_at = datetime.now(timezone.utc)
         await db.commit()
         return Claim(
             match_id=download_row.steam_match_id,

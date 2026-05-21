@@ -176,7 +176,7 @@ def detect_highlights(
     out += _detect_wallbang_multi(parsed, rosters, friend_steam_ids)
     out += _detect_util_heavy_round(parsed, rosters, friend_steam_ids)
     out += _detect_pistol_round_mvp(rounds, rosters, friend_steam_ids)
-    out += _detect_ninja_defuse(rounds, rosters, parsed, friend_steam_ids)
+    out += _detect_clutch_defuse(rounds, rosters, parsed, friend_steam_ids)
     # Category B — only event-level signals. MVP-attribution rows (closer,
     # streak_breaker, round_winning_kill, lead_flip_round, match_point_save)
     # were dropped because MVP is the wrong primitive for "this player won
@@ -687,7 +687,7 @@ def _detect_pistol_round_mvp(
     return out
 
 
-def _detect_ninja_defuse(
+def _detect_clutch_defuse(
     rounds: list[RoundMeta],
     rosters: dict[int, dict[int, str]],
     parsed: ParsedDemo,
@@ -722,19 +722,19 @@ def _detect_ninja_defuse(
         survivors = ct_roster - dead_cts
         if len(survivors) != 1:
             continue
-        ninja = next(iter(survivors))
-        if ninja not in friends:
+        defuser = next(iter(survivors))
+        if defuser not in friends:
             continue
         out.append(
             HighlightCandidateDetected(
-                type=HighlightType.NINJA_DEFUSE,
+                type=HighlightType.CLUTCH_DEFUSE,
                 polarity="positive",
-                player_steam_id=ninja,
+                player_steam_id=defuser,
                 round_number=round_num,
                 tick_start=int(r.bomb_plant_tick or 0),
                 tick_end=int(r.defuse_tick or r.bomb_plant_tick or 0),
-                description=f"Ninja defuse, round {round_num}",
-                base_score=BASE_SCORES[HighlightType.NINJA_DEFUSE],
+                description=f"Clutch defuse, round {round_num}",
+                base_score=BASE_SCORES[HighlightType.CLUTCH_DEFUSE],
                 actor_side="CT",
                 is_round_ender=True,
             )
