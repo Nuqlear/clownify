@@ -45,7 +45,12 @@ class StatsAccumulator:
 
 
 def get_or_create(stats: dict[int, PlayerStats], steam_id: int) -> PlayerStats:
-    """Free-function equivalent of ``StatsAccumulator.get`` for legacy callers."""
+    """``StatsAccumulator.get`` as a free function over a raw dict.
+
+    Used by the per-feature compute helpers that operate on
+    ``ctx.stats.as_dict()`` directly (KAST, clutches, trades, utility,
+    economy) — they receive the dict, not the accumulator.
+    """
     rec = stats.get(steam_id)
     if rec is None:
         rec = PlayerStats(steam_id=steam_id)

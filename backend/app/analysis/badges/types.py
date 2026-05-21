@@ -1,23 +1,18 @@
-"""Player badge registry + computation.
+"""Badge type definitions.
 
-Badges are persistent playstyle traits derived from aggregate stats
-across a player's match window. Each badge has a single qualification
-rule (no tiers in v1).
-
-Each badge is a ``BadgeRule`` object combining its display metadata with
-a ``qualifies(BadgeInput) -> bool`` callable. ``compute_badges`` simply
-iterates the ``RULES`` registry and asks each rule. There is no central
-switch.
+A badge is a ``BadgeRule`` combining display metadata (label, description,
+polarity) with a ``qualifies(BadgeInput) -> bool`` callable. Per-polarity
+rules live in ``positive.py`` / ``lowlight.py`` / ``neutral.py``;
+``rules.py`` merges them into the ``RULES`` registry that ``compute.py``
+iterates.
 
 To add a badge:
-
   1. Add a ``BadgeType`` member.
-  2. Add a ``BadgeRule`` entry to ``RULES`` (label / description /
-     polarity / qualifier function).
+  2. Add a ``BadgeRule`` entry to the appropriate polarity module.
+  3. Add any new aggregates the rule reads to ``BadgeInput``.
 
-The qualifier should be a small named ``_q_*`` function so its docstring
-can carry the calibration notes (why this threshold, against what
-corpus).
+Qualifiers should be small named ``_q_*`` functions so their docstrings
+can carry the calibration notes (why this threshold, against what corpus).
 """
 
 from __future__ import annotations
@@ -30,35 +25,30 @@ Polarity = Literal["positive", "lowlight", "neutral"]
 
 
 class BadgeType(StrEnum):
-    # Positive — v1
     BOMBERMAN = "bomberman"
     THE_FLASH = "the_flash"
     THE_TRADER = "the_trader"
     KNIFE_MANIAC = "knife_maniac"
     HEADHUNTER = "headhunter"
     LURKER = "lurker"
-    # Positive — v2 (existing data)
     DAMAGE_DEALER = "damage_dealer"
     ENTRY_FRAGGER = "entry_fragger"
     CLUTCH_MINISTER = "clutch_minister"
     PSYCHIC = "psychic"
     PISTOL_PETE = "pistol_pete"
-    # Positive — v2 (per-weapon kill aggregation)
     SNIPER = "sniper"
     SHOTGUN_GOBLIN = "shotgun_goblin"
-    # Positive — v2 (new data)
     THE_DEFUSER = "the_defuser"
     SUGAR_DADDY = "sugar_daddy"
-    # Lowlight — v1
+
     PACIFIST = "pacifist"
     NO_NADES = "no_nades"
     THE_RENEGADE = "the_renegade"
     THE_CLOWN = "the_clown"
     THE_INVESTOR = "the_investor"
     MONEY_BURNER = "money_burner"
-    # Lowlight — v2 (new data)
     NO_KIT = "no_kit"
-    # Neutral — v2 (new data)
+
     ANCIENT_ONE = "ancient_one"
     C4_COURIER = "c4_courier"
 
@@ -67,8 +57,8 @@ class BadgeType(StrEnum):
 class BadgeInput:
     """Every per-player aggregate any badge might need.
 
-    Built in ``services/player_stats.py`` from match_player_stats +
-    highlight_candidates queries. Counts are summed across the player's
+    Built in ``services/player_stats.py`` from ``match_player_stats`` +
+    ``highlight_candidates`` queries. Counts are summed across the player's
     last N matches (see ``Settings.badge_match_window``); averages are
     derived by dividing by ``matches``.
     """
@@ -95,30 +85,28 @@ class BadgeInput:
     team_kill_count: int
     team_damage_high_count: int
     team_flash_long_count: int
-    self_lowlight_count: int  # self_kill_grenade + self_kill_fall + self_flash_then_died + nade_in_hand_at_death
+    # self_kill_grenade + self_kill_fall + self_flash_then_died + nade_in_hand_at_death
+    self_lowlight_count: int
 
-    # v2 additions ----------------------------------------------------------
-    # Existing-data quick wins
     total_damage_dealt: int = 0
     total_smoke_kills: int = 0
     total_pistol_round_kills: int = 0   # sum(kd_pistol_k)
     total_clutches_won: int = 0          # sum(clutch_1v1_won..clutch_1v5_won)
-    # Per-weapon kills (Sniper / Shotgun Goblin) — derived from kills table
+    # Per-weapon kills — derived from the kills table.
     awp_kills: int = 0
     shotgun_kills: int = 0
-    # New-data signals
     total_seconds_alive: int = 0
     total_weapons_dropped_to_teammates: int = 0
     total_defuse_kits_purchased: int = 0
-    # Bomb-event attribution
+    # Bomb-event attribution.
     total_plants: int = 0       # rounds where this player planted
     total_defuses: int = 0      # rounds where this player defused
     t_rounds: int = 0           # rounds played as T (denominator for C4 courier)
     ct_rounds: int = 0          # rounds played as CT (denominator for The Defuser / No Kit)
     # Rounds where a plant happened (denominator for C4 courier — only those
-    # rounds were "plant-eligible," i.e. someone actually managed to plant)
+    # rounds were "plant-eligible," i.e. someone actually managed to plant).
     rounds_with_plant: int = 0
-    # CT rounds that ended in defuse (denominator for The Defuser)
+    # CT rounds that ended in defuse (denominator for The Defuser).
     ct_rounds_with_defuse: int = 0
 
 
@@ -147,13 +135,10 @@ class BadgeRule:
         return BadgeMeta(self.key, self.label, self.description, self.polarity)
 
 
-# ==========================================================================
-# Qualifier rules
-#
-# Each rule is one small function. Thresholds are module-level constants so
-# they're discoverable + tunable; the calibration story lives in the
-# function's docstring.
-# ==========================================================================
-
-
-# --- Positive (v1) ------------------------------------------------------
+__all__ = [
+    "BadgeInput",
+    "BadgeMeta",
+    "BadgeRule",
+    "BadgeType",
+    "Polarity",
+]

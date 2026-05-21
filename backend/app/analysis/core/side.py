@@ -1,8 +1,9 @@
 """Side enum + MR12/OT side-swap helpers.
 
 ``Side`` is a ``StrEnum`` so its values compare equal to the raw ``"T"`` /
-``"CT"`` strings stored in ``match_player.side_start``. New code prefers
-``Side.T`` / ``Side.CT``; legacy strings remain interchangeable.
+``"CT"`` strings stored in ``match_player.side_start`` — DB writes via
+``.value`` and string comparisons in raw Polars filter expressions both
+work without conversion.
 
 ``is_round_flipped`` / ``player_side_in_round`` codify the CS2 Premier
 side-swap rules:

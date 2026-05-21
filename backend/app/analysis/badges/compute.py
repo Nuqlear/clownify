@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.analysis.badges.rules import RULES, _POLARITY_RANK
 from app.analysis.badges.types import BadgeInput, BadgeType
 
+
 def compute_badges(inp: BadgeInput, *, min_matches: int) -> list[BadgeType]:
     """Return the badge keys this player qualifies for.
 
@@ -19,12 +20,8 @@ def compute_badges(inp: BadgeInput, *, min_matches: int) -> list[BadgeType]:
     return out
 
 
-# Import-time guard: every BadgeType must have a rule. Catches "added an
-# enum member but forgot the rule" mistakes before they hit production.
-def _check_completeness() -> None:
-    missing = set(BadgeType) - set(RULES)
-    if missing:
-        raise RuntimeError(f"badges.py: RULES is missing entries for {sorted(missing)}")
-
-
-_check_completeness()
+# Catches "added a BadgeType member but forgot the rule" at import time.
+_missing = set(BadgeType) - set(RULES)
+if _missing:
+    raise RuntimeError(f"badges: RULES is missing entries for {sorted(_missing)}")
+del _missing

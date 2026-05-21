@@ -51,9 +51,8 @@ from app.analysis.highlights.detectors.specialty import (
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.rounds.round_meta import RoundMeta
 
-# Order matches the legacy orchestrator so tie-break order is preserved.
-# Within a polarity the UI re-sorts by significance_score; this order is
-# mostly cosmetic past that.
+# Within a polarity the UI re-sorts by significance_score, so this order
+# only matters when two highlights tie on score — they emit in this order.
 ALL_DETECTORS: list[Detector] = [
     AceDetector(),
     MultiKillBurstDetector(),

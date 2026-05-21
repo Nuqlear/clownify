@@ -27,9 +27,9 @@ from app.analysis.highlights import HighlightCandidateDetected
 from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.parsing.premier import PremierRatingProbe
 from app.analysis.persistence.premier import (
-    _compute_team_identity_scores,
-    _resolve_premier_rating,
-    _team_score_for_side,
+    compute_team_identity_scores,
+    resolve_premier_rating,
+    team_score_for_side,
 )
 from app.analysis.persistence.status import mark_cancelled, mark_failed
 from app.analysis.rounds.round_meta import RoundMeta
@@ -357,11 +357,11 @@ async def _insert_match_players(
     """
     if not stats:
         return
-    team_t_score, team_ct_score = _compute_team_identity_scores(rounds)
+    team_t_score, team_ct_score = compute_team_identity_scores(rounds)
     rows = []
     for steam_id in stats:
         side = side_per_player.get(steam_id)
-        before, after = _resolve_premier_rating(
+        before, after = resolve_premier_rating(
             premier_ratings.get(steam_id), side, team_t_score, team_ct_score,
         )
         rows.append(
@@ -369,7 +369,7 @@ async def _insert_match_players(
                 "match_id": match_id,
                 "steam_id": steam_id,
                 "side_start": side,
-                "team_score": _team_score_for_side(side, team_t_score, team_ct_score),
+                "team_score": team_score_for_side(side, team_t_score, team_ct_score),
                 "premier_rank_before": before,
                 "premier_rank_after": after,
             }

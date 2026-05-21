@@ -68,17 +68,7 @@ def team_score_for_side(
     return None
 
 
-# Aliases preserving the legacy underscore names for the
-# persistence/__init__.py callers.
-_resolve_premier_rating = resolve_premier_rating
-_compute_team_identity_scores = compute_team_identity_scores
-_team_score_for_side = team_score_for_side
-
-
 __all__ = [
-    "_compute_team_identity_scores",
-    "_resolve_premier_rating",
-    "_team_score_for_side",
     "compute_team_identity_scores",
     "resolve_premier_rating",
     "team_score_for_side",

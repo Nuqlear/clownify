@@ -47,7 +47,6 @@ class HighlightCandidateDetected:
     actor_side: str | None = None
 
 
-# ----------------------------------------------------------------- row tuples
 
 
 @dataclass(frozen=True)
@@ -89,9 +88,6 @@ class ShotRow:
     tick: int
     player: int | None
     weapon: str
-
-
-# ----------------------------------------------------------------- context
 
 
 class DetectionContext:
@@ -307,8 +303,6 @@ class DetectionContext:
                 out[key] = eq
         return out
 
-
-# ----------------------------------------------------------------- detector
 
 
 class Detector(ABC):

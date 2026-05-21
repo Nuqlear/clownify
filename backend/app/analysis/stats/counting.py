@@ -34,10 +34,10 @@ def compute_counting_stats(
 ) -> dict[int, PlayerStats]:
     """Phase-A pass: K/D/A, ADR contributors, multi-kills, openings, MVP, specialty kills.
 
-    When ``rosters`` (per-round ``{round: {steam_id: "T"|"CT"}}``) and
-    ``round_winner_sides`` are provided, the per-side counters on
-    :class:`PlayerStats` are populated. Both are optional so legacy callers
-    keep working — the per-side fields stay at ``None`` in that case.
+    When ``rosters`` and ``round_winner_sides`` are provided, the per-side
+    counters on :class:`PlayerStats` are populated. Both are optional —
+    if either is missing, per-side fields stay at ``None`` (rendered as
+    "—" by the UI for "data unavailable").
     """
     stats: dict[int, PlayerStats] = {}
 
