@@ -1,0 +1,121 @@
+"""Drives awpy + demoparser2 to produce a ``ParsedDemo``.
+
+This is the sole entry point for the parsing layer. Imports awpy and
+demoparser2 lazily so unit tests that don't exercise the parser don't
+have to pull them in.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from app.analysis.parsing.flashes import finalise_player_blind
+from app.analysis.parsing.grenades import normalise_grenades
+from app.analysis.parsing.parsed_demo import EXTRA_PLAYER_PROPS, ParsedDemo
+
+
+def parse_demo(path: str) -> ParsedDemo:
+    """Load a `.dem` file via awpy and return a normalised ``ParsedDemo``.
+
+    Runs sync (awpy is sync). The parser-worker calls this via
+    ``asyncio.to_thread`` to keep its event loop responsive.
+    """
+    from awpy import Demo
+    from demoparser2 import DemoParser
+
+    demo = Demo(path)
+    demo.parse(player_props=EXTRA_PLAYER_PROPS)
+
+    # awpy's ``.flashes`` returns empty for ``player_blind`` events; we
+    # also need ``item_purchase`` and ``item_pickup`` for badge data.
+    # ``parse_events([...])`` returns all three in a single pass (~3x
+    # cheaper than per-event calls — each would otherwise walk the file).
+    parser = DemoParser(path)
+    events_by_name = _parse_events_batched(
+        parser, ["player_blind", "item_purchase", "item_pickup"]
+    )
+    flashes = finalise_player_blind(events_by_name.get("player_blind"))
+    item_purchases = _to_polars_or_none(events_by_name.get("item_purchase"))
+    item_pickups = _to_polars_or_none(events_by_name.get("item_pickup"))
+
+    return ParsedDemo(
+        kills=_attr_or_none(demo, "kills"),
+        damages=_attr_or_none(demo, "damages"),
+        grenades=normalise_grenades(_attr_or_none(demo, "grenades")),
+        smokes=_attr_or_none(demo, "smokes"),
+        infernos=_attr_or_none(demo, "infernos"),
+        flashes=flashes,
+        shots=_attr_or_none(demo, "shots"),
+        footsteps=_attr_or_none(demo, "footsteps"),
+        rounds=_attr_or_none(demo, "rounds"),
+        ticks=_attr_or_none(demo, "ticks"),
+        bomb=_attr_or_none(demo, "bomb"),
+        item_purchases=item_purchases,
+        item_pickups=item_pickups,
+        header=_header_to_dict(getattr(demo, "header", {})),
+    )
+
+
+def _parse_events_batched(parser: Any, event_names: list[str]) -> dict[str, Any]:
+    """Parse multiple events in a single demoparser2 pass.
+
+    Returns ``{event_name: pandas.DataFrame}``. Missing or empty events
+    are absent from the dict.
+    """
+    try:
+        results = parser.parse_events(event_names)
+    except Exception:
+        return {}
+    out: dict[str, Any] = {}
+    for entry in results or []:
+        try:
+            name, df = entry
+        except (TypeError, ValueError):
+            continue
+        if df is None or len(df) == 0:
+            continue
+        out[name] = df
+    return out
+
+
+def _to_polars_or_none(df: Any) -> Any:
+    """Convert a pandas DataFrame to Polars; pass through ``None``."""
+    if df is None or len(df) == 0:
+        return None
+    import polars as pl
+
+    return pl.from_pandas(df)
+
+
+def _attr_or_none(obj: Any, name: str) -> Any:
+    """awpy occasionally returns an empty DataFrame OR raises when the
+    underlying event isn't present (e.g. ``demo.footsteps`` raises KeyError
+    when the demo has no ``player_sound`` events). Treat all those
+    uniformly as "table absent".
+    """
+    try:
+        df = getattr(obj, name, None)
+    except (KeyError, AttributeError):
+        return None
+    if df is None:
+        return None
+    try:
+        if df.is_empty():
+            return None
+    except AttributeError:
+        return df
+    return df
+
+
+def _header_to_dict(header: Any) -> dict[str, Any]:
+    """awpy's header is sometimes a model, sometimes a dict — normalise it."""
+    if isinstance(header, dict):
+        return dict(header)
+    if hasattr(header, "model_dump"):  # pydantic v2
+        return dict(header.model_dump())
+    if hasattr(header, "__dict__"):
+        return dict(header.__dict__)
+    return {}
+
+
+__all__ = ["parse_demo"]

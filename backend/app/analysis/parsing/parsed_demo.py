@@ -1,0 +1,58 @@
+"""``ParsedDemo`` dataclass + the awpy extra-player-props list.
+
+``ParsedDemo`` is the typed intermediate representation every downstream
+stage (rounds, stats, highlights, persistence) consumes. awpy quirks are
+absorbed inside ``parsing/`` so consumers never see them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+# Extra player-level properties to extract from the per-tick state. These
+# unlock per-buy-state K/D, money tracking, armor-aware metrics, plus the
+# yaw/is_alive columns the replay needs. Names match demoparser2's
+# property catalog.
+EXTRA_PLAYER_PROPS = [
+    "current_equip_value",
+    "round_start_equip_value",
+    "balance",
+    "armor_value",
+    "yaw",
+    "pitch",
+    "is_alive",
+]
+
+
+@dataclass
+class ParsedDemo:
+    """awpy output after normalisation.
+
+    Each attribute is a Polars DataFrame (or ``None`` when awpy didn't
+    surface that table for the demo). Use ``.is_empty()`` to test for
+    empty tables after parsing.
+    """
+
+    kills: Any = None
+    damages: Any = None
+    grenades: Any = None  # deduped + normalised — one row per throw
+    smokes: Any = None
+    infernos: Any = None
+    flashes: Any = None  # populated from player_blind via demoparser2
+    shots: Any = None
+    footsteps: Any = None
+    rounds: Any = None
+    ticks: Any = None  # carries current_equip_value / round_start_equip_value / balance / armor
+    bomb: Any = None
+    # demoparser2 ``item_purchase`` events — source for No Kit badge.
+    # Columns: tick, user_steamid, item.
+    item_purchases: Any = None
+    # demoparser2 ``item_pickup`` events filtered to non-throwables — source
+    # for the Sugar Daddy badge (count of weapons dropped to teammates).
+    # Columns: tick, user_steamid, item.
+    item_pickups: Any = None
+    header: dict[str, Any] = field(default_factory=dict)
+
+
+__all__ = ["EXTRA_PLAYER_PROPS", "ParsedDemo"]
