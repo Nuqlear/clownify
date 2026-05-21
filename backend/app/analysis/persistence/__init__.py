@@ -30,16 +30,21 @@ from app.analysis._awpy import (
     xyz_from_row,
 )
 from app.analysis.highlights import HighlightCandidateDetected
-from app.auth.steam_api import SteamAPIError, get_player_bans, get_player_summaries
-from app.analysis.parser import ParsedDemo, PremierRatingProbe
+from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.parsing.premier import PremierRatingProbe
+from app.analysis.persistence.premier import (
+    _compute_team_identity_scores,
+    _resolve_premier_rating,
+    _team_score_for_side,
+)
+from app.analysis.persistence.status import mark_cancelled, mark_failed
 from app.analysis.rounds.round_meta import RoundMeta
-from app.analysis.side import is_round_flipped
 from app.analysis.stats import PlayerStats, adr
+from app.auth.steam_api import SteamAPIError, get_player_bans, get_player_summaries
 from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
-from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.player import Player
 from app.models.round import Round
 from app.models.stats import MatchPlayerStats
@@ -378,61 +383,7 @@ async def _insert_match_players(
     await db.execute(insert(MatchPlayer), rows)
 
 
-def _resolve_premier_rating(
-    probe: PremierRatingProbe | None,
-    side_start: str | None,
-    team_t_score: int,
-    team_ct_score: int,
-) -> tuple[int | None, int | None]:
-    """Pick the predicted post-match rating that matches this player's outcome."""
-    if probe is None:
-        return None, None
-    if side_start == "T":
-        own, opp = team_t_score, team_ct_score
-    elif side_start == "CT":
-        own, opp = team_ct_score, team_t_score
-    else:
-        # Unknown starting side — we still know the pre-match rating but
-        # can't pick the right predicted bucket.
-        return probe.rating_before, None
-    if own > opp:
-        return probe.rating_before, probe.predicted_win
-    if own < opp:
-        return probe.rating_before, probe.predicted_loss
-    return probe.rating_before, probe.predicted_tie
-
-
-def _compute_team_identity_scores(rounds: list[RoundMeta]) -> tuple[int, int]:
-    """Walk rounds with MR12 halftime + OT swap logic; return (team_t, team_ct).
-
-    CS2 Premier swaps sides after round 12, then every 3 OT rounds.
-    The "team T" identity = the squad that started on T. After halftime
-    they're on CT; a CT-side round win counts for team T.
-    """
-    team_t = 0
-    team_ct = 0
-    for r in rounds:
-        if r.winner_side not in ("T", "CT"):
-            continue
-        flipped = is_round_flipped(r.round_number)
-        team_t_won = r.winner_side == ("CT" if flipped else "T")
-        if team_t_won:
-            team_t += 1
-        else:
-            team_ct += 1
-    return team_t, team_ct
-
-
-def _team_score_for_side(
-    side_start: str | None,
-    team_t_score: int,
-    team_ct_score: int,
-) -> int | None:
-    if side_start == "T":
-        return team_t_score
-    if side_start == "CT":
-        return team_ct_score
-    return None
+# Premier-rating math lives in app.analysis.persistence.premier — imported above.
 
 
 async def _insert_kills(db: AsyncSession, match_id: int, df: Any) -> None:
@@ -781,36 +732,7 @@ async def _insert_player_stats(
     await db.execute(insert(MatchPlayerStats), rows)
 
 
-async def mark_failed(db: AsyncSession, match_id: int, error: str) -> None:
-    """Flip a match to analysis_status='failed' with the error message captured."""
-    match = await db.get(Match, match_id)
-    if match is None:
-        return
-    match.analysis_status = AnalysisStatus.FAILED
-    match.error_message = error[:1024]
-    await db.commit()
-
-
-async def mark_cancelled(
-    db: AsyncSession, match_id: int, *, match_type: str | None
-) -> None:
-    """Terminal state for matches rejected by INGEST_PREMIER_ONLY.
-
-    Both download and analysis statuses flip to 'cancelled' because the demo
-    file gets deleted from S3 in the same step — neither artifact survives.
-    The refined ``match_type`` (e.g. ``'competitive'``) is recorded so admin
-    can still see why the match was dropped.
-    """
-    match = await db.get(Match, match_id)
-    if match is None:
-        return
-    match.download_status = DownloadStatus.CANCELLED
-    match.analysis_status = AnalysisStatus.CANCELLED
-    match.analysis_completed_at = datetime.now(timezone.utc)
-    if match_type is not None:
-        match.match_type = match_type
-    match.error_message = None
-    await db.commit()
+# mark_failed + mark_cancelled live in app.analysis.persistence.status — re-exported below.
 
 
 __all__ = [
