@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.analysis.core.awpy import AwpyColumn
 from app.analysis.core.classify import classify_grenade
 
 
@@ -44,35 +45,38 @@ def normalise_grenades(df: Any) -> Any:
     """
     if df is None:
         return None
-    if "grenade_type" not in df.columns or "entity_id" not in df.columns:
+    gtype = AwpyColumn.GRENADE_TYPE.value
+    eid = AwpyColumn.ENTITY_ID.value
+    tick = AwpyColumn.TICK.value
+    rn = AwpyColumn.ROUND_NUM.value
+    thrower = AwpyColumn.THROWER_STEAMID.value
+    if gtype not in df.columns or eid not in df.columns:
         return df
 
     import polars as pl
 
-    df = df.filter(df["grenade_type"].str.contains("Projectile"))
+    df = df.filter(df[gtype].str.contains("Projectile"))
     if df.is_empty():
         return None
 
-    df = df.sort("tick")
-    df = df.group_by(["round_num", "entity_id"]).agg(
+    df = df.sort(tick)
+    df = df.group_by([rn, eid]).agg(
         [
-            pl.col("tick").first().alias("tick"),
-            pl.col("tick").last().alias("tick_land"),
-            pl.col("grenade_type").first(),
-            pl.col("thrower_steamid").first(),
+            pl.col(tick).first().alias(tick),
+            pl.col(tick).last().alias("tick_land"),
+            pl.col(gtype).first(),
+            pl.col(thrower).first(),
             pl.col("X").first().alias("throw_x"),
             pl.col("Y").first().alias("throw_y"),
             pl.col("Z").first().alias("throw_z"),
             pl.col("X").last().alias("land_x"),
             pl.col("Y").last().alias("land_y"),
             pl.col("Z").last().alias("land_z"),
-            pl.struct(["tick", "X", "Y", "Z"]).alias("trajectory"),
+            pl.struct([tick, "X", "Y", "Z"]).alias("trajectory"),
         ]
     )
     df = df.with_columns(
-        pl.col("grenade_type").map_elements(
-            _normalise_grenade_type, return_dtype=pl.Utf8
-        )
+        pl.col(gtype).map_elements(_normalise_grenade_type, return_dtype=pl.Utf8)
     )
     # Forward-compat aliases that downstream code already reads.
     df = df.rename({"throw_x": "X", "throw_y": "Y", "throw_z": "Z"})

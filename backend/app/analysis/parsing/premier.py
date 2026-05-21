@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from app.analysis.core.values import RANK_TYPE_TO_MATCH_TYPE, MatchType
 
-def read_match_type(path: str) -> str | None:
+
+def read_match_type(path: str) -> MatchType | None:
     """Classify a downloaded demo as Premier / Competitive / Wingman.
 
     Reads one tick of ``CCSPlayerController.m_iCompetitiveRankType``. The
@@ -24,8 +26,8 @@ def read_match_type(path: str) -> str | None:
        7 → Wingman
        other / missing → unknown
 
-    Returns one of ``"premier" / "competitive" / "wingman" / "unknown"``
-    or ``None`` if the demo file can't be parsed at all.
+    Returns ``MatchType.PREMIER / COMPETITIVE / WINGMAN / UNKNOWN`` or
+    ``None`` if the demo file can't be parsed at all.
     """
     from demoparser2 import DemoParser
 
@@ -56,7 +58,7 @@ def read_match_type(path: str) -> str | None:
     # All 10 players in a single match share the same rank_type; use mode
     # to ride out any single-player oddities (e.g. private profile).
     rank_type = int(values.mode().iloc[0])
-    return {11: "premier", 12: "competitive", 7: "wingman"}.get(rank_type, "unknown")
+    return RANK_TYPE_TO_MATCH_TYPE.get(rank_type, MatchType.UNKNOWN)
 
 
 class PremierRatingProbe(NamedTuple):

@@ -60,11 +60,16 @@ class AwpyColumn(StrEnum):
     CURRENT_EQUIP_VALUE = "current_equip_value"
     EQUIP_VALUE = "equip_value"
     EQUIPMENT_VALUE = "equipment_value"
+    BALANCE = "balance"
+    ARMOR_VALUE = "armor_value"
 
     IS_ALIVE = "is_alive"
     YAW = "yaw"
     PITCH = "pitch"
     ITEM = "item"
+
+    GRENADE_TYPE = "grenade_type"
+    ENTITY_ID = "entity_id"
 
 
 class AwpyFrame(StrEnum):

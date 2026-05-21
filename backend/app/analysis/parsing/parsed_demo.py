@@ -10,18 +10,20 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.analysis.core.awpy import AwpyColumn
+
 # Extra player-level properties to extract from the per-tick state. These
 # unlock per-buy-state K/D, money tracking, armor-aware metrics, plus the
 # yaw/is_alive columns the replay needs. Names match demoparser2's
 # property catalog.
-EXTRA_PLAYER_PROPS = [
-    "current_equip_value",
-    "round_start_equip_value",
-    "balance",
-    "armor_value",
-    "yaw",
-    "pitch",
-    "is_alive",
+EXTRA_PLAYER_PROPS: list[str] = [
+    AwpyColumn.CURRENT_EQUIP_VALUE.value,
+    AwpyColumn.ROUND_START_EQUIP_VALUE.value,
+    AwpyColumn.BALANCE.value,
+    AwpyColumn.ARMOR_VALUE.value,
+    AwpyColumn.YAW.value,
+    AwpyColumn.PITCH.value,
+    AwpyColumn.IS_ALIVE.value,
 ]
 
 

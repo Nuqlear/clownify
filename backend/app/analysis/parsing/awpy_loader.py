@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.analysis.core.awpy import AwpyEvent, AwpyFrame
 from app.analysis.parsing.flashes import finalise_player_blind
 from app.analysis.parsing.grenades import normalise_grenades
 from app.analysis.parsing.parsed_demo import EXTRA_PLAYER_PROPS, ParsedDemo
@@ -32,24 +33,25 @@ def parse_demo(path: str) -> ParsedDemo:
     # cheaper than per-event calls — each would otherwise walk the file).
     parser = DemoParser(path)
     events_by_name = _parse_events_batched(
-        parser, ["player_blind", "item_purchase", "item_pickup"]
+        parser,
+        [AwpyEvent.PLAYER_BLIND.value, AwpyEvent.ITEM_PURCHASE.value, AwpyEvent.ITEM_PICKUP.value],
     )
-    flashes = finalise_player_blind(events_by_name.get("player_blind"))
-    item_purchases = _to_polars_or_none(events_by_name.get("item_purchase"))
-    item_pickups = _to_polars_or_none(events_by_name.get("item_pickup"))
+    flashes = finalise_player_blind(events_by_name.get(AwpyEvent.PLAYER_BLIND.value))
+    item_purchases = _to_polars_or_none(events_by_name.get(AwpyEvent.ITEM_PURCHASE.value))
+    item_pickups = _to_polars_or_none(events_by_name.get(AwpyEvent.ITEM_PICKUP.value))
 
     return ParsedDemo(
-        kills=_attr_or_none(demo, "kills"),
-        damages=_attr_or_none(demo, "damages"),
-        grenades=normalise_grenades(_attr_or_none(demo, "grenades")),
-        smokes=_attr_or_none(demo, "smokes"),
-        infernos=_attr_or_none(demo, "infernos"),
+        kills=_attr_or_none(demo, AwpyFrame.KILLS.value),
+        damages=_attr_or_none(demo, AwpyFrame.DAMAGES.value),
+        grenades=normalise_grenades(_attr_or_none(demo, AwpyFrame.GRENADES.value)),
+        smokes=_attr_or_none(demo, AwpyFrame.SMOKES.value),
+        infernos=_attr_or_none(demo, AwpyFrame.INFERNOS.value),
         flashes=flashes,
-        shots=_attr_or_none(demo, "shots"),
-        footsteps=_attr_or_none(demo, "footsteps"),
-        rounds=_attr_or_none(demo, "rounds"),
-        ticks=_attr_or_none(demo, "ticks"),
-        bomb=_attr_or_none(demo, "bomb"),
+        shots=_attr_or_none(demo, AwpyFrame.SHOTS.value),
+        footsteps=_attr_or_none(demo, AwpyFrame.FOOTSTEPS.value),
+        rounds=_attr_or_none(demo, AwpyFrame.ROUNDS.value),
+        ticks=_attr_or_none(demo, AwpyFrame.TICKS.value),
+        bomb=_attr_or_none(demo, AwpyFrame.BOMB.value),
         item_purchases=item_purchases,
         item_pickups=item_pickups,
         header=_header_to_dict(getattr(demo, "header", {})),

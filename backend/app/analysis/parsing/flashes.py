@@ -10,6 +10,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.analysis.core.awpy import (
+    ROUND_END_TICK_VARIANTS,
+    ROUND_NUM_VARIANTS,
+    ROUND_START_TICK_VARIANTS,
+    AwpyColumn,
+)
+from app.analysis.core.pick import pick_col
+from app.analysis.core.values import GrenadeType
+
 
 def finalise_player_blind(df: Any) -> Any:
     """Normalise the ``player_blind`` DataFrame columns.
@@ -24,10 +33,12 @@ def finalise_player_blind(df: Any) -> Any:
     import polars as pl
 
     pl_df = pl.from_pandas(df)
-    if "user_steamid" in pl_df.columns:
-        pl_df = pl_df.rename({"user_steamid": "flashed_steamid"})
-    if "round_num" not in pl_df.columns:
-        pl_df = pl_df.with_columns(pl.lit(0).alias("round_num"))
+    if AwpyColumn.USER_STEAMID.value in pl_df.columns:
+        pl_df = pl_df.rename(
+            {AwpyColumn.USER_STEAMID.value: AwpyColumn.FLASHED_STEAMID.value}
+        )
+    if AwpyColumn.ROUND_NUM.value not in pl_df.columns:
+        pl_df = pl_df.with_columns(pl.lit(0).alias(AwpyColumn.ROUND_NUM.value))
     if "is_teammate" not in pl_df.columns:
         pl_df = pl_df.with_columns(pl.lit(False).alias("is_teammate"))
     return pl_df
@@ -63,15 +74,10 @@ def enrich_flashes(
 
     import polars as pl
 
-    # Tolerate awpy column-name drift the same way round_meta does.
-    start_col = "start_tick" if "start_tick" in rounds_df.columns else "start"
-    end_col = (
-        "end_tick"
-        if "end_tick" in rounds_df.columns
-        else ("official_end" if "official_end" in rounds_df.columns else "end")
-    )
-    round_col = "round_num" if "round_num" in rounds_df.columns else "round_number"
-    if start_col not in rounds_df.columns or end_col not in rounds_df.columns:
+    start_col = pick_col(rounds_df, *ROUND_START_TICK_VARIANTS)
+    end_col = pick_col(rounds_df, *ROUND_END_TICK_VARIANTS)
+    round_col = pick_col(rounds_df, *ROUND_NUM_VARIANTS) or AwpyColumn.ROUND_NUM.value
+    if start_col is None or end_col is None:
         return flashes_df
 
     windows = [
@@ -93,13 +99,14 @@ def enrich_flashes(
     # Build (round, thrower) -> [(entity_id, tick_land)] for flashbang
     # projectiles so we can attribute each player_blind to a specific entity.
     flashbang_index: dict[tuple[int, int], list[tuple[int, int]]] = {}
-    if grenades_df is not None and "grenade_type" in grenades_df.columns:
+    gtype = AwpyColumn.GRENADE_TYPE.value
+    if grenades_df is not None and gtype in grenades_df.columns:
         for g in grenades_df.iter_rows(named=True):
-            if (g.get("grenade_type") or "") != "flashbang":
+            if (g.get(gtype) or "") != GrenadeType.FLASHBANG.value:
                 continue
-            rn = g.get("round_num")
-            thrower = g.get("thrower_steamid")
-            ent = g.get("entity_id")
+            rn = g.get(AwpyColumn.ROUND_NUM.value)
+            thrower = g.get(AwpyColumn.THROWER_STEAMID.value)
+            ent = g.get(AwpyColumn.ENTITY_ID.value)
             tick_land = g.get("tick_land")
             if rn is None or thrower is None or ent is None or tick_land is None:
                 continue
@@ -111,12 +118,12 @@ def enrich_flashes(
     enriched_team: list[bool] = []
     enriched_entity: list[int | None] = []
     for row in flash_rows:
-        tick = row.get("tick")
+        tick = row.get(AwpyColumn.TICK.value)
         rn = _round_for_tick(int(tick)) if tick is not None else 0
         enriched_rounds.append(rn)
 
-        attacker = row.get("attacker_steamid")
-        victim = row.get("flashed_steamid")
+        attacker = row.get(AwpyColumn.ATTACKER_STEAMID.value)
+        victim = row.get(AwpyColumn.FLASHED_STEAMID.value)
         roster = rosters.get(rn, {})
         a_side = roster.get(int(attacker)) if attacker is not None else None
         v_side = roster.get(int(victim)) if victim is not None else None
@@ -145,9 +152,9 @@ def enrich_flashes(
 
     return flashes_df.with_columns(
         [
-            pl.Series("round_num", enriched_rounds, dtype=pl.Int64),
+            pl.Series(AwpyColumn.ROUND_NUM.value, enriched_rounds, dtype=pl.Int64),
             pl.Series("is_teammate", enriched_team, dtype=pl.Boolean),
-            pl.Series("entity_id", enriched_entity, dtype=pl.Int64),
+            pl.Series(AwpyColumn.ENTITY_ID.value, enriched_entity, dtype=pl.Int64),
         ]
     )
 
