@@ -21,16 +21,15 @@ Polarity = Literal["positive", "lowlight", "neutral"]
 
 
 class HighlightType(StrEnum):
-    # Skill — always-emit
+    # Skill
     ACE = "ace"
     CLUTCH_1V5_WON = "clutch_1v5_won"
-    MULTI_KILL_3_IN_5S = "multi_kill_3_in_5s"
-    MULTI_KILL_4_IN_5S = "multi_kill_4_in_5s"
-    MULTI_KILL_5_IN_5S = "multi_kill_5_in_5s"
-    # Skill — gated by clutch_is_meaningful
     CLUTCH_1V4_WON = "clutch_1v4_won"
     CLUTCH_1V3_WON = "clutch_1v3_won"
     CLUTCH_1V2_WON = "clutch_1v2_won"
+    MULTI_KILL_3_IN_5S = "multi_kill_3_in_5s"
+    MULTI_KILL_4_IN_5S = "multi_kill_4_in_5s"
+    MULTI_KILL_5_IN_5S = "multi_kill_5_in_5s"
     # Round performance (event-level, no MVP attribution)
     CLEAN_ROUND = "clean_round"
     # Specialty kills / mechanical
@@ -79,7 +78,7 @@ class HighlightTypeMeta:
 # whatever order they appear here. Keep label short (≤ 2 words ideal),
 # description as one sentence — both are user-visible.
 META: dict[HighlightType, HighlightTypeMeta] = {
-    # --- skill: always-emit ---
+    # --- skill ---
     HighlightType.ACE: HighlightTypeMeta(
         HighlightType.ACE, "Ace",
         "5 kills in one round.",
@@ -105,20 +104,19 @@ META: dict[HighlightType, HighlightTypeMeta] = {
         "5 kills inside a 5-second window.",
         "positive", 120,
     ),
-    # --- skill: gated ---
     HighlightType.CLUTCH_1V4_WON: HighlightTypeMeta(
         HighlightType.CLUTCH_1V4_WON, "1v4 clutch",
-        "Last alive, won 1v4 in a meaningful round (overtime, eco vs full buy, or late + close).",
+        "Last alive, won the round against 4 opponents.",
         "positive", 80,
     ),
     HighlightType.CLUTCH_1V3_WON: HighlightTypeMeta(
         HighlightType.CLUTCH_1V3_WON, "1v3 clutch",
-        "Last alive, won 1v3 in a meaningful round (overtime, eco vs full buy, or late + close).",
+        "Last alive, won the round against 3 opponents.",
         "positive", 55,
     ),
     HighlightType.CLUTCH_1V2_WON: HighlightTypeMeta(
         HighlightType.CLUTCH_1V2_WON, "1v2 clutch",
-        "Last alive, won 1v2 in a meaningful round (overtime, eco vs full buy, or late + close).",
+        "Last alive, won the round against 2 opponents.",
         "positive", 25,
     ),
     # --- round performance ---

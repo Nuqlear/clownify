@@ -788,7 +788,7 @@ function EventRow({ event, currentTick, startTick, playerMap }) {
           )}
           {teamies.length > 0 && (
             <span style={{ display: "inline-flex", flexWrap: "wrap" }}>
-              <span style={{ color: "var(--fg-3)" }}>{enemies.length > 0 ? " · ally " : "ally "}</span>
+              <span style={{ color: "var(--fg-3)", marginRight: 4 }}>{enemies.length > 0 ? "· ally" : "ally"}</span>
               {renderGroup(teamies, "var(--danger, #d4574e)")}
             </span>
           )}

@@ -17,24 +17,15 @@ from app.analysis.detectors.base import (
     HighlightCandidateDetected,
 )
 from app.analysis.highlight_types import HighlightType
-from app.analysis.round_meta import RoundMeta
 from app.analysis.side import Side
-
-# Thresholds for `clutch_is_meaningful` gate.
-ECO_EQUIP_CEILING = 2000
-FULL_BUY_EQUIP_FLOOR = 3500
-LATE_ROUND_THRESHOLD = 12
-CLOSE_SCORE_GAP = 2
-OVERTIME_ROUND_THRESHOLD = 24
 
 # Last-second defuse: bomb defused with under this many ticks of fuse left.
 LAST_SECOND_DEFUSE_MAX_REMAINING_TICKS = 2 * 64  # 2 seconds
 
 
 class ClutchDetector(Detector):
-    """1vN clutches won (N ∈ {2,3,4,5}). 1v5 always emits; 1v2/1v3/1v4
-    require `_clutch_is_meaningful` (overtime, eco vs full buy, or
-    late + close score). 1v1 dropped from the catalog."""
+    """1vN clutches won, N ∈ {2,3,4,5}. All tiers emit unconditionally;
+    rarity is reflected in ``base_score`` rather than a meaningfulness gate."""
 
     key = HighlightType.CLUTCH_1V5_WON
 
@@ -80,15 +71,6 @@ class ClutchDetector(Detector):
                 if not (2 <= opponents <= 5):
                     continue
                 if round_meta.winner_side != clutcher_side.value:
-                    break
-
-                if opponents < 5 and not _clutch_is_meaningful(
-                    round_meta=round_meta,
-                    clutcher=clutcher,
-                    clutcher_side=clutcher_side,
-                    roster=roster,
-                    round_start_equip=ctx.round_start_equip,
-                ):
                     break
 
                 type_ = f"clutch_1v{opponents}_won"
@@ -185,53 +167,9 @@ class LastSecondDefuseDetector(Detector):
         return out
 
 
-def _clutch_is_meaningful(
-    *,
-    round_meta: RoundMeta,
-    clutcher: int,
-    clutcher_side: Side,
-    roster: dict[int, str],
-    round_start_equip: dict[tuple[int, int], int],
-) -> bool:
-    """Gate for 1v2/1v3/1v4 clutch highlights — see design.md D2.
-
-    Holds when any of:
-      * Overtime (round_number > 24);
-      * Eco/half-buy clutcher (< 2000) vs full-buy opponents (avg > 3500);
-      * Late regulation (round >= 12) AND close score (|gap| <= 2).
-    """
-    if round_meta.round_number > OVERTIME_ROUND_THRESHOLD:
-        return True
-
-    score_gap = abs(round_meta.t_score_before - round_meta.ct_score_before)
-    if round_meta.round_number >= LATE_ROUND_THRESHOLD and score_gap <= CLOSE_SCORE_GAP:
-        return True
-
-    clutcher_equip = round_start_equip.get((round_meta.round_number, clutcher))
-    if clutcher_equip is None or clutcher_equip >= ECO_EQUIP_CEILING:
-        return False
-
-    opponent_side = clutcher_side.opposite.value
-    opponent_ids = [sid for sid, side in roster.items() if side == opponent_side]
-    opp_equips = [
-        round_start_equip[(round_meta.round_number, sid)]
-        for sid in opponent_ids
-        if (round_meta.round_number, sid) in round_start_equip
-    ]
-    if not opp_equips:
-        return False
-    avg_opp = sum(opp_equips) / len(opp_equips)
-    return avg_opp > FULL_BUY_EQUIP_FLOOR
-
-
 __all__ = [
-    "CLOSE_SCORE_GAP",
     "ClutchDefuseDetector",
     "ClutchDetector",
-    "ECO_EQUIP_CEILING",
-    "FULL_BUY_EQUIP_FLOOR",
     "LAST_SECOND_DEFUSE_MAX_REMAINING_TICKS",
-    "LATE_ROUND_THRESHOLD",
     "LastSecondDefuseDetector",
-    "OVERTIME_ROUND_THRESHOLD",
 ]

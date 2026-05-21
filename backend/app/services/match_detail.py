@@ -394,13 +394,6 @@ def _duel_rollup(
 # is strong enough to keep cross-grenade collisions rare.
 _GRENADE_EFFECT_WINDOW_TICKS = 20 * 64
 
-# Tighter window for flash attribution: flashbangs fuse in ~1.5s and the
-# player_blind events fire on the same tick as detonation. Flash rows are
-# stored with round_number=0 (demoparser2's event tables don't carry round_num
-# — see parser._read_player_blind), so we can't filter by round; the tight
-# tick window + thrower match is strong enough.
-_FLASH_ATTRIBUTION_WINDOW_TICKS = 3 * 64
-
 # Which damage-row weapon slugs count toward each grenade type. Keyed by
 # the normalised grenade type stored on the ``grenades`` row.
 _HE_DAMAGE_SLUGS: frozenset[str] = frozenset({"hegrenade", "he"})
@@ -426,31 +419,24 @@ async def _grenades(
         .scalars()
         .all()
     )
-    # Pre-resolve which flashbang each player_blind event belongs to. A
-    # chain-throw of two flashbangs by the same player within the attribution
-    # window would otherwise have both events credited to *both* grenades —
-    # the same enemy ends up "flashed" twice and the duration doubles.
-    # Assignment rule: each Flash row belongs to the single grenade whose
-    # detonation tick is closest, within the window.
-    flashbang_grenades = [g for g in rows if g.grenade_type == "flashbang"]
+    # Resolve which flashbang each player_blind event belongs to via the
+    # ``entity_id`` persisted at parse time (see ``parser.enrich_flashes``).
+    # Old matches stored before the Phase 2 reparse have ``entity_id IS NULL``
+    # on flashes — those rows stay unattributed and the grenade row simply
+    # reports zero flashed players. Re-running the admin reparse on stale
+    # matches fills them in.
+    grenade_by_entity: dict[tuple[int, int], int] = {
+        (g.round_number, g.entity_id): g.id
+        for g in rows
+        if g.grenade_type == "flashbang" and g.entity_id is not None
+    }
     flash_owner: dict[int, int] = {}
     for f in flashes:
-        if f.tick_detonated is None:
+        if f.entity_id is None:
             continue
-        best_g_id: int | None = None
-        best_delta = _FLASH_ATTRIBUTION_WINDOW_TICKS + 1
-        for g in flashbang_grenades:
-            if f.thrower_steam_id != g.thrower_steam_id:
-                continue
-            detonate = _detonation_tick(g)
-            if detonate is None:
-                continue
-            delta = abs(f.tick_detonated - detonate)
-            if delta < best_delta:
-                best_delta = delta
-                best_g_id = g.id
-        if best_g_id is not None:
-            flash_owner[f.id] = best_g_id
+        g_id = grenade_by_entity.get((f.round_number, f.entity_id))
+        if g_id is not None:
+            flash_owner[f.id] = g_id
 
     out: list[GrenadeRead] = []
     for g in rows:

@@ -15,6 +15,11 @@ from app.models.base import Base
 
 class TickSnapshot(Base):
     __tablename__ = "tick_snapshots"
+    # HASH-partitioned on ``match_id`` into 16 partitions. The PK includes
+    # match_id so it propagates as a local index on each partition. Single-
+    # match reads (``WHERE match_id = X``) prune to one partition; vacuum
+    # runs per partition and stays bounded as the corpus grows.
+    __table_args__ = {"postgresql_partition_by": "HASH (match_id)"}
 
     match_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("matches.steam_match_id", ondelete="CASCADE"), primary_key=True

@@ -197,19 +197,6 @@ def test_clutch_defuse_only_when_lone_ct_survives() -> None:
     assert clutch[0].base_score == 60
 
 
-def _ticks(rows: list[dict[str, object]]) -> pl.DataFrame:
-    """Build a synthetic ticks DataFrame carrying round_start_equip_value."""
-    return pl.DataFrame(
-        rows,
-        schema={
-            "round_num": pl.Int64,
-            "tick": pl.Int64,
-            "steamid": pl.Int64,
-            "round_start_equip_value": pl.Int64,
-        },
-    )
-
-
 def _three_kills_for_burst(round_num: int, attacker: int, victims_side: str, victims: list[int], start_tick: int, spacing: int) -> list[dict[str, object]]:
     return [
         {
@@ -311,8 +298,8 @@ def _clutch_kills_1v2(round_num: int, clutcher: int) -> list[dict[str, object]]:
     ]
 
 
-def test_clutch_1v2_passes_gate_in_late_close_round() -> None:
-    """Round 18 of a 9-9 game: 1v2 should emit (late + close)."""
+def test_clutch_1v2_emits_when_won() -> None:
+    """A friend winning a 1v2 emits a clutch_1v2_won row."""
     parsed = ParsedDemo(kills=_kills(_clutch_kills_1v2(round_num=18, clutcher=1)))
     rounds = [RoundMeta(round_number=18, winner_side="T", t_score_before=9, ct_score_before=9)]
     rosters = {18: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
@@ -323,38 +310,17 @@ def test_clutch_1v2_passes_gate_in_late_close_round() -> None:
     assert clutches[0].base_score == 25
 
 
-def test_clutch_1v2_fails_gate_in_early_stomp_round() -> None:
-    """Round 4 of a 3-0 stomp: 1v2 should NOT emit (gate fails)."""
+def test_clutch_1v2_emits_in_early_stomp_round() -> None:
+    """Regression: 1v2s emit even in low-stakes rounds — base_score and
+    match_weight carry the "how impressive" weight, not a binary gate."""
     parsed = ParsedDemo(kills=_kills(_clutch_kills_1v2(round_num=4, clutcher=1)))
     rounds = [RoundMeta(round_number=4, winner_side="T", t_score_before=0, ct_score_before=3)]
     rosters = {4: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
-    assert not any(h.type == "clutch_1v2_won" for h in highlights)
-
-
-def test_clutch_1v2_passes_gate_on_eco_vs_buy() -> None:
-    """Mid-game stomp BUT clutcher on eco vs full-buy: gate passes via eco rule."""
-    parsed = ParsedDemo(
-        kills=_kills(_clutch_kills_1v2(round_num=8, clutcher=1)),
-        ticks=_ticks(
-            [
-                {"round_num": 8, "tick": 1, "steamid": 1, "round_start_equip_value": 1000},  # clutcher eco
-                {"round_num": 8, "tick": 1, "steamid": 21, "round_start_equip_value": 4500},
-                {"round_num": 8, "tick": 1, "steamid": 22, "round_start_equip_value": 4500},
-                {"round_num": 8, "tick": 1, "steamid": 23, "round_start_equip_value": 4500},
-                {"round_num": 8, "tick": 1, "steamid": 24, "round_start_equip_value": 4500},
-                {"round_num": 8, "tick": 1, "steamid": 25, "round_start_equip_value": 4500},
-            ]
-        ),
-    )
-    rounds = [RoundMeta(round_number=8, winner_side="T", t_score_before=2, ct_score_before=5)]
-    rosters = {8: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
-    highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     assert any(h.type == "clutch_1v2_won" for h in highlights)
 
 
-def test_clutch_1v5_always_emits_regardless_of_gate() -> None:
-    """1v5 is always-emit; gate doesn't apply to it."""
+def test_clutch_1v5_emits() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [

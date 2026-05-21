@@ -77,6 +77,11 @@ class Grenade(Base):
     thrower_steam_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     grenade_type: Mapped[str] = mapped_column(String(32), nullable=False)  # smoke/flash/he/molotov/incendiary/decoy
 
+    # awpy's per-projectile entity index. Stable within ``(match_id, round_number)``
+    # so smokes/infernos/flashes carry the same entity_id and can be linked
+    # back to the originating grenade via a single index lookup.
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     throw_position: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     throw_velocity: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # Array of {"tick": int, "x": float, "y": float, "z": float}
@@ -85,6 +90,12 @@ class Grenade(Base):
 
 
 Index("ix_grenades_match_round", Grenade.match_id, Grenade.round_number)
+Index(
+    "ix_grenades_match_round_entity",
+    Grenade.match_id,
+    Grenade.round_number,
+    Grenade.entity_id,
+)
 
 
 class Smoke(Base):
@@ -97,6 +108,9 @@ class Smoke(Base):
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
 
     grenade_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("grenades.id", ondelete="SET NULL"), nullable=True)
+    # See ``Grenade.entity_id``. Lets the match-detail read path link a smoke
+    # back to its grenade via ``(match_id, round_number, entity_id)``.
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thrower_steam_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tick_deployed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tick_expired: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -116,6 +130,8 @@ class Inferno(Base):
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
 
     grenade_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("grenades.id", ondelete="SET NULL"), nullable=True)
+    # See ``Grenade.entity_id``.
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thrower_steam_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tick_started: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tick_ended: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -135,6 +151,10 @@ class Flash(Base):
     round_number: Mapped[int] = mapped_column(Integer, nullable=False)
 
     grenade_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("grenades.id", ondelete="SET NULL"), nullable=True)
+    # See ``Grenade.entity_id``. For flashes this is correlated at parse time
+    # (the underlying ``player_blind`` event has no projectile reference) by
+    # nearest detonation tick within the flash attribution window.
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thrower_steam_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tick_detonated: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Array of {"steam_id": int, "blind_duration_seconds": float, "is_teammate": bool}

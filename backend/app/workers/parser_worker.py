@@ -52,7 +52,12 @@ from app.analysis.parser import (
     read_match_type,
     read_premier_ratings,
 )
-from app.analysis.persistence import mark_cancelled, mark_complete, mark_failed, persist_match
+from app.analysis.persistence import (
+    mark_cancelled,
+    mark_failed,
+    persist_match,
+    refresh_player_profiles,
+)
 from app.analysis.round_meta import RoundMeta, compute_round_meta
 from app.analysis.stats import compute_counting_stats
 from app.analysis.parser import enrich_flashes
@@ -206,10 +211,38 @@ async def do_download(match_id: int, share_code: str | None) -> None:
         await _mark_download_failed(match_id, "gc-bridge returned no demo URL")
         return
 
+    async def _bump_attempt() -> None:
+        """Increment download_attempts before each actual Valve fetch.
+
+        Fires from inside ``download_demo`` exactly when we're about to hit
+        the network (skipped on the S3-cache-hit no-op path). Runs whether
+        or not the fetch later succeeds, so the counter reflects real
+        attempts and surfaces flaky downloads to the admin UI.
+        """
+        async with async_session_maker() as db:
+            await db.execute(
+                update(Match)
+                .where(Match.steam_match_id == match_id)
+                .values(download_attempts=Match.download_attempts + 1)
+            )
+            await db.commit()
+
     try:
-        await download_demo(steam_match_id=match_id, demo_url=info.demo_url)
+        await download_demo(
+            steam_match_id=match_id,
+            demo_url=info.demo_url,
+            on_fetch_attempt=_bump_attempt,
+        )
     except DownloadError as e:
         await _mark_download_failed(match_id, str(e))
+        return
+    except Exception as e:
+        # Anything else (httpx transport errors, boto S3 errors, bz2 errors,
+        # ...) would otherwise propagate up and leave the row stuck in
+        # ``download_status='downloading'`` until the 15-min zombie sweep.
+        # Surface the exception type for easier diagnosis.
+        log.exception("parser: download raised unexpectedly match=%s", match_id)
+        await _mark_download_failed(match_id, f"{type(e).__name__}: {e}")
         return
 
     async with async_session_maker() as db:
@@ -241,17 +274,19 @@ async def _mark_download_failed(match_id: int, reason: str) -> None:
 
 
 async def _stage_demo(match_id: int) -> str:
-    """Pull ``<match_id>.dem`` from S3 into a tempfile and return its path."""
+    """Pull ``<match_id>.dem`` from S3 into a tempfile and return its path.
+
+    Streams in chunks via ``download_fileobj`` rather than buffering the
+    entire decompressed demo (~150-300 MB) in RAM. With three parser-worker
+    replicas this previously peaked at ~1 GB transient memory.
+    """
     bucket = get_settings().s3_bucket
     key = decompressed_key(match_id)
     fd, path = tempfile.mkstemp(suffix=".dem", prefix=f"clownify-{match_id}-")
     os.close(fd)
     async with s3_client() as s3:
-        obj = await s3.get_object(Bucket=bucket, Key=key)  # type: ignore[attr-defined]
-        async with obj["Body"] as stream:
-            data = await stream.read()
-    with open(path, "wb") as f:
-        f.write(data)
+        with open(path, "wb") as f:
+            await s3.download_fileobj(bucket, key, f)  # type: ignore[attr-defined]
     return path
 
 
@@ -348,7 +383,9 @@ async def process_match(match_id: int) -> None:
         # demoparser2's player_blind event has neither round_num nor
         # is_teammate. Backfill both now that we have rounds + rosters, so
         # both stat computation and flash persistence see correct values.
-        parsed.flashes = enrich_flashes(parsed.flashes, parsed.rounds, rosters)
+        parsed.flashes = enrich_flashes(
+            parsed.flashes, parsed.rounds, rosters, parsed.grenades
+        )
 
         mvp_per_round = {r.round_number: r.mvp_steam_id for r in rounds if r.mvp_steam_id}
         opening_killer = {r.round_number: r.opening_kill_steam_id for r in rounds}
@@ -403,8 +440,13 @@ async def process_match(match_id: int) -> None:
             first_round = min(rosters.keys())
             side_per_player = dict(rosters[first_round])
 
+        # Single-commit lifecycle: persist + analysis_status flip ride one TX
+        # so a crash between them is impossible. persist_match does NOT touch
+        # Steam HTTP — it returns the stale SteamID list, which we refresh in
+        # a separate session (with advisory-lock self-coordination) AFTER the
+        # commit releases parse-time row locks.
         async with async_session_maker() as db:
-            await persist_match(
+            stale_player_ids = await persist_match(
                 db,
                 match_id=match_id,
                 parsed=parsed,
@@ -415,7 +457,12 @@ async def process_match(match_id: int) -> None:
                 side_per_player=side_per_player,
                 premier_ratings=premier_ratings,
             )
-            await mark_complete(db, match_id)
+            match_row = await db.get(Match, match_id)
+            if match_row is not None:
+                match_row.analysis_status = AnalysisStatus.COMPLETE
+                match_row.analysis_completed_at = datetime.now(timezone.utc)
+                match_row.error_message = None
+            await db.commit()
         log.info(
             "parser: match=%s complete (rounds=%d players=%d trades=%d highlights=%d)",
             match_id,
@@ -424,6 +471,14 @@ async def process_match(match_id: int) -> None:
             len(trades),
             len(highlights),
         )
+
+        if stale_player_ids:
+            try:
+                await refresh_player_profiles(stale_player_ids)
+            except Exception:
+                log.exception(
+                    "parser: post-commit profile refresh failed for match=%s", match_id
+                )
     except Exception as e:
         log.exception("parser: persist failed for match=%s", match_id)
         async with async_session_maker() as db:

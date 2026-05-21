@@ -319,22 +319,36 @@ def _finalise_player_blind(df: Any) -> Any:
     return pl_df
 
 
+# Window for attributing a ``player_blind`` event to a flashbang projectile
+# entity. A chain-throw of two flashbangs by the same player can detonate
+# within milliseconds; we pick the nearest detonation tick within this
+# window. Match the value the read-path heuristic used historically.
+_FLASH_ATTRIBUTION_WINDOW_TICKS = 3 * 64
+
+
 def enrich_flashes(
     flashes_df: Any,
     rounds_df: Any,
     rosters: dict[int, dict[int, str]],
+    grenades_df: Any = None,
 ) -> Any:
-    """Backfill ``round_num`` and ``is_teammate`` on the flashes dataframe.
+    """Backfill ``round_num``, ``is_teammate`` and ``entity_id`` on flashes.
 
-    The raw ``player_blind`` event doesn't carry either:
+    The raw ``player_blind`` event from demoparser2 doesn't carry any of:
       * ``round_num`` — derived from the flash tick + each round's
         ``start_tick``/``end_tick`` from awpy's rounds dataframe.
       * ``is_teammate`` — derived from the attacker/victim sides in the
         per-round rosters built by ``team_rosters.build_team_rosters``.
         Self-flashes get ``is_teammate=False`` so downstream code can
         special-case them by matching steam_ids.
+      * ``entity_id`` — projectile entity index from the normalised
+        grenades dataframe. Correlated by ``(round, thrower)`` + nearest
+        detonation tick within ``_FLASH_ATTRIBUTION_WINDOW_TICKS``. Lets
+        the read path link a flash row back to its grenade via a single
+        index lookup. ``None`` if no plausible flashbang is found within
+        the window (or grenades_df was not supplied).
 
-    Both fixes land in one pass so callers (stats computation,
+    All three fixes land in one pass so callers (stats computation,
     persistence) get a self-describing dataframe. If we can't determine
     a round (tick outside any round window — warm-up, overtime gap) we
     leave round_num=0; is_teammate then stays False, which keeps the
@@ -369,9 +383,26 @@ def enrich_flashes(
                 return rn
         return 0
 
+    # Build (round, thrower) -> [(entity_id, tick_land)] for flashbang projectiles
+    # so we can attribute each player_blind event to a specific entity.
+    flashbang_index: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    if grenades_df is not None and "grenade_type" in grenades_df.columns:
+        for g in grenades_df.iter_rows(named=True):
+            if (g.get("grenade_type") or "") != "flashbang":
+                continue
+            rn = g.get("round_num")
+            thrower = g.get("thrower_steamid")
+            ent = g.get("entity_id")
+            tick_land = g.get("tick_land")
+            if rn is None or thrower is None or ent is None or tick_land is None:
+                continue
+            key = (int(rn), int(thrower))
+            flashbang_index.setdefault(key, []).append((int(ent), int(tick_land)))
+
     flash_rows = list(flashes_df.iter_rows(named=True))
     enriched_rounds: list[int] = []
     enriched_team: list[bool] = []
+    enriched_entity: list[int | None] = []
     for row in flash_rows:
         tick = row.get("tick")
         rn = _round_for_tick(int(tick)) if tick is not None else 0
@@ -389,9 +420,25 @@ def enrich_flashes(
         )
         enriched_team.append(is_team)
 
+        # Attribute this player_blind to one flashbang entity. Nearest
+        # detonation tick to the flash tick within the window wins.
+        ent_id: int | None = None
+        if attacker is not None and tick is not None:
+            candidates = flashbang_index.get((rn, int(attacker)))
+            if candidates:
+                flash_tick = int(tick)
+                best_delta = _FLASH_ATTRIBUTION_WINDOW_TICKS + 1
+                for entity_id, detonate_tick in candidates:
+                    delta = abs(flash_tick - detonate_tick)
+                    if delta < best_delta:
+                        best_delta = delta
+                        ent_id = entity_id
+        enriched_entity.append(ent_id)
+
     return flashes_df.with_columns([
         pl.Series("round_num", enriched_rounds, dtype=pl.Int64),
         pl.Series("is_teammate", enriched_team, dtype=pl.Boolean),
+        pl.Series("entity_id", enriched_entity, dtype=pl.Int64),
     ])
 
 

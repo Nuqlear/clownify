@@ -759,10 +759,9 @@ async def _biggest_clutch(
     """Highest 1vN bucket the player has ever won in the window.
 
     Uses the ``clutch_1vN_won`` counters on ``match_player_stats`` directly
-    rather than ``highlight_candidates`` — the highlight catalog gates 1v2/
-    1v3/1v4 behind ``clutch_is_meaningful`` and never emits 1v1s, so plenty
-    of real clutches don't appear there. Linking match is the most recent
-    one where the player won at the top bucket.
+    rather than ``highlight_candidates`` — the highlight catalog drops 1v1s,
+    so a player whose only clutches are 1v1s wouldn't appear there. Linking
+    match is the most recent one where the player won at the top bucket.
     """
     label = "Biggest clutch"
     for bucket_int in (5, 4, 3, 2, 1):

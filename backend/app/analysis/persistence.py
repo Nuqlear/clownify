@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import httpx
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import async_session_maker
 from app.analysis._awpy import (
     pick_col,
     to_float,
@@ -49,6 +50,43 @@ log = logging.getLogger(__name__)
 # Downsample tick snapshots to 8 Hz at 64-tick (every 8th tick).
 TICK_STRIDE = 8
 
+# Largest table is tick_snapshots (~60k+ rows / match). Chunk the executemany
+# so a single round-trip doesn't blow out the Postgres parameter limit
+# (~65k placeholders) or build an absurdly large query string.
+_INSERT_CHUNK_ROWS = 10_000
+
+
+async def _bulk_insert_from_polars(
+    db: AsyncSession,
+    df: Any,
+    Model: type,
+    row_builder: Callable[[dict[str, Any]], dict[str, Any] | None],
+    *,
+    chunk_size: int = _INSERT_CHUNK_ROWS,
+) -> None:
+    """Build insert rows from a polars DataFrame and persist them in chunks.
+
+    ``row_builder`` receives one row as a ``dict`` (the shape produced by
+    ``polars.DataFrame.iter_rows(named=True)``) and returns either the row
+    to insert or ``None`` to drop it (e.g. tick snapshots without a steamid).
+    The insert is chunked at ``chunk_size`` rows so we never executemany a
+    60k-element list at once.
+
+    Centralises the ``if df is None: return`` guard and the bulk-insert
+    plumbing previously repeated across every ``_insert_*`` function.
+    """
+    if df is None:
+        return
+    rows: list[dict[str, Any]] = []
+    for r in df.iter_rows(named=True):
+        built = row_builder(r)
+        if built is not None:
+            rows.append(built)
+    if not rows:
+        return
+    for start in range(0, len(rows), chunk_size):
+        await db.execute(insert(Model), rows[start : start + chunk_size])
+
 
 async def persist_match(
     db: AsyncSession,
@@ -61,12 +99,17 @@ async def persist_match(
     highlights: list[HighlightCandidateDetected] | None = None,
     side_per_player: dict[int, str] | None = None,
     premier_ratings: dict[int, PremierRatingProbe] | None = None,
-) -> None:
+) -> list[int]:
     """Idempotently persist all parsed data for one match.
 
-    Caller is responsible for marking ``analysis_status`` after this returns
-    (so a crash inside this function leaves the row in the prior state with
-    its FK relationships intact).
+    Does NOT commit — the caller owns the transaction so the parse-complete
+    status flip can ride the same commit and the row never sits in a state
+    where data is written but ``analysis_status`` still says ``running``.
+
+    Returns the list of SteamIDs whose Steam profile data is stale. The
+    caller is expected to invoke :func:`refresh_player_profiles` with
+    that list AFTER the transaction commits so the (potentially slow)
+    Steam Web API call cannot hold parse-time locks.
     """
     await _delete_prior(db, match_id)
     # Backfill columns the GC didn't give us at ingest time. The CS2 GC no
@@ -87,7 +130,7 @@ async def persist_match(
         match_row.final_score_ct = final_score_ct
         if duration is not None:
             match_row.duration_seconds = int(duration)
-    await _ensure_player_rows(db, list(counting_stats.keys()))
+    stale_player_ids = await _ensure_player_rows_exist(db, list(counting_stats.keys()))
     await _insert_rounds(db, match_id, rounds_meta)
     await _insert_match_players(
         db, match_id, counting_stats, side_per_player or {}, rounds_meta,
@@ -104,7 +147,7 @@ async def persist_match(
     await _insert_tick_snapshots(db, match_id, parsed.ticks)
     await _insert_player_stats(db, match_id, counting_stats, num_rounds)
     await _insert_highlights(db, match_id, highlights or [])
-    await db.commit()
+    return stale_player_ids
 
 
 async def _insert_highlights(
@@ -155,56 +198,105 @@ async def _delete_prior(db: AsyncSession, match_id: int) -> None:
         await db.execute(delete(model).where(model.match_id == match_id))
 
 
-async def _ensure_player_rows(db: AsyncSession, steam_ids: list[int]) -> None:
-    """Insert player rows for newly-seen SteamIDs and backfill their profiles.
+async def _ensure_player_rows_exist(db: AsyncSession, steam_ids: list[int]) -> list[int]:
+    """Insert blank Player rows for any newly-seen SteamIDs.
 
-    The parser sees ~10 SteamIDs per match. Most will already be in the
-    `players` table from a previous match; the rest are inserted with bare
-    SteamID values via ON CONFLICT DO NOTHING, then we fetch their Steam
-    Web API summary + ban data in one bulk call so the UI has display
-    names and avatars even for non-friends who appear in a match.
-
-    Steam API failures are swallowed — profile data will be refreshed the
-    next time the row is touched.
+    Returns the subset of ``steam_ids`` whose profile data has never been
+    fetched (``last_summary_refresh IS NULL``). Pure DB work — no HTTP —
+    so it is safe to run inside the parse transaction. The caller is
+    expected to feed the returned list to :func:`refresh_player_profiles`
+    AFTER the parse transaction commits, so a slow Steam Web API call
+    cannot keep destructive row locks open.
     """
     if not steam_ids:
-        return
+        return []
     stmt = pg_insert(Player).values([{"steam_id": sid} for sid in steam_ids])
     stmt = stmt.on_conflict_do_nothing(index_elements=[Player.steam_id])
     await db.execute(stmt)
     await db.flush()
 
-    # Find rows that still lack a cached profile and refresh them in one batch.
-    stale_stmt = select(Player).where(
-        Player.steam_id.in_(steam_ids),
-        Player.last_summary_refresh.is_(None),
+    stale_rows = await db.execute(
+        select(Player.steam_id).where(
+            Player.steam_id.in_(steam_ids),
+            Player.last_summary_refresh.is_(None),
+        )
     )
-    stale_rows = (await db.execute(stale_stmt)).scalars().all()
-    if not stale_rows:
-        return
+    return [int(sid) for (sid,) in stale_rows.all()]
 
-    stale_ids = [int(r.steam_id) for r in stale_rows]
-    try:
-        summaries = await get_player_summaries(stale_ids)
-        bans = await get_player_bans(stale_ids)
-    except (SteamAPIError, httpx.HTTPError):
-        return
 
-    now = datetime.now(timezone.utc)
-    for row in stale_rows:
-        summary = summaries.get(int(row.steam_id))
-        if summary is not None:
-            row.display_name = summary.get("personaname")
-            row.avatar_url = summary.get("avatarfull") or summary.get("avatarmedium")
-        ban = bans.get(int(row.steam_id))
-        if ban is not None:
-            if ban.get("VACBanned"):
-                row.vac_status = f"VAC ({ban.get('NumberOfVACBans', 1)})"
-            elif ban.get("NumberOfGameBans"):
-                row.vac_status = f"Game-banned ({ban['NumberOfGameBans']})"
-            else:
-                row.vac_status = "clean"
-        row.last_summary_refresh = now
+async def refresh_player_profiles(steam_ids: list[int]) -> None:
+    """Refresh Steam summary + ban data for ``steam_ids`` in a fresh session.
+
+    Runs OUTSIDE any parse transaction so a slow Steam Web API call cannot
+    hold parse-time row locks. Concurrency is self-coordinating across
+    parser-worker replicas via transaction-scoped Postgres advisory locks:
+    each candidate SteamID is claimed with
+    ``pg_try_advisory_xact_lock(hashtext('clownify.player_refresh:<sid>'))``,
+    and IDs already held by another replica are skipped. Locks release
+    automatically on commit/rollback — no manual unlock needed.
+
+    Steam API failures are swallowed; the row stays stale and another
+    parse will retry the refresh.
+    """
+    if not steam_ids:
+        return
+    async with async_session_maker() as db:
+        claimed: list[int] = []
+        for sid in steam_ids:
+            got = (
+                await db.execute(
+                    text(
+                        "SELECT pg_try_advisory_xact_lock("
+                        "hashtext('clownify.player_refresh:' || :sid))"
+                    ),
+                    {"sid": str(sid)},
+                )
+            ).scalar()
+            if got:
+                claimed.append(sid)
+        if not claimed:
+            await db.commit()
+            return
+
+        stale_rows = (
+            await db.execute(
+                select(Player).where(
+                    Player.steam_id.in_(claimed),
+                    Player.last_summary_refresh.is_(None),
+                )
+            )
+        ).scalars().all()
+        if not stale_rows:
+            await db.commit()
+            return
+
+        stale_ids = [int(r.steam_id) for r in stale_rows]
+        try:
+            summaries = await get_player_summaries(stale_ids)
+            bans = await get_player_bans(stale_ids)
+        except (SteamAPIError, httpx.HTTPError):
+            log.warning(
+                "refresh_player_profiles: Steam API failed for %d ids", len(stale_ids)
+            )
+            await db.commit()
+            return
+
+        now = datetime.now(timezone.utc)
+        for row in stale_rows:
+            summary = summaries.get(int(row.steam_id))
+            if summary is not None:
+                row.display_name = summary.get("personaname")
+                row.avatar_url = summary.get("avatarfull") or summary.get("avatarmedium")
+            ban = bans.get(int(row.steam_id))
+            if ban is not None:
+                if ban.get("VACBanned"):
+                    row.vac_status = f"VAC ({ban.get('NumberOfVACBans', 1)})"
+                elif ban.get("NumberOfGameBans"):
+                    row.vac_status = f"Game-banned ({ban['NumberOfGameBans']})"
+                else:
+                    row.vac_status = "clean"
+            row.last_summary_refresh = now
+        await db.commit()
 
 
 async def _insert_rounds(db: AsyncSession, match_id: int, rounds: list[RoundMeta]) -> None:
@@ -344,31 +436,26 @@ def _team_score_for_side(
 
 
 async def _insert_kills(db: AsyncSession, match_id: int, df: Any) -> None:
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "tick": to_int(r.get("tick")) or 0,
-                "killer_steam_id": to_int(r.get("attacker_steamid")),
-                "victim_steam_id": to_int(r.get("victim_steamid")) or 0,
-                "assister_steam_id": to_int(r.get("assister_steamid")),
-                "flash_assister_steam_id": to_int(r.get("flash_assister_steamid")),
-                "weapon": to_str(r.get("weapon")),
-                "headshot": bool(r.get("headshot")),
-                "wallbang": bool(r.get("penetrated") or r.get("is_wallbang")),
-                "through_smoke": bool(r.get("thrusmoke") or r.get("through_smoke")),
-                "no_scope": bool(r.get("noscope") or r.get("is_no_scope")),
-                "distance": to_float(r.get("distance")),
-                "killer_position": xyz_from_row(r, prefix="attacker_"),
-                "victim_position": xyz_from_row(r, prefix="victim_"),
-            }
-        )
-    if rows:
-        await db.execute(insert(Kill), rows)
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "tick": to_int(r.get("tick")) or 0,
+            "killer_steam_id": to_int(r.get("attacker_steamid")),
+            "victim_steam_id": to_int(r.get("victim_steamid")) or 0,
+            "assister_steam_id": to_int(r.get("assister_steamid")),
+            "flash_assister_steam_id": to_int(r.get("flash_assister_steamid")),
+            "weapon": to_str(r.get("weapon")),
+            "headshot": bool(r.get("headshot")),
+            "wallbang": bool(r.get("penetrated") or r.get("is_wallbang")),
+            "through_smoke": bool(r.get("thrusmoke") or r.get("through_smoke")),
+            "no_scope": bool(r.get("noscope") or r.get("is_no_scope")),
+            "distance": to_float(r.get("distance")),
+            "killer_position": xyz_from_row(r, prefix="attacker_"),
+            "victim_position": xyz_from_row(r, prefix="victim_"),
+        }
+
+    await _bulk_insert_from_polars(db, df, Kill, build)
 
 
 async def _insert_damages(db: AsyncSession, match_id: int, df: Any) -> None:
@@ -386,23 +473,21 @@ async def _insert_damages(db: AsyncSession, match_id: int, df: Any) -> None:
     armor_col = pick_col(df, "dmg_armor", "armor_damage")
     if dmg_col is None:
         return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "tick": to_int(r.get("tick")) or 0,
-                "attacker_steam_id": to_int(r.get("attacker_steamid")),
-                "victim_steam_id": to_int(r.get("victim_steamid")) or 0,
-                "weapon": to_str(r.get("weapon")),
-                "damage": to_int(r.get(dmg_col)) or 0,
-                "armor_damage": to_int(r.get(armor_col)) if armor_col else 0,
-                "hitgroup": to_str(r.get("hitgroup")),
-            }
-        )
-    if rows:
-        await db.execute(insert(Damage), rows)
+
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "tick": to_int(r.get("tick")) or 0,
+            "attacker_steam_id": to_int(r.get("attacker_steamid")),
+            "victim_steam_id": to_int(r.get("victim_steamid")) or 0,
+            "weapon": to_str(r.get("weapon")),
+            "damage": to_int(r.get(dmg_col)) or 0,
+            "armor_damage": to_int(r.get(armor_col)) if armor_col else 0,
+            "hitgroup": to_str(r.get("hitgroup")),
+        }
+
+    await _bulk_insert_from_polars(db, df, Damage, build)
 
 
 async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
@@ -414,28 +499,24 @@ async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
     the frontend Nades tab can render the in-flight path + landing point
     without re-parsing the demo.
     """
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        throw_pos = xyz_from(r.get("X"), r.get("Y"), r.get("Z"))
-        land_pos = xyz_from(r.get("land_x"), r.get("land_y"), r.get("land_z"))
-        trajectory = _serialise_trajectory(r.get("trajectory"))
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "tick_throw": to_int(r.get("tick")) or 0,
-                "thrower_steam_id": to_int(r.get("thrower_steamid")) or 0,
-                "grenade_type": str(r.get("grenade_type") or "unknown")[:32],
-                "throw_position": throw_pos,
-                "throw_velocity": None,
-                "trajectory": trajectory,
-                "land_position": land_pos,
-            }
-        )
-    if rows:
-        await db.execute(insert(Grenade), rows)
+
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "tick_throw": to_int(r.get("tick")) or 0,
+            "thrower_steam_id": to_int(r.get("thrower_steamid")) or 0,
+            "grenade_type": str(r.get("grenade_type") or "unknown")[:32],
+            "entity_id": to_int(r.get("entity_id")),
+            "throw_position": xyz_from(r.get("X"), r.get("Y"), r.get("Z")),
+            "throw_velocity": None,
+            "trajectory": _serialise_trajectory(r.get("trajectory")),
+            "land_position": xyz_from(
+                r.get("land_x"), r.get("land_y"), r.get("land_z")
+            ),
+        }
+
+    await _bulk_insert_from_polars(db, df, Grenade, build)
 
 
 def _serialise_trajectory(raw: Any) -> list[dict[str, float]] | None:
@@ -464,138 +545,129 @@ def _serialise_trajectory(raw: Any) -> list[dict[str, float]] | None:
 
 
 async def _insert_smokes(db: AsyncSession, match_id: int, df: Any) -> None:
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "grenade_id": None,
-                "thrower_steam_id": to_int(r.get("thrower_steamid")),
-                "tick_deployed": to_int(r.get("start_tick") or r.get("tick")),
-                "tick_expired": to_int(r.get("end_tick")),
-                "center": xyz_from_row(r, prefix="x", flat=True),
-            }
-        )
-    if rows:
-        await db.execute(insert(Smoke), rows)
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "entity_id": to_int(r.get("entity_id")),
+            "thrower_steam_id": to_int(r.get("thrower_steamid")),
+            "tick_deployed": to_int(r.get("start_tick") or r.get("tick")),
+            "tick_expired": to_int(r.get("end_tick")),
+            "center": xyz_from_row(r, prefix="x", flat=True),
+        }
+
+    await _bulk_insert_from_polars(db, df, Smoke, build)
 
 
 async def _insert_infernos(db: AsyncSession, match_id: int, df: Any) -> None:
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "grenade_id": None,
-                "thrower_steam_id": to_int(r.get("thrower_steamid")),
-                "tick_started": to_int(r.get("start_tick") or r.get("tick")),
-                "tick_ended": to_int(r.get("end_tick")),
-                "area": None,
-            }
-        )
-    if rows:
-        await db.execute(insert(Inferno), rows)
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "entity_id": to_int(r.get("entity_id")),
+            "thrower_steam_id": to_int(r.get("thrower_steamid")),
+            "tick_started": to_int(r.get("start_tick") or r.get("tick")),
+            "tick_ended": to_int(r.get("end_tick")),
+            "area": None,
+        }
+
+    await _bulk_insert_from_polars(db, df, Inferno, build)
 
 
 async def _insert_flashes(db: AsyncSession, match_id: int, df: Any) -> None:
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "grenade_id": None,
-                "thrower_steam_id": to_int(r.get("attacker_steamid") or r.get("thrower_steamid")),
-                "tick_detonated": to_int(r.get("tick")),
-                "affected_players": [
-                    {
-                        "steam_id": to_int(r.get("flashed_steamid") or r.get("victim_steamid")),
-                        "blind_duration_seconds": to_float(r.get("blind_duration")),
-                        "is_teammate": bool(r.get("is_teammate")),
-                    }
-                ],
-            }
-        )
-    if rows:
-        await db.execute(insert(Flash), rows)
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            # ``entity_id`` is correlated to a flashbang projectile by
+            # ``enrich_flashes`` at parse time (player_blind events have
+            # no native projectile reference).
+            "entity_id": to_int(r.get("entity_id")),
+            "thrower_steam_id": to_int(
+                r.get("attacker_steamid") or r.get("thrower_steamid")
+            ),
+            "tick_detonated": to_int(r.get("tick")),
+            "affected_players": [
+                {
+                    "steam_id": to_int(
+                        r.get("flashed_steamid") or r.get("victim_steamid")
+                    ),
+                    "blind_duration_seconds": to_float(r.get("blind_duration")),
+                    "is_teammate": bool(r.get("is_teammate")),
+                }
+            ],
+        }
+
+    await _bulk_insert_from_polars(db, df, Flash, build)
 
 
 async def _insert_shots(db: AsyncSession, match_id: int, df: Any) -> None:
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "tick": to_int(r.get("tick")) or 0,
-                "shooter_steam_id": to_int(r.get("player_steamid") or r.get("attacker_steamid")) or 0,
-                "weapon": to_str(r.get("weapon")),
-                "origin": xyz_from_row(r, prefix="player_"),
-                "direction": xyz_from_row(r, prefix="view_"),
-            }
-        )
-    if rows:
-        await db.execute(insert(Shot), rows)
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "tick": to_int(r.get("tick")) or 0,
+            "shooter_steam_id": to_int(
+                r.get("player_steamid") or r.get("attacker_steamid")
+            ) or 0,
+            "weapon": to_str(r.get("weapon")),
+            "origin": xyz_from_row(r, prefix="player_"),
+            "direction": xyz_from_row(r, prefix="view_"),
+        }
+
+    await _bulk_insert_from_polars(db, df, Shot, build)
 
 
 async def _insert_footsteps(db: AsyncSession, match_id: int, df: Any) -> None:
-    if df is None:
-        return
-    rows = []
-    for r in df.iter_rows(named=True):
-        rows.append(
-            {
-                "match_id": match_id,
-                "round_number": to_int(r.get("round_num")) or 0,
-                "tick": to_int(r.get("tick")) or 0,
-                "player_steam_id": to_int(r.get("player_steamid")) or 0,
-                "position": xyz_from_row(r, prefix="player_"),
-            }
-        )
-    if rows:
-        await db.execute(insert(Footstep), rows)
+    def build(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "match_id": match_id,
+            "round_number": to_int(r.get("round_num")) or 0,
+            "tick": to_int(r.get("tick")) or 0,
+            "player_steam_id": to_int(r.get("player_steamid")) or 0,
+            "position": xyz_from_row(r, prefix="player_"),
+        }
+
+    await _bulk_insert_from_polars(db, df, Footstep, build)
 
 
 async def _insert_tick_snapshots(db: AsyncSession, match_id: int, df: Any) -> None:
-    """Per-player tick positions downsampled to 8 Hz."""
+    """Per-player tick positions downsampled to 8 Hz.
+
+    The ``tick % TICK_STRIDE == 0`` filter runs in polars (vectorised in
+    Rust) before the Python row loop, cutting iteration cost ~8×. The
+    helper then chunks the resulting executemany so we don't ship a 60k+
+    element parameter list in a single round-trip.
+    """
     if df is None:
         return
-    rows = []
-    for r in df.iter_rows(named=True):
-        tick = to_int(r.get("tick"))
-        if tick is None or tick % TICK_STRIDE != 0:
-            continue
+    import polars as pl
+
+    filtered = df.filter(pl.col("tick") % TICK_STRIDE == 0)
+
+    def build(r: dict[str, Any]) -> dict[str, Any] | None:
         steam_id = to_int(r.get("steamid") or r.get("player_steamid"))
         if steam_id is None:
-            continue
-        rows.append(
-            {
-                "match_id": match_id,
-                "tick": tick,
-                "steam_id": steam_id,
-                "x": to_float(r.get("X") or r.get("x")) or 0.0,
-                "y": to_float(r.get("Y") or r.get("y")) or 0.0,
-                "z": to_float(r.get("Z") or r.get("z")) or 0.0,
-                "yaw": to_float(r.get("yaw")) or 0.0,
-                "pitch": to_float(r.get("pitch")) or 0.0,
-                # ``is_alive`` is a demoparser2 boolean. Default to alive
-                # if the column is missing (older demos / awpy quirks) so
-                # the replay still renders the player.
-                "is_alive": bool(r.get("is_alive")) if r.get("is_alive") is not None else True,
-            }
-        )
-    if rows:
-        await db.execute(insert(TickSnapshot), rows)
+            return None
+        tick = to_int(r.get("tick"))
+        if tick is None:
+            return None
+        return {
+            "match_id": match_id,
+            "tick": tick,
+            "steam_id": steam_id,
+            "x": to_float(r.get("X") or r.get("x")) or 0.0,
+            "y": to_float(r.get("Y") or r.get("y")) or 0.0,
+            "z": to_float(r.get("Z") or r.get("z")) or 0.0,
+            "yaw": to_float(r.get("yaw")) or 0.0,
+            "pitch": to_float(r.get("pitch")) or 0.0,
+            # ``is_alive`` is a demoparser2 boolean. Default to alive if
+            # the column is missing (older demos / awpy quirks) so the
+            # replay still renders the player.
+            "is_alive": bool(r.get("is_alive")) if r.get("is_alive") is not None else True,
+        }
+
+    await _bulk_insert_from_polars(db, filtered, TickSnapshot, build)
 
 
 async def _insert_player_stats(
@@ -709,17 +781,6 @@ async def _insert_player_stats(
     await db.execute(insert(MatchPlayerStats), rows)
 
 
-async def mark_complete(db: AsyncSession, match_id: int) -> None:
-    """Flip a match to analysis_status='complete' and record the time."""
-    match = await db.get(Match, match_id)
-    if match is None:
-        return
-    match.analysis_status = AnalysisStatus.COMPLETE
-    match.analysis_completed_at = datetime.now(timezone.utc)
-    match.error_message = None
-    await db.commit()
-
-
 async def mark_failed(db: AsyncSession, match_id: int, error: str) -> None:
     """Flip a match to analysis_status='failed' with the error message captured."""
     match = await db.get(Match, match_id)
@@ -752,4 +813,9 @@ async def mark_cancelled(
     await db.commit()
 
 
-__all__ = ["persist_match", "mark_complete", "mark_failed", "mark_cancelled"]
+__all__ = [
+    "persist_match",
+    "refresh_player_profiles",
+    "mark_failed",
+    "mark_cancelled",
+]
