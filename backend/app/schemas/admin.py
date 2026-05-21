@@ -108,14 +108,6 @@ class AdminMatchPage(BaseModel):
     items: list[AdminMatchRead]
 
 
-class ReparseResponse(BaseModel):
-    """Summary returned by the reparse endpoints."""
-
-    status: str
-    reparsed: int = 0
-    redownloaded: int = 0
-
-
 __all__ = [
     "AddPlayerRequest",
     "AdminMatchFriend",
@@ -128,5 +120,4 @@ __all__ = [
     "ConfigRead",
     "FriendPollSummary",
     "PatchPlayerRequest",
-    "ReparseResponse",
 ]

@@ -1,4 +1,4 @@
-// Admin — registered players, fetch config, backfill, reparse, ingest status.
+// Admin — registered players, fetch config, matches table, ingest status.
 // Mirrors the design kit's Admin.jsx chrome (Cards + section labels +
 // kv strips) while keeping every existing data hook from queries.js.
 
@@ -10,8 +10,7 @@ import {
   useAddPlayer,
   usePatchPlayer,
   usePatchConfig,
-  useReparseCompleted,
-  useReparseAll,
+  useReparseSkipped,
   useAdminMatches,
   useParseMatch,
   useDeleteMatch,
@@ -59,7 +58,6 @@ export function Admin() {
 
       <PerFriendPollPanel />
       <MatchesPanel />
-      <ReparsePanel />
     </div>
   );
 }
@@ -661,6 +659,7 @@ function MatchesPanel() {
   });
   const parse = useParseMatch();
   const del = useDeleteMatch();
+  const reparseSkipped = useReparseSkipped();
   const total = matches.data?.total ?? 0;
   const items = matches.data?.items ?? [];
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -699,6 +698,20 @@ function MatchesPanel() {
               onChange={setAnalysisFilter}
               options={["skipped", "pending", "running", "complete", "failed", "cancelled"]}
             />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => reparseSkipped.mutate()}
+              disabled={reparseSkipped.isPending}
+              title="Bulk-promote every download=skipped row to queued"
+            >
+              reparse skipped
+              {reparseSkipped.isSuccess && (
+                <span style={{ marginLeft: 6, color: "var(--fg-3)" }}>
+                  ({reparseSkipped.data.matches_queued})
+                </span>
+              )}
+            </Button>
           </div>
         }
       />
@@ -967,54 +980,6 @@ function StatusChip({ status }) {
     >
       {status}
     </span>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// Reparse
-// ─────────────────────────────────────────────────────────────────────────
-
-function ReparsePanel() {
-  const completed = useReparseCompleted();
-  const all = useReparseAll();
-  const resultLineStyle = {
-    marginTop: 8,
-    fontFamily: "var(--font-mono)",
-    fontSize: 11,
-    color: "var(--fg-3)",
-  };
-  return (
-    <Card>
-      <CardLabel>reparse</CardLabel>
-      <div style={{ display: "flex", gap: 8 }}>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => completed.mutate()}
-          disabled={completed.isPending}
-        >
-          reparse completed
-        </Button>
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={() => all.mutate()}
-          disabled={all.isPending}
-        >
-          reparse everything
-        </Button>
-      </div>
-      {completed.isSuccess && (
-        <div style={resultLineStyle}>
-          queued {completed.data.matches_queued} matches for re-parse.
-        </div>
-      )}
-      {all.isSuccess && (
-        <div style={resultLineStyle}>
-          reparsed {all.data.reparsed}, requeued for download {all.data.redownloaded}.
-        </div>
-      )}
-    </Card>
   );
 }
 

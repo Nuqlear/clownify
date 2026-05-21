@@ -43,7 +43,6 @@ from app.schemas.admin import (
     ConfigRead,
     FriendPollSummary,
     PatchPlayerRequest,
-    ReparseResponse,
 )
 from app.services.config import get_match_fetch_interval, set_match_fetch_interval
 from app.services.players import ensure_player
@@ -447,24 +446,25 @@ async def trigger_ingest_now(
     return {"status": "woken"}
 
 
-async def _requeue_for_parse(db: AsyncSession) -> int:
-    """Flip every ``download='complete'`` row's ``analysis_status`` back
-    to ``pending`` so parser-worker re-claims it. Returns the row count."""
-    result = await db.execute(
-        update(Match)
-        .where(Match.download_status == DownloadStatus.COMPLETE)
-        .values(analysis_status=AnalysisStatus.PENDING, error_message=None)
-    )
-    return int(result.rowcount or 0)
+@router.post("/reparse-skipped", status_code=status.HTTP_202_ACCEPTED)
+async def reparse_skipped_matches(
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    """Bulk-promote every ``download='skipped'`` row to ``queued``.
 
+    Covers the onboarding-backfill case: when a friend is first added we
+    record matches as ``skipped`` without downloading demos. This flips
+    all such rows (that still have a ``share_code``) to ``queued`` so
+    parser-worker re-resolves the demo URL, downloads, then parses.
 
-async def _requeue_for_download(db: AsyncSession) -> int:
-    """Flip terminal-state ``download_status`` rows (with a ``share_code``)
-    back to ``queued`` so parser-worker re-downloads + parses them."""
+    Mirrors the per-row promotion at ``POST /matches/{id}/parse`` but
+    in one transaction.
+    """
     result = await db.execute(
         update(Match)
         .where(
-            Match.download_status.in_([s.value for s in REQUEUEABLE_DOWNLOAD_STATES]),
+            Match.download_status == DownloadStatus.SKIPPED,
             Match.share_code.is_not(None),
         )
         .values(
@@ -474,55 +474,5 @@ async def _requeue_for_download(db: AsyncSession) -> int:
             error_message=None,
         )
     )
-    return int(result.rowcount or 0)
-
-
-@router.post(
-    "/reparse-completed",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=ReparseResponse,
-)
-async def reparse_completed_matches(
-    _admin: Player = Depends(require_admin),
-    db: AsyncSession = Depends(get_session),
-) -> ReparseResponse:
-    """Re-parse every match whose demo is still on S3.
-
-    Useful after a stats-formula change: the demos are already on disk
-    so the parser-worker just re-runs awpy + persistence over them at
-    its own pace. Doesn't touch ``skipped`` / ``cancelled`` / ``failed``
-    rows — see ``/reparse-all`` for the bulk re-download-and-re-parse
-    variant.
-    """
-    count = await _requeue_for_parse(db)
     await db.commit()
-    return ReparseResponse(status="queued", reparsed=count)
-
-
-@router.post(
-    "/reparse-all",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=ReparseResponse,
-)
-async def reparse_all_matches(
-    _admin: Player = Depends(require_admin),
-    db: AsyncSession = Depends(get_session),
-) -> ReparseResponse:
-    """Re-process EVERY match in any terminal state.
-
-    Two flips happen in one transaction:
-
-      * ``download='complete'`` rows → ``analysis_status='pending'``
-        (no re-download needed; demo's on S3).
-      * ``download in REQUEUEABLE_DOWNLOAD_STATES`` rows with a
-        share_code → ``download_status='queued'`` so parser-worker
-        re-resolves the demo URL via gc-bridge, downloads, then parses.
-
-    In-flight rows (``download='downloading'`` or ``analysis='running'``)
-    are left alone — they're being processed; flipping mid-flight would
-    race with the worker.
-    """
-    reparsed = await _requeue_for_parse(db)
-    redownloaded = await _requeue_for_download(db)
-    await db.commit()
-    return ReparseResponse(status="queued", reparsed=reparsed, redownloaded=redownloaded)
+    return {"status": "queued", "matches_queued": int(result.rowcount or 0)}

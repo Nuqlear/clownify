@@ -255,19 +255,13 @@ export function useTriggerIngestNow() {
   });
 }
 
-// Reparse every downloaded match (demos already on S3). Fast — no
-// re-downloads, just re-runs awpy + persistence.
-export function useReparseCompleted() {
+// Bulk-promote every `download='skipped'` row to `queued` — the
+// onboarding-backfill case. Mirrors the per-row parse endpoint.
+export function useReparseSkipped() {
+  const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api.post("/api/admin/reparse-completed"),
-  });
-}
-
-// Reparse every terminal-state match: re-runs the parse for demos on S3,
-// re-downloads then re-parses for skipped/cancelled/failed rows.
-export function useReparseAll() {
-  return useMutation({
-    mutationFn: () => api.post("/api/admin/reparse-all"),
+    mutationFn: () => api.post("/api/admin/reparse-skipped"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-matches"] }),
   });
 }
 
