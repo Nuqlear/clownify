@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import polars as pl
 
-from app.analysis.parser import ParsedDemo
-from app.analysis.team_rosters import starting_sides
+from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.rounds.rosters import starting_sides
 
 
 def _ticks(rows: list[dict[str, object]]) -> pl.DataFrame:

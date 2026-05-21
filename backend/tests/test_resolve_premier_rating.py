@@ -8,7 +8,7 @@ down that resolution end-to-end without touching the DB.
 
 from __future__ import annotations
 
-from app.analysis.parser import PremierRatingProbe
+from app.analysis.parsing.premier import PremierRatingProbe
 from app.analysis.persistence import _resolve_premier_rating
 
 

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from app.analysis.economy import compute_economy
-from app.analysis.parser import ParsedDemo
-from app.analysis.round_meta import RoundMeta
+from app.analysis.stats.economy import compute_economy
+from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.rounds.round_meta import RoundMeta
 from app.analysis.stats import PlayerStats
 
 

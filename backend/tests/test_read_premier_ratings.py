@@ -14,7 +14,7 @@ import types
 import pandas as pd
 import pytest
 
-from app.analysis import parser
+from app.analysis.parsing import premier as parser
 
 
 RANK_COL = "CCSPlayerController.m_iCompetitiveRanking"

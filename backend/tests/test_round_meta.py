@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from app.analysis.core.side import Side
-from app.analysis.round_meta import RoundMeta, _annotate_running_scores
+from app.analysis.rounds.outcome import annotate_running_scores as _annotate_running_scores
+from app.analysis.rounds.round_meta import RoundMeta
 
 
 def test_running_scores_round_1_is_zero_zero() -> None:

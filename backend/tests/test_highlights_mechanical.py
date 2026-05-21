@@ -7,8 +7,8 @@ import polars as pl
 
 from app.analysis.core.side import Side
 from app.analysis.highlights import detect_highlights
-from app.analysis.parser import ParsedDemo
-from app.analysis.round_meta import RoundMeta
+from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.rounds.round_meta import RoundMeta
 
 
 def _kills(rows: list[dict[str, object]]) -> pl.DataFrame:

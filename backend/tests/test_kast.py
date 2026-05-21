@@ -5,10 +5,10 @@ from __future__ import annotations
 import polars as pl
 
 from app.analysis.core.side import Side
-from app.analysis.kast import compute_kast
-from app.analysis.parser import ParsedDemo
+from app.analysis.stats.kast import compute_kast
+from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats import PlayerStats
-from app.analysis.trades import TradeEvent
+from app.analysis.stats.trades import TradeEvent
 
 
 def _kills(rows: list[dict[str, object]]) -> pl.DataFrame:

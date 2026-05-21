@@ -11,7 +11,7 @@ import math
 
 from app.analysis.core.side import Side
 from app.analysis.highlights import HighlightCandidateDetected
-from app.analysis.round_meta import RoundMeta
+from app.analysis.rounds.round_meta import RoundMeta
 from app.workers.parser_worker import _apply_context_weights
 
 
@@ -85,7 +85,7 @@ def test_streak_breaker_applies_1_2x() -> None:
         RoundMeta(round_number=7, winner_side=Side.CT),
         RoundMeta(round_number=8, winner_side=Side.T),
     ]
-    from app.analysis.round_meta import _annotate_running_scores
+    from app.analysis.rounds.outcome import annotate_running_scores as _annotate_running_scores
 
     _annotate_running_scores(rounds)
     out = _apply_context_weights(

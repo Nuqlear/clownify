@@ -24,7 +24,7 @@ import polars as pl
 import pytest
 from sqlalchemy import func, select
 
-from app.analysis.parser import ParsedDemo
+from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.db import async_session_maker
 from app.models.event import Kill
 from app.models.highlight import HighlightCandidate

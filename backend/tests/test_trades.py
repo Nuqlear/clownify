@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from app.analysis.parser import ParsedDemo
+from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.analysis.stats import PlayerStats
-from app.analysis.trades import compute_trades
+from app.analysis.stats.trades import compute_trades
 
 
 def _kills(rows: list[dict[str, object]]) -> pl.DataFrame:

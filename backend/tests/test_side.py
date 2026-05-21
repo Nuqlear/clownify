@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.analysis.side import (
+from app.analysis.core.side import (
     Side,
     is_round_flipped,
     parse_side,
@@ -126,7 +126,7 @@ def test_sql_builders_compile() -> None:
 
     from sqlalchemy import column, select
 
-    from app.analysis.side import is_round_flipped_sql, player_side_in_round_sql
+    from app.analysis.core.side import is_round_flipped_sql, player_side_in_round_sql
 
     side_col: Any = column("side_start")
     round_col: Any = column("round_number")

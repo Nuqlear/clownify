@@ -148,13 +148,6 @@ def _bump(stats: dict[int, PlayerStats], steam_id: int, state: str, *, kill: boo
     setattr(rec, field, getattr(rec, field) + 1)
 
 
-def _min_expr(col: str) -> Any:
-    """Polars-min expression for the given column name."""
-    import polars as pl
-
-    return pl.col(col).min()
-
-
 def _first_expr(col: str) -> Any:
     """Polars-first expression for the given column name."""
     import polars as pl

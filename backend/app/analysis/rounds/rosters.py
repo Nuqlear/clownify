@@ -46,10 +46,7 @@ def build_team_rosters(parsed: ParsedDemo) -> dict[int, dict[int, Side]]:
                     continue
                 rosters[round_num].setdefault(steam_id, side)
 
-    out = dict(rosters)
-    # Transitional invariant for the refactor; remove in commit 11.
-    assert all(isinstance(v, Side) for r in out.values() for v in r.values())
-    return out
+    return dict(rosters)
 
 
 def starting_sides(parsed: ParsedDemo) -> dict[int, str]:

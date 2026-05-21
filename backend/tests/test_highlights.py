@@ -10,8 +10,8 @@ from app.analysis.highlights import (
     BASE_SCORES,
     detect_highlights,
 )
-from app.analysis.parser import ParsedDemo
-from app.analysis.round_meta import RoundMeta
+from app.analysis.parsing.parsed_demo import ParsedDemo
+from app.analysis.rounds.round_meta import RoundMeta
 
 
 def _kills(rows: list[dict[str, object]]) -> pl.DataFrame:

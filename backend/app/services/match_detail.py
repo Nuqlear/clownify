@@ -21,8 +21,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.analysis.side import is_round_flipped
-from app.analysis.weapons import (
+from app.analysis.core.side import is_round_flipped
+from app.analysis.core.weapons import (
     FIRE_GRENADE_SLUGS,
     is_fire_grenade,
     is_he_grenade,
