@@ -31,6 +31,22 @@ import pytest  # noqa: E402
 from cryptography.fernet import Fernet  # noqa: E402
 
 
+# Settings() fails fast on missing required secrets. Some test modules
+# import `app.db` (directly or transitively) at module level, which
+# instantiates Settings during pytest *collection* — before any fixture
+# runs. Seed placeholder values here so collection succeeds; the `_env`
+# autouse fixture below then monkeypatches the same keys per-test so
+# individual tests can override and the cache is reset cleanly.
+os.environ.setdefault("SECRET_KEY", Fernet.generate_key().decode("ascii"))
+os.environ.setdefault("ADMIN_STEAMID", "76561198000000000")
+os.environ.setdefault("STEAM_WEB_API_KEY", "test-key")
+os.environ.setdefault("STEAM_BOT_USERNAME", "test-bot")
+os.environ.setdefault("STEAM_BOT_PASSWORD", "test-password")
+os.environ.setdefault("STEAM_BOT_SHARED_SECRET", "test-shared-secret")
+os.environ.setdefault("APP_BASE_URL", "http://localhost:5173")
+os.environ.setdefault("GC_BRIDGE_URL", "http://gc-bridge:9001")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _prepare_test_db() -> None:
     """Create the test database if missing and run Alembic to head.
