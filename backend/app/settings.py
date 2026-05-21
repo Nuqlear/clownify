@@ -94,6 +94,12 @@ class Settings(BaseSettings):
     # after download — no pre-download signal exists.
     ingest_premier_only: bool = True
 
+    # Badges aggregate over the last N matches a player has played, not their
+    # entire history — so the badge row tracks current form. `badge_min_matches`
+    # is the global eligibility floor (no badges below it).
+    badge_match_window: int = 30
+    badge_min_matches: int = 2
+
     @property
     def is_ingest_runnable(self) -> bool:
         """Ingest loop will run only if a Steam Web API key is configured.

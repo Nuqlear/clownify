@@ -8,6 +8,9 @@ from dataclasses import replace
 from app.analysis.badges import BadgeInput, BadgeType, compute_badges
 
 
+MIN_MATCHES = 2
+
+
 # Baseline: a player with 4 matches, nothing remarkable. Every test starts
 # from this and tweaks one or two fields to trigger / not-trigger a badge.
 BASE = BadgeInput(
@@ -36,7 +39,7 @@ BASE = BadgeInput(
 
 
 def _earns(inp: BadgeInput, badge: BadgeType) -> bool:
-    return badge in compute_badges(inp)
+    return badge in compute_badges(inp, min_matches=MIN_MATCHES)
 
 
 # ------------------------------------------------------------------ BOMBERMAN
@@ -244,9 +247,9 @@ def test_money_burner_skipped_when_economy_data_missing() -> None:
 
 
 def test_no_badges_below_min_matches() -> None:
-    # Below the default min_matches=2, even an extreme stat doesn't earn.
+    # Below the global min_matches gate, even an extreme stat doesn't earn.
     inp = replace(BASE, matches=1, total_util_damage=500)
-    assert compute_badges(inp) == []
+    assert compute_badges(inp, min_matches=MIN_MATCHES) == []
 
 
 def test_output_ordered_by_polarity() -> None:
@@ -265,7 +268,7 @@ def test_output_ordered_by_polarity() -> None:
         total_seconds_alive=6160,
         rounds_played=88,
     )
-    out = compute_badges(inp)
+    out = compute_badges(inp, min_matches=MIN_MATCHES)
     # Extract the polarities in output order.
     from app.analysis.badges import META
     polarities = [META[b].polarity for b in out]
@@ -365,20 +368,14 @@ def test_sniper_skipped_below_threshold() -> None:
 
 
 def test_shotgun_goblin_fires_above_rate() -> None:
-    # Need ≥5 matches (min_matches override). 5 × 1.0 = 5 shotgun kills.
-    inp = replace(BASE, matches=5, shotgun_kills=6)  # 1.2/match
+    # 4 matches × 1.0 = 4. Use 5 kills = 1.25/match.
+    inp = replace(BASE, shotgun_kills=5)
     assert _earns(inp, BadgeType.SHOTGUN_GOBLIN)
 
 
-def test_shotgun_goblin_skipped_below_min_matches() -> None:
-    # 4 matches isn't enough for shotgun_goblin (min 5).
-    inp = replace(BASE, matches=4, shotgun_kills=10)  # 2.5/match but too few games
-    assert not _earns(inp, BadgeType.SHOTGUN_GOBLIN)
-
-
 def test_shotgun_goblin_skipped_below_rate() -> None:
-    # 5 matches × 1.0 = 5. Use 4 kills = 0.8/match, below 1.0.
-    inp = replace(BASE, matches=5, shotgun_kills=4)
+    # 4 matches × 1.0 = 4. Use 3 kills = 0.75/match, below 1.0.
+    inp = replace(BASE, shotgun_kills=3)
     assert not _earns(inp, BadgeType.SHOTGUN_GOBLIN)
 
 

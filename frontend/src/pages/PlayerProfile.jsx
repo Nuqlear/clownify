@@ -84,7 +84,7 @@ export function PlayerProfile() {
         <MapBreakdownCard rows={p.map_breakdown} />
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16, alignItems: "start" }}>
         <RecentMatchesCard rows={p.recent_matches} />
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <SynergyCard rows={p.synergy} />
@@ -456,7 +456,7 @@ function MapBreakdownCard({ rows }) {
 function RecentMatchesCard({ rows }) {
   return (
     <Card padded={false}>
-      <SectionLabel>recent matches</SectionLabel>
+      <SectionLabel>{rows?.length ? `${rows.length} recent matches` : "recent matches"}</SectionLabel>
       {!rows || rows.length === 0 ? (
         <div style={{ padding: 20 }}>
           <Empty>no matches in this window.</Empty>

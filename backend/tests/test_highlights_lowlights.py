@@ -156,6 +156,22 @@ def test_self_kill_fall_fires_for_world_weapon() -> None:
     assert skf[0].base_score == 30
 
 
+def test_self_kill_fall_not_fired_for_bomb_explosion() -> None:
+    """Bomb explosion (attacker=None, weapon='planted_c4') is not a self-frag."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            [
+                {"round_num": 16, "tick": 100, "attacker_steamid": None, "victim_steamid": 1, "victim_side": "CT", "weapon": "planted_c4", "penetrated": False, "thrusmoke": False},
+            ]
+        )
+    )
+    rosters = {16: _roster([21, 22], [1, 2])}
+    highlights = detect_highlights(
+        parsed, rounds=[RoundMeta(round_number=16)], rosters=rosters, friend_steam_ids={1}
+    )
+    assert not any(h.type in ("self_kill_fall", "self_kill_grenade") for h in highlights)
+
+
 # ---------------------------------------------------- self_flash_then_died
 
 

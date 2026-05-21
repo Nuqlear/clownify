@@ -8,11 +8,12 @@
 // World-to-pixel calibration comes from /maps/map-data.json (shipped by
 // `make maps` alongside the radar PNGs).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Card } from "../../components/ui/Card.jsx";
-import { Button } from "../../components/ui/Button.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
+import { RadarZoomControls } from "../../components/RadarZoomControls.jsx";
 import { useMapData, buildProjection } from "../../lib/mapProjection.js";
+import { useRadarZoom } from "../../lib/useRadarZoom.js";
 
 // Layer toggles. The "heatmap" layer is positional density of all kills.
 const LAYERS = [
@@ -26,9 +27,6 @@ const LAYERS = [
 ];
 
 const CANVAS = 720;
-const ZOOM_MIN = 1;
-const ZOOM_MAX = 4;
-const ZOOM_STEP = 0.25;
 
 export function MapTab({ match }) {
   const [enabled, setEnabled] = useState({
@@ -42,10 +40,8 @@ export function MapTab({ match }) {
   });
 
   const [selectedRounds, setSelectedRounds] = useState([]);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const containerRef = useRef(null);
-  const dragRef = useRef(null);
+  const radar = useRadarZoom({ canvas: CANVAS });
+  const { zoom } = radar;
 
   const mapData = useMapData();
 
@@ -74,37 +70,6 @@ export function MapTab({ match }) {
     [mapData, match.map, fallbackPoints],
   );
 
-  const onWheel = (e) => {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
-    const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom + delta));
-    if (next === zoom) return;
-    // Zoom toward the cursor: keep the world point under the cursor stationary.
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (rect) {
-      const cx = e.clientX - rect.left - CANVAS / 2;
-      const cy = e.clientY - rect.top - CANVAS / 2;
-      const ratio = next / zoom;
-      setPan((p) => ({
-        x: p.x - cx * (ratio - 1),
-        y: p.y - cy * (ratio - 1),
-      }));
-    }
-    setZoom(next);
-  };
-
-  const onMouseDown = (e) => {
-    if (zoom <= 1) return;
-    dragRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
-  };
-  const onMouseMove = (e) => {
-    if (!dragRef.current) return;
-    setPan({ x: e.clientX - dragRef.current.x, y: e.clientY - dragRef.current.y });
-  };
-  const onMouseUp = () => { dragRef.current = null; };
-
-  const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
-
   // Filter events by selected rounds.
   const visibleKills = match.kills.filter((k) => roundFilter(k.round_number));
   const visibleGrenades = match.grenades.filter((g) => roundFilter(g.round_number));
@@ -132,31 +97,14 @@ export function MapTab({ match }) {
             ))}
           </div>
           <div style={{ flex: 1 }} />
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => { const n = Math.max(ZOOM_MIN, zoom - ZOOM_STEP); setZoom(n); if (n === 1) setPan({ x: 0, y: 0 }); }}
-              disabled={zoom <= ZOOM_MIN}
-            >−</Button>
-            <span
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: 12,
-                minWidth: 40,
-                textAlign: "center",
-              }}
-            >
-              {zoom.toFixed(2)}×
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
-              disabled={zoom >= ZOOM_MAX}
-            >+</Button>
-            <Button variant="ghost" size="sm" onClick={resetView}>reset</Button>
-          </div>
+          <RadarZoomControls
+            zoom={radar.zoom}
+            zoomIn={radar.zoomIn}
+            zoomOut={radar.zoomOut}
+            reset={radar.reset}
+            canZoomIn={radar.canZoomIn}
+            canZoomOut={radar.canZoomOut}
+          />
         </div>
         {mapData !== null && !calibrated && (
           <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
@@ -169,29 +117,21 @@ export function MapTab({ match }) {
       <Card padded={false}>
 
         <div
-          ref={containerRef}
+          ref={radar.containerRef}
           style={{
             position: "relative",
             width: CANVAS,
             height: CANVAS,
             margin: "0 auto",
             overflow: "hidden",
-            cursor: zoom > 1 ? "grab" : "default",
+            cursor: radar.isPanning ? "grab" : "default",
           }}
-          onWheel={onWheel}
-          onMouseDown={onMouseDown}
-          onMouseMove={onMouseMove}
-          onMouseUp={onMouseUp}
-          onMouseLeave={onMouseUp}
+          onMouseDown={radar.onMouseDown}
+          onMouseMove={radar.onMouseMove}
+          onMouseUp={radar.onMouseUp}
+          onMouseLeave={radar.onMouseUp}
         >
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              transformOrigin: "center center",
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            }}
-          >
+          <div style={radar.transformStyle}>
             <img
               src={`/maps/${match.map}.png`}
               alt={match.map}

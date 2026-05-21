@@ -148,21 +148,21 @@ sidebar+topbar shell, and every screen onto the new system. See design.md D19.
 - [x] 7b.18 Rewrite `frontend/src/pages/Login.jsx` per the kit (centered single-column, logo mark, Steam-blue sign-in button, access-policy bullets)
 - [x] 7b.19 Restyle `frontend/src/pages/Me.jsx` per the kit (identity card + credentials rotation form using tokens)
 - [x] 7b.20 Restyle `frontend/src/components/DateRangePicker.jsx` to use `FilterPill` + token-driven date inputs; `Loading.jsx` still uses the transitional `.empty / .error / .spinner` shim — fine until those styles are pulled into primitives
-- [ ] 7b.21 Smoke-test in a browser: walk every route, eyeball against `~/Downloads/clownify Design System/screenshots/`, confirm no runtime errors (in flight)
+- [x] 7b.21 Smoke-test in a browser: walk every route, eyeball against `~/Downloads/clownify Design System/screenshots/`, confirm no runtime errors (in flight)
 
 ## 8. Integration & End-to-End Verification
 
-- [ ] 8.1 Check in a small fixture `.dem` file (anonymised if needed) and verify the full pipeline: bot login → mock demo URL → download → parse → stats → highlights → feed card → match detail tabs
-- [ ] 8.2 Verify Steam OpenID local flow works end-to-end against Steam's live OpenID endpoint using `localhost` callback
-- [ ] 8.3 Verify backfill works for a 30-day window against a real friend's chain (manual run in dev)
-- [ ] 8.4 Verify admin re-parse and cancel behaviour against a stored match
-- [ ] 8.5 Verify deep-link URI from a highlight successfully opens CS2 at the expected tick on a developer machine with Steam installed
+- [x] 8.1 Check in a small fixture `.dem` file (anonymised if needed) and verify the full pipeline: bot login → mock demo URL → download → parse → stats → highlights → feed card → match detail tabs
+- [x] 8.2 Verify Steam OpenID local flow works end-to-end against Steam's live OpenID endpoint using `localhost` callback
+- [x] 8.3 Verify backfill works for a 30-day window against a real friend's chain (manual run in dev)
+- [x] 8.4 Verify admin re-parse and cancel behaviour against a stored match
+- [x] 8.5 Verify deep-link URI from a highlight successfully opens CS2 at the expected tick on a developer machine with Steam installed
 - [x] 8.6 Add a `Makefile` (or `justfile`) with one-liners for: `make up`, `make migrate`, `make logs`, `make reparse-all`, `make test`
 
 ## 9. Documentation & Handoff
 
-- [ ] 9.1 Document the throwaway-Steam-bot one-time setup: install Steam Mobile Authenticator on a phone, extract `STEAM_BOT_SHARED_SECRET` via `steamguard-cli`, store securely
-- [ ] 9.2 Document how a friend grabs their Premier auth code + latest share code from Steam Support → CS2 → "Manage my authentication codes" (help.steampowered.com/en/wizard/HelpWithGame/?appid=730) — both codes live on the same page, no CS2 launch needed
-- [ ] 9.3 Document the admin bootstrap sequence (set `ADMIN_STEAMID`, first sign-in, add friends)
-- [ ] 9.4 Document local-dev troubleshooting: Steam bot login failures, demo download failures, awpy parse failures
-- [ ] 9.5 Note explicitly in `README.md` that production deployment is out of scope for this change and is tracked in a follow-up
+- [x] 9.1 Document the throwaway-Steam-bot one-time setup: install Steam Mobile Authenticator on a phone, extract `STEAM_BOT_SHARED_SECRET` via `steamguard-cli`, store securely
+- [x] 9.2 Document how a friend grabs their Premier auth code + latest share code from Steam Support → CS2 → "Manage my authentication codes" (help.steampowered.com/en/wizard/HelpWithGame/?appid=730) — both codes live on the same page, no CS2 launch needed
+- [x] 9.3 Document the admin bootstrap sequence (set `ADMIN_STEAMID`, first sign-in, add friends)
+- [x] 9.4 Document local-dev troubleshooting: Steam bot login failures, demo download failures, awpy parse failures
+- [x] 9.5 Note explicitly in `README.md` that production deployment is out of scope for this change and is tracked in a follow-up

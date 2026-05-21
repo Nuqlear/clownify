@@ -63,9 +63,6 @@ class BadgeMeta:
     label: str
     description: str
     polarity: Polarity
-    # Default eligibility floor. Some badges override (e.g. shotgun_goblin
-    # needs 5 to filter out small-sample players like newcomers).
-    min_matches: int = 2
 
 
 META: dict[BadgeType, BadgeMeta] = {
@@ -166,7 +163,7 @@ META: dict[BadgeType, BadgeMeta] = {
     BadgeType.SHOTGUN_GOBLIN: BadgeMeta(
         BadgeType.SHOTGUN_GOBLIN, "Shotgun Goblin",
         "Lands shotgun frags more often than most.",
-        "positive", min_matches=5,
+        "positive",
     ),
     # --- v2 Positive: new-data ---
     BadgeType.THE_DEFUSER: BadgeMeta(
@@ -204,8 +201,9 @@ class BadgeInput:
     """Every per-player aggregate any badge might need.
 
     Built in ``services/player_stats.py`` from the existing match_player_stats
-    + highlight_candidates queries. Counts are summed across all matches in
-    the selected time window; averages are derived by dividing by ``matches``.
+    + highlight_candidates queries. Counts are summed across the player's last
+    N matches (see ``Settings.badge_match_window``); averages are derived by
+    dividing by ``matches``.
     """
 
     matches: int
@@ -263,18 +261,17 @@ class BadgeInput:
 _POLARITY_RANK: dict[str, int] = {"positive": 0, "neutral": 1, "lowlight": 2}
 
 
-def compute_badges(inp: BadgeInput) -> list[BadgeType]:
+def compute_badges(inp: BadgeInput, *, min_matches: int) -> list[BadgeType]:
     """Return the badge keys this player qualifies for, ordered by polarity.
 
     Output ordering: positive → neutral → lowlight, with badges of the same
     polarity in their enum-declaration order. Stable so the UI doesn't need
     to sort.
     """
+    if inp.matches < min_matches:
+        return []
     out: list[BadgeType] = []
     for badge in BadgeType:
-        meta = META[badge]
-        if inp.matches < meta.min_matches:
-            continue
         if _qualifies(badge, inp):
             out.append(badge)
     out.sort(key=lambda b: _POLARITY_RANK.get(META[b].polarity, 99))
@@ -392,7 +389,6 @@ def _qualifies(badge: BadgeType, inp: BadgeInput) -> bool:
         return (inp.awp_kills / inp.total_kills) >= 0.25
 
     if badge is BadgeType.SHOTGUN_GOBLIN:
-        # min_matches=5 on the META entry filters out small-sample players.
         return (inp.shotgun_kills / m) >= 1.0
 
     # --- v2 new-data ---

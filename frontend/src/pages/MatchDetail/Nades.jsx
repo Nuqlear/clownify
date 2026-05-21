@@ -12,8 +12,10 @@ import { PlayerName } from "../../components/PlayerName.jsx";
 import { NadeTypeFilter } from "../../components/NadeTypeFilter.jsx";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
+import { RadarZoomControls } from "../../components/RadarZoomControls.jsx";
 import { useTickSnapshot } from "../../api/queries.js";
 import { buildProjection, useMapData } from "../../lib/mapProjection.js";
+import { useRadarZoom } from "../../lib/useRadarZoom.js";
 import { buildRoundClocks, tickToClock } from "../../lib/weapons.js";
 import { Fragment } from "react";
 import { aliasTag, displayName } from "../../lib/format.js";
@@ -87,6 +89,11 @@ export function Nades({ match }) {
   const [filterType, setFilterType] = useState(new Set());
   const [filterThrowers, setFilterThrowers] = useState([]);
   const [filterRounds, setFilterRounds] = useState([]);
+  const radar = useRadarZoom({ canvas: CANVAS });
+  // Inverse-zoom factor so UI markers (dots, text, stroke widths) stay
+  // visually constant while smoke/molotov radii continue to scale with the
+  // map (they represent real-world coverage).
+  const inv = 1 / Math.max(1, radar.zoom * 0.6);
 
   const sort = useSort({ key: "round_number", direction: "asc" });
 
@@ -289,7 +296,7 @@ export function Nades({ match }) {
             padding: "10px 16px",
             borderBottom: "1px solid var(--border)",
             display: "flex",
-            justifyContent: "space-between",
+            gap: 10,
             alignItems: "center",
           }}
         >
@@ -301,8 +308,32 @@ export function Nades({ match }) {
                 ? `${pinned.size} pinned`
                 : "click a row to pin"}
           </span>
+          <div style={{ flex: 1 }} />
+          <RadarZoomControls
+            zoom={radar.zoom}
+            zoomIn={radar.zoomIn}
+            zoomOut={radar.zoomOut}
+            reset={radar.reset}
+            canZoomIn={radar.canZoomIn}
+            canZoomOut={radar.canZoomOut}
+          />
         </div>
-        <div style={{ position: "relative", width: CANVAS, height: CANVAS, margin: 16 }}>
+        <div
+          ref={radar.containerRef}
+          style={{
+            position: "relative",
+            width: CANVAS,
+            height: CANVAS,
+            margin: 16,
+            overflow: "hidden",
+            cursor: radar.isPanning ? "grab" : "default",
+          }}
+          onMouseDown={radar.onMouseDown}
+          onMouseMove={radar.onMouseMove}
+          onMouseUp={radar.onMouseUp}
+          onMouseLeave={radar.onMouseUp}
+        >
+          <div style={radar.transformStyle}>
           <img
             src={`/maps/${match.map}.png`}
             alt={match.map}
@@ -328,22 +359,22 @@ export function Nades({ match }) {
                     <polyline
                       points={traj.map((p) => p.join(",")).join(" ")}
                       stroke={palette.track}
-                      strokeWidth={1.5}
+                      strokeWidth={1.5 * inv}
                       fill="none"
-                      strokeDasharray="4,3"
+                      strokeDasharray={`${4 * inv},${3 * inv}`}
                     />
                   )}
                   {landPt && g.grenade_type === "smoke" && (
-                    <circle cx={landPt[0]} cy={landPt[1]} r={28} fill={palette.land} stroke={palette.track} strokeOpacity={0.6} />
+                    <circle cx={landPt[0]} cy={landPt[1]} r={28} fill={palette.land} stroke={palette.track} strokeOpacity={0.6} strokeWidth={inv} />
                   )}
                   {landPt && (g.grenade_type === "molotov" || g.grenade_type === "incendiary") && (
                     <circle cx={landPt[0]} cy={landPt[1]} r={18} fill={palette.land} />
                   )}
                   {throwPt && (
-                    <circle cx={throwPt[0]} cy={throwPt[1]} r={4} fill="var(--positive)" stroke="rgba(0,0,0,0.5)" />
+                    <circle cx={throwPt[0]} cy={throwPt[1]} r={4 * inv} fill="var(--positive)" stroke="rgba(0,0,0,0.5)" strokeWidth={inv} />
                   )}
                   {landPt && (
-                    <circle cx={landPt[0]} cy={landPt[1]} r={4} fill={palette.dot} stroke="rgba(0,0,0,0.5)" />
+                    <circle cx={landPt[0]} cy={landPt[1]} r={4 * inv} fill={palette.dot} stroke="rgba(0,0,0,0.5)" strokeWidth={inv} />
                   )}
                 </g>
               );
@@ -367,9 +398,9 @@ export function Nades({ match }) {
               // useful for "where was X standing when this nade landed".
               const hasYaw = Number.isFinite(sp.yaw) && sp.yaw !== 0;
               const yawRad = hasYaw ? (sp.yaw * Math.PI) / 180 : 0;
-              const dx = hasYaw ? Math.cos(yawRad) * 9 : 0;
-              const dy = hasYaw ? -Math.sin(yawRad) * 9 : 0;
-              const r = isThrower ? 5 : 4;
+              const dx = hasYaw ? Math.cos(yawRad) * 9 * inv : 0;
+              const dy = hasYaw ? -Math.sin(yawRad) * 9 * inv : 0;
+              const r = (isThrower ? 5 : 4) * inv;
               const name = playerMeta
                 ? (aliasTag(playerMeta) ?? displayName(playerMeta))
                 : sp.steam_id;
@@ -380,7 +411,7 @@ export function Nades({ match }) {
                       x1={pt[0]} y1={pt[1]}
                       x2={pt[0] + dx} y2={pt[1] + dy}
                       stroke={color}
-                      strokeWidth={1.5}
+                      strokeWidth={1.5 * inv}
                       opacity={0.8}
                     />
                   )}
@@ -388,7 +419,7 @@ export function Nades({ match }) {
                     cx={pt[0]} cy={pt[1]} r={r}
                     fill={color}
                     stroke="rgba(0,0,0,0.6)"
-                    strokeWidth={1}
+                    strokeWidth={inv}
                   >
                     <title>
                       {playerMeta ? displayName(playerMeta) : sp.steam_id}
@@ -396,15 +427,15 @@ export function Nades({ match }) {
                     </title>
                   </circle>
                   <text
-                    x={pt[0]} y={pt[1] - r - 4}
+                    x={pt[0]} y={pt[1] - r - 4 * inv}
                     fill={isThrower ? "var(--fg-0)" : playerMeta?.is_friend ? "var(--fg-1)" : "var(--fg-2)"}
-                    fontSize={isThrower ? 11 : 10}
+                    fontSize={(isThrower ? 11 : 10) * inv}
                     fontWeight={isThrower ? 700 : playerMeta?.is_friend ? 600 : 400}
                     textAnchor="middle"
                     fontFamily="var(--font-mono)"
                     paintOrder="stroke"
                     stroke="rgba(0,0,0,0.8)"
-                    strokeWidth={2.5}
+                    strokeWidth={2.5 * inv}
                     style={{ pointerEvents: "none" }}
                   >
                     {name}
@@ -413,6 +444,25 @@ export function Nades({ match }) {
               );
             })}
           </svg>
+          </div>
+          {radar.isPanning && (
+            <div
+              style={{
+                position: "absolute",
+                top: 8, right: 8,
+                padding: "2px 6px",
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius-xs)",
+                fontFamily: "var(--font-mono)",
+                fontSize: 9,
+                color: "var(--fg-3)",
+                pointerEvents: "none",
+              }}
+            >
+              drag to pan · wheel to zoom
+            </div>
+          )}
           {!calibrated && (
             <div
               style={{

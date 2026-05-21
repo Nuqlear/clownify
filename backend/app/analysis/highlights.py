@@ -890,9 +890,12 @@ def _detect_self_kills(
         # Self-kill: attacker == victim and the killing weapon is a grenade.
         if attacker == victim and any(g in weapon for g in GRENADE_WEAPONS):
             type_ = "self_kill_grenade"
-        # World / fall damage: either no attacker, or attacker == victim with
-        # a world-y weapon name.
-        elif attacker is None or (attacker == victim and weapon in WORLD_WEAPONS):
+        # World / fall damage: the killing weapon must look world-y AND
+        # either there's no attacker (some fall deaths) or the attacker is
+        # self (auto-attributed falls). Without the weapon guard, bomb
+        # explosions (attacker=None, weapon="planted_c4") get misclassified
+        # as self-frags.
+        elif weapon in WORLD_WEAPONS and (attacker is None or attacker == victim):
             type_ = "self_kill_fall"
 
         if type_ is None:
