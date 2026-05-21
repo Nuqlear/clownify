@@ -2,7 +2,7 @@
 // Mirrors the design kit's Admin.jsx chrome (Cards + section labels +
 // kv strips) while keeping every existing data hook from queries.js.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useAdminPlayers,
   useAdminStatus,
@@ -79,25 +79,32 @@ function PlayersPanel() {
   const [searchInput, setSearchInput] = useState(debouncedQ);
 
   // Debounce search input so we don't hammer the backend with every keystroke.
-  // Only flips the URL once the user stops typing.
+  // Only flips the URL once the user stops typing. We deliberately call ONE
+  // URL setter here; pairing two `useQueryState` setters in the same tick
+  // makes them clobber each other because react-router's `setSearchParams`
+  // reads `prev` from a ref that doesn't refresh until the next render.
   useEffect(() => {
     const t = setTimeout(() => {
       if (searchInput !== debouncedQ) {
         setDebouncedQ(searchInput);
-        setPage(0);
       }
     }, 250);
     return () => clearTimeout(t);
-    // setDebouncedQ / setPage are stable callbacks; debouncedQ is read so
-    // we avoid re-debouncing when the URL already matches.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
-  // Reset paging when the friend filter changes so we don't land past the end.
+  // Reset paging on filter/search changes — runs in a render after the URL
+  // setter above, so the two navigations no longer race. First-render skip
+  // preserves deep links like ?ap_q=foo&ap_page=3.
+  const isFirstFilterRender = useRef(true);
   useEffect(() => {
+    if (isFirstFilterRender.current) {
+      isFirstFilterRender.current = false;
+      return;
+    }
     setPage(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [friendFilter]);
+  }, [debouncedQ, friendFilter]);
 
   const players = useAdminPlayers({
     q: debouncedQ,
@@ -620,24 +627,30 @@ function MatchesPanel() {
   const [searchInput, setSearchInput] = useState(debouncedQ);
 
   // Debounce search input so we don't hammer the backend with every keystroke.
-  // Only flips the URL once the user stops typing.
+  // Only flips the URL once the user stops typing. Single URL setter inside
+  // the timeout — see PlayersPanel comment above for the same-tick clobber.
   useEffect(() => {
     const t = setTimeout(() => {
       const next = searchInput.trim();
       if (next !== debouncedQ) {
         setDebouncedQ(next);
-        setPage(0);
       }
     }, 250);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
-  // Reset paging when filters change so we don't land past the end.
+  // Reset paging on filter/search changes; first-render skip preserves
+  // deep-linked ?am_q=foo&am_page=3.
+  const isFirstFilterRender = useRef(true);
   useEffect(() => {
+    if (isFirstFilterRender.current) {
+      isFirstFilterRender.current = false;
+      return;
+    }
     setPage(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [downloadFilter, analysisFilter]);
+  }, [debouncedQ, downloadFilter, analysisFilter]);
 
   const matches = useAdminMatches({
     download_status: downloadFilter,

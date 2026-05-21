@@ -61,7 +61,7 @@ from app.analysis.persistence import (
 from app.analysis.round_meta import RoundMeta, compute_round_meta
 from app.analysis.stats import compute_counting_stats
 from app.analysis.parser import enrich_flashes
-from app.analysis.team_rosters import build_team_rosters
+from app.analysis.team_rosters import build_team_rosters, starting_sides
 from app.analysis.weights import (
     STREAK_BREAKER_THRESHOLD,
     match_weight,
@@ -432,13 +432,12 @@ async def process_match(match_id: int) -> None:
         # significance_score. See app/analysis/weights.py.
         highlights = _apply_context_weights(highlights, rounds)
 
-        # Player sides come from the first-round roster (before any halftime
-        # swap). The MatchDetail UI uses side_start to label win/loss for each
+        # Player sides come from the per-tick player table in the first
+        # half — every active player gets a side every tick, so this picks
+        # up survivors who never appear in kill/damage events too. The
+        # MatchDetail UI uses side_start to label win/loss from each
         # friend's perspective.
-        side_per_player: dict[int, str] = {}
-        if rosters:
-            first_round = min(rosters.keys())
-            side_per_player = dict(rosters[first_round])
+        side_per_player = starting_sides(parsed)
 
         # Single-commit lifecycle: persist + analysis_status flip ride one TX
         # so a crash between them is impossible. persist_match does NOT touch
