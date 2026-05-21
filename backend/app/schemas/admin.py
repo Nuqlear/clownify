@@ -73,13 +73,60 @@ class AdminStatus(BaseModel):
     friends: list[FriendPollSummary]
 
 
+class AdminMatchFriend(BaseModel):
+    """A registered friend who played in a given match (admin view)."""
+
+    steam_id: str
+    display_name: str | None
+    alias: str | None
+    avatar_url: str | None
+
+
+class AdminMatchRead(BaseModel):
+    """One row in the admin match list."""
+
+    match_id: str
+    share_code: str | None
+    match_type: str | None
+    map: str
+    played_at: datetime
+    duration_seconds: int | None
+    final_score_t: int | None
+    final_score_ct: int | None
+    download_status: str
+    analysis_status: str
+    error_message: str | None
+    friends: list[AdminMatchFriend]
+
+
+class AdminMatchPage(BaseModel):
+    """Paginated match listing for the admin dashboard."""
+
+    total: int
+    limit: int
+    offset: int
+    items: list[AdminMatchRead]
+
+
+class ReparseResponse(BaseModel):
+    """Summary returned by the reparse endpoints."""
+
+    status: str
+    reparsed: int = 0
+    redownloaded: int = 0
+
+
 __all__ = [
     "AddPlayerRequest",
-    "PatchPlayerRequest",
-    "AdminPlayerRead",
+    "AdminMatchFriend",
+    "AdminMatchPage",
+    "AdminMatchRead",
     "AdminPlayerPage",
-    "ConfigRead",
-    "ConfigPatchRequest",
-    "FriendPollSummary",
+    "AdminPlayerRead",
     "AdminStatus",
+    "ConfigPatchRequest",
+    "ConfigRead",
+    "FriendPollSummary",
+    "PatchPlayerRequest",
+    "ReparseResponse",
 ]

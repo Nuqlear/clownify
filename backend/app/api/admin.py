@@ -33,6 +33,9 @@ from app.models.player import Player
 from app.models.poll_log import PollLog
 from app.schemas.admin import (
     AddPlayerRequest,
+    AdminMatchFriend,
+    AdminMatchPage,
+    AdminMatchRead,
     AdminPlayerPage,
     AdminPlayerRead,
     AdminStatus,
@@ -40,6 +43,7 @@ from app.schemas.admin import (
     ConfigRead,
     FriendPollSummary,
     PatchPlayerRequest,
+    ReparseResponse,
 )
 from app.services.config import get_match_fetch_interval, set_match_fetch_interval
 from app.services.players import ensure_player
@@ -276,7 +280,7 @@ async def admin_status(
     )
 
 
-@router.get("/matches")
+@router.get("/matches", response_model=AdminMatchPage)
 async def list_matches(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
@@ -285,7 +289,7 @@ async def list_matches(
     q: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> dict[str, object]:
+) -> AdminMatchPage:
     """Paginated match list for the admin dashboard.
 
     ``q`` substring-matches against the steam_match_id (cast to text).
@@ -311,7 +315,7 @@ async def list_matches(
     # Registered friends in each match — answers "which of our users does this
     # match belong to?" in the admin table. Cheap: one extra query per page,
     # bounded by `limit` matches.
-    friends_by_match: dict[int, list[dict[str, object]]] = {}
+    friends_by_match: dict[int, list[AdminMatchFriend]] = {}
     if rows:
         match_ids = [m.steam_match_id for m in rows]
         friends_stmt = (
@@ -329,36 +333,36 @@ async def list_matches(
         )
         for r in (await db.execute(friends_stmt)).all():
             friends_by_match.setdefault(r.match_id, []).append(
-                {
-                    "steam_id": str(r.steam_id),
-                    "display_name": r.display_name,
-                    "alias": r.alias,
-                    "avatar_url": r.avatar_url,
-                }
+                AdminMatchFriend(
+                    steam_id=str(r.steam_id),
+                    display_name=r.display_name,
+                    alias=r.alias,
+                    avatar_url=r.avatar_url,
+                )
             )
 
-    return {
-        "total": int(total or 0),
-        "limit": limit,
-        "offset": offset,
-        "items": [
-            {
-                "match_id": str(m.steam_match_id),
-                "share_code": m.share_code,
-                "match_type": m.match_type,
-                "map": m.map,
-                "played_at": m.played_at.isoformat(),
-                "duration_seconds": m.duration_seconds,
-                "final_score_t": m.final_score_t,
-                "final_score_ct": m.final_score_ct,
-                "download_status": m.download_status,
-                "analysis_status": m.analysis_status,
-                "error_message": m.error_message,
-                "friends": friends_by_match.get(m.steam_match_id, []),
-            }
+    return AdminMatchPage(
+        total=int(total or 0),
+        limit=limit,
+        offset=offset,
+        items=[
+            AdminMatchRead(
+                match_id=str(m.steam_match_id),
+                share_code=m.share_code,
+                match_type=m.match_type,
+                map=m.map,
+                played_at=m.played_at,
+                duration_seconds=m.duration_seconds,
+                final_score_t=m.final_score_t,
+                final_score_ct=m.final_score_ct,
+                download_status=m.download_status,
+                analysis_status=m.analysis_status,
+                error_message=m.error_message,
+                friends=friends_by_match.get(m.steam_match_id, []),
+            )
             for m in rows
         ],
-    }
+    )
 
 
 @router.post("/matches/{match_id}/parse", status_code=status.HTTP_202_ACCEPTED)
@@ -443,57 +447,21 @@ async def trigger_ingest_now(
     return {"status": "woken"}
 
 
-@router.post("/reparse-completed", status_code=status.HTTP_202_ACCEPTED)
-async def reparse_completed_matches(
-    _admin: Player = Depends(require_admin),
-    db: AsyncSession = Depends(get_session),
-) -> dict[str, object]:
-    """Re-parse every match whose demo is still on S3.
-
-    Flips ``analysis_status`` to ``'pending'`` for every row in
-    ``download_status='complete'``. Useful after a stats-formula change:
-    the demos are already on disk so the parser-worker just re-runs
-    awpy + persistence over them at its own pace.
-
-    Doesn't touch ``skipped`` / ``cancelled`` / ``failed`` rows — their
-    demos aren't on S3, so they'd need to be re-downloaded first. See
-    ``/reparse-all`` for the bulk re-download-and-re-parse variant.
-    """
-    stmt = (
+async def _requeue_for_parse(db: AsyncSession) -> int:
+    """Flip every ``download='complete'`` row's ``analysis_status`` back
+    to ``pending`` so parser-worker re-claims it. Returns the row count."""
+    result = await db.execute(
         update(Match)
         .where(Match.download_status == DownloadStatus.COMPLETE)
         .values(analysis_status=AnalysisStatus.PENDING, error_message=None)
     )
-    result = await db.execute(stmt)
-    await db.commit()
-    return {"status": "queued", "matches_queued": result.rowcount or 0}
+    return int(result.rowcount or 0)
 
 
-@router.post("/reparse-all", status_code=status.HTTP_202_ACCEPTED)
-async def reparse_all_matches(
-    _admin: Player = Depends(require_admin),
-    db: AsyncSession = Depends(get_session),
-) -> dict[str, object]:
-    """Re-process EVERY match in any terminal state.
-
-    Two flips happen in one transaction:
-
-      * ``download='complete'`` rows: flip ``analysis_status='pending'``
-        (no re-download needed; demo's on S3).
-      * ``download in REQUEUEABLE_DOWNLOAD_STATES`` rows with a
-        share_code: flip ``download_status='queued'`` so parser-worker
-        re-resolves the demo URL via gc-bridge, downloads, then parses.
-
-    In-flight rows (``download='downloading'`` or ``analysis='running'``)
-    are left alone — they're being processed; flipping mid-flight would
-    race with the worker. Run this again after they settle if needed.
-    """
-    reparse_stmt = (
-        update(Match)
-        .where(Match.download_status == DownloadStatus.COMPLETE)
-        .values(analysis_status=AnalysisStatus.PENDING, error_message=None)
-    )
-    redownload_stmt = (
+async def _requeue_for_download(db: AsyncSession) -> int:
+    """Flip terminal-state ``download_status`` rows (with a ``share_code``)
+    back to ``queued`` so parser-worker re-downloads + parses them."""
+    result = await db.execute(
         update(Match)
         .where(
             Match.download_status.in_([s.value for s in REQUEUEABLE_DOWNLOAD_STATES]),
@@ -506,11 +474,55 @@ async def reparse_all_matches(
             error_message=None,
         )
     )
-    reparsed = await db.execute(reparse_stmt)
-    redownloaded = await db.execute(redownload_stmt)
+    return int(result.rowcount or 0)
+
+
+@router.post(
+    "/reparse-completed",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=ReparseResponse,
+)
+async def reparse_completed_matches(
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> ReparseResponse:
+    """Re-parse every match whose demo is still on S3.
+
+    Useful after a stats-formula change: the demos are already on disk
+    so the parser-worker just re-runs awpy + persistence over them at
+    its own pace. Doesn't touch ``skipped`` / ``cancelled`` / ``failed``
+    rows — see ``/reparse-all`` for the bulk re-download-and-re-parse
+    variant.
+    """
+    count = await _requeue_for_parse(db)
     await db.commit()
-    return {
-        "status": "queued",
-        "reparsed": reparsed.rowcount or 0,
-        "redownloaded": redownloaded.rowcount or 0,
-    }
+    return ReparseResponse(status="queued", reparsed=count)
+
+
+@router.post(
+    "/reparse-all",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=ReparseResponse,
+)
+async def reparse_all_matches(
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> ReparseResponse:
+    """Re-process EVERY match in any terminal state.
+
+    Two flips happen in one transaction:
+
+      * ``download='complete'`` rows → ``analysis_status='pending'``
+        (no re-download needed; demo's on S3).
+      * ``download in REQUEUEABLE_DOWNLOAD_STATES`` rows with a
+        share_code → ``download_status='queued'`` so parser-worker
+        re-resolves the demo URL via gc-bridge, downloads, then parses.
+
+    In-flight rows (``download='downloading'`` or ``analysis='running'``)
+    are left alone — they're being processed; flipping mid-flight would
+    race with the worker.
+    """
+    reparsed = await _requeue_for_parse(db)
+    redownloaded = await _requeue_for_download(db)
+    await db.commit()
+    return ReparseResponse(status="queued", reparsed=reparsed, redownloaded=redownloaded)

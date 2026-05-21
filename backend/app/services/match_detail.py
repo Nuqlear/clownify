@@ -136,83 +136,36 @@ def _player_row_to_schema(
     player: Player,
     stats: MatchPlayerStats | None,
 ) -> MatchPlayerStatsRead:
-    """Build the wide stat-row schema, gracefully handling missing parse output."""
-    s = stats  # alias for readability
-    return MatchPlayerStatsRead(
-        steam_id=str(player.steam_id),
-        display_name=player.display_name,
-        alias=player.alias,
-        avatar_url=player.avatar_url,
-        is_friend=player.is_friend,
-        side_start=mp.side_start,
-        team_score=mp.team_score,
-        premier_rank_before=mp.premier_rank_before,
-        premier_rank_after=mp.premier_rank_after,
-        kills=s.kills if s else None,
-        deaths=s.deaths if s else None,
-        assists=s.assists if s else None,
-        kd_ratio=s.kd_ratio if s else None,
-        adr=s.adr if s else None,
-        headshot_percent=s.headshot_percent if s else None,
-        kast_percent=s.kast_percent if s else None,
-        rating_hltv=s.rating_hltv if s else None,
-        damage_dealt=s.damage_dealt if s else None,
-        damage_taken=s.damage_taken if s else None,
-        mvp_rounds=s.mvp_rounds if s else None,
-        multi_2k=s.multi_2k if s else None,
-        multi_3k=s.multi_3k if s else None,
-        multi_4k=s.multi_4k if s else None,
-        multi_5k=s.multi_5k if s else None,
-        wallbang_kills=s.wallbang_kills if s else None,
-        no_scope_kills=s.no_scope_kills if s else None,
-        knife_kills=s.knife_kills if s else None,
-        smoke_kills=s.smoke_kills if s else None,
-        opening_kills=s.opening_kills if s else None,
-        opening_deaths=s.opening_deaths if s else None,
-        opening_duel_attempts=s.opening_duel_attempts if s else None,
-        opening_duel_wins=s.opening_duel_wins if s else None,
-        trade_kills=s.trade_kills if s else None,
-        trade_deaths=s.trade_deaths if s else None,
-        trade_percent=s.trade_percent if s else None,
-        clutch_1v1_att=s.clutch_1v1_att if s else None,
-        clutch_1v1_won=s.clutch_1v1_won if s else None,
-        clutch_1v2_att=s.clutch_1v2_att if s else None,
-        clutch_1v2_won=s.clutch_1v2_won if s else None,
-        clutch_1v3_att=s.clutch_1v3_att if s else None,
-        clutch_1v3_won=s.clutch_1v3_won if s else None,
-        clutch_1v4_att=s.clutch_1v4_att if s else None,
-        clutch_1v4_won=s.clutch_1v4_won if s else None,
-        clutch_1v5_att=s.clutch_1v5_att if s else None,
-        clutch_1v5_won=s.clutch_1v5_won if s else None,
-        flashes_thrown=s.flashes_thrown if s else None,
-        flash_assist_count=s.flash_assist_count if s else None,
-        flash_duration_delivered_sec=s.flash_duration_delivered_sec if s else None,
-        enemies_flashed=s.enemies_flashed if s else None,
-        teammates_flashed=s.teammates_flashed if s else None,
-        self_flashes=s.self_flashes if s else None,
-        smokes_thrown=s.smokes_thrown if s else None,
-        smoke_effectiveness_percent=s.smoke_effectiveness_percent if s else None,
-        molotovs_thrown=s.molotovs_thrown if s else None,
-        molotov_damage=s.molotov_damage if s else None,
-        he_thrown=s.he_thrown if s else None,
-        he_damage=s.he_damage if s else None,
-        util_damage_total=s.util_damage_total if s else None,
-        equipment_value_spent=s.equipment_value_spent if s else None,
-        equipment_value_saved=s.equipment_value_saved if s else None,
-        money_received=s.money_received if s else None,
-        money_dropped=s.money_dropped if s else None,
-        saves=s.saves if s else None,
-        kd_pistol_k=s.kd_pistol_k if s else None,
-        kd_pistol_d=s.kd_pistol_d if s else None,
-        kd_eco_k=s.kd_eco_k if s else None,
-        kd_eco_d=s.kd_eco_d if s else None,
-        kd_anti_eco_k=s.kd_anti_eco_k if s else None,
-        kd_anti_eco_d=s.kd_anti_eco_d if s else None,
-        kd_force_k=s.kd_force_k if s else None,
-        kd_force_d=s.kd_force_d if s else None,
-        kd_full_k=s.kd_full_k if s else None,
-        kd_full_d=s.kd_full_d if s else None,
-    )
+    """Build the wide stat-row schema, gracefully handling missing parse output.
+
+    The schema's ~60 fields come from three ORM rows:
+      * ``Player`` — display info + ``is_friend``.
+      * ``MatchPlayer`` — ``side_start``, ``team_score``, ranks.
+      * ``MatchPlayerStats`` — every per-match stat (may be ``None``
+        when the match was parsed before a given column existed).
+
+    We collect identity fields explicitly and let Pydantic's
+    ``model_validate`` pull the rest off the stats row by attribute
+    name. Fields that don't exist on a stats row (or when the row
+    itself is missing) fall through to the schema's ``int | None``
+    defaults.
+    """
+    data: dict[str, Any] = {
+        "steam_id": str(player.steam_id),
+        "display_name": player.display_name,
+        "alias": player.alias,
+        "avatar_url": player.avatar_url,
+        "is_friend": player.is_friend,
+        "side_start": mp.side_start,
+        "team_score": mp.team_score,
+        "premier_rank_before": mp.premier_rank_before,
+        "premier_rank_after": mp.premier_rank_after,
+    }
+    for field in MatchPlayerStatsRead.model_fields:
+        if field in data:
+            continue
+        data[field] = getattr(stats, field, None) if stats is not None else None
+    return MatchPlayerStatsRead.model_validate(data)
 
 
 async def _rounds(db: AsyncSession, match_id: int) -> list[RoundRead]:
