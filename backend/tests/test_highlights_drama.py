@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
 from app.analysis.highlights import detect_highlights
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
@@ -64,7 +65,7 @@ def test_clean_round_fires_for_three_kills_no_damage() -> None:
             ]
         ),
     )
-    rounds = [RoundMeta(round_number=5, winner_side="T")]
+    rounds = [RoundMeta(round_number=5, winner_side=Side.T)]
     rosters = {5: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     clean = [h for h in highlights if h.type == "clean_round"]
@@ -87,7 +88,7 @@ def test_clean_round_disqualified_by_damage_taken() -> None:
             ]
         ),
     )
-    rounds = [RoundMeta(round_number=5, winner_side="T")]
+    rounds = [RoundMeta(round_number=5, winner_side=Side.T)]
     rosters = {5: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     assert not any(h.type == "clean_round" for h in highlights)
@@ -104,7 +105,7 @@ def test_clean_round_disqualified_by_friend_dying() -> None:
             ]
         )
     )
-    rounds = [RoundMeta(round_number=5, winner_side="T")]
+    rounds = [RoundMeta(round_number=5, winner_side=Side.T)]
     rosters = {5: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     assert not any(h.type == "clean_round" for h in highlights)

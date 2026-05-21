@@ -5,6 +5,7 @@ from __future__ import annotations
 import polars as pl
 
 from app.analysis.clutches import compute_clutches
+from app.analysis.core.side import Side
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
 from app.analysis.stats import PlayerStats
@@ -41,7 +42,7 @@ def test_1v3_clutch_won() -> None:
             ]
         )
     )
-    rounds = [RoundMeta(round_number=1, winner_side="T")]
+    rounds = [RoundMeta(round_number=1, winner_side=Side.T)]
     rosters = {1: _roster([1, 11, 12, 13, 14], [21, 22, 23, 24, 25])}
     stats: dict[int, PlayerStats] = {}
     compute_clutches(parsed, stats, rounds=rounds, rosters=rosters)
@@ -82,7 +83,7 @@ def test_1v3_lost() -> None:
             ]
         )
     )
-    rounds = [RoundMeta(round_number=1, winner_side="CT")]
+    rounds = [RoundMeta(round_number=1, winner_side=Side.CT)]
     rosters = {1: _roster([1, 11, 12, 13, 14], [21, 22, 23, 24, 25])}
     stats: dict[int, PlayerStats] = {}
     compute_clutches(parsed, stats, rounds=rounds, rosters=rosters)
@@ -103,7 +104,7 @@ def test_no_clutch_when_no_lone_survivor() -> None:
             ]
         )
     )
-    rounds = [RoundMeta(round_number=1, winner_side="T")]
+    rounds = [RoundMeta(round_number=1, winner_side=Side.T)]
     rosters = {1: _roster([1, 11, 12, 13, 14], [21, 22, 23, 24, 25])}
     stats: dict[int, PlayerStats] = {}
     compute_clutches(parsed, stats, rounds=rounds, rosters=rosters)

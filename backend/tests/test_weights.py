@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from app.analysis.core.side import Side
 from app.analysis.round_meta import RoundMeta
 from app.analysis.weights import (
     MATCH_WEIGHT_CAP,
@@ -88,7 +89,7 @@ def test_play_weight_streak_break_only() -> None:
 
 
 def _r(n: int, side: str | None) -> RoundMeta:
-    return RoundMeta(round_number=n, winner_side=side)
+    return RoundMeta(round_number=n, winner_side=Side(side) if side else None)
 
 
 def test_team_losing_streak_three_consecutive_losses() -> None:

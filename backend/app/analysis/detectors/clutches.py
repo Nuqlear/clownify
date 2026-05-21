@@ -16,8 +16,9 @@ from app.analysis.detectors.base import (
     DetectionContext,
     HighlightCandidateDetected,
 )
+from app.analysis.core.side import Side
+from app.analysis.core.values import RoundWinType
 from app.analysis.highlight_types import HighlightType
-from app.analysis.side import Side
 
 # Last-second defuse: bomb defused with under this many ticks of fuse left.
 LAST_SECOND_DEFUSE_MAX_REMAINING_TICKS = 2 * 64  # 2 seconds
@@ -70,7 +71,7 @@ class ClutchDetector(Detector):
                     continue
                 if not (2 <= opponents <= 5):
                     continue
-                if round_meta.winner_side != clutcher_side.value:
+                if round_meta.winner_side is not clutcher_side:
                     break
 
                 type_ = f"clutch_1v{opponents}_won"
@@ -106,7 +107,7 @@ class ClutchDefuseDetector(Detector):
         out: list[HighlightCandidateDetected] = []
         for round_num, kills in kills_by_round.items():
             r = ctx.rounds_by_num.get(round_num)
-            if r is None or r.win_type != "defuse" or r.winner_side != Side.CT.value:
+            if r is None or r.win_type is not RoundWinType.DEFUSE or r.winner_side is not Side.CT:
                 continue
             roster = ctx.rosters.get(round_num, {})
             ct_roster = {sid for sid, side in roster.items() if side == Side.CT}
@@ -143,7 +144,7 @@ class LastSecondDefuseDetector(Detector):
     def detect(self, ctx: DetectionContext) -> list[HighlightCandidateDetected]:
         out: list[HighlightCandidateDetected] = []
         for r in ctx.rounds:
-            if r.win_type != "defuse" or r.defuse_time_remaining_seconds is None:
+            if r.win_type is not RoundWinType.DEFUSE or r.defuse_time_remaining_seconds is None:
                 continue
             if r.defuse_time_remaining_seconds * 64 > LAST_SECOND_DEFUSE_MAX_REMAINING_TICKS:
                 continue

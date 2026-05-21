@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
+from app.analysis.core.values import RoundWinType
 from app.analysis.highlights import (
     BASE_SCORES,
     detect_highlights,
@@ -181,8 +183,8 @@ def test_clutch_defuse_only_when_lone_ct_survives() -> None:
     rounds = [
         RoundMeta(
             round_number=8,
-            win_type="defuse",
-            winner_side="CT",
+            win_type=RoundWinType.DEFUSE,
+            winner_side=Side.CT,
             bomb_plant_tick=200,
             defuse_tick=500,
         )
@@ -301,7 +303,7 @@ def _clutch_kills_1v2(round_num: int, clutcher: int) -> list[dict[str, object]]:
 def test_clutch_1v2_emits_when_won() -> None:
     """A friend winning a 1v2 emits a clutch_1v2_won row."""
     parsed = ParsedDemo(kills=_kills(_clutch_kills_1v2(round_num=18, clutcher=1)))
-    rounds = [RoundMeta(round_number=18, winner_side="T", t_score_before=9, ct_score_before=9)]
+    rounds = [RoundMeta(round_number=18, winner_side=Side.T, t_score_before=9, ct_score_before=9)]
     rosters = {18: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     clutches = [h for h in highlights if h.type == "clutch_1v2_won"]
@@ -314,7 +316,7 @@ def test_clutch_1v2_emits_in_early_stomp_round() -> None:
     """Regression: 1v2s emit even in low-stakes rounds — base_score and
     match_weight carry the "how impressive" weight, not a binary gate."""
     parsed = ParsedDemo(kills=_kills(_clutch_kills_1v2(round_num=4, clutcher=1)))
-    rounds = [RoundMeta(round_number=4, winner_side="T", t_score_before=0, ct_score_before=3)]
+    rounds = [RoundMeta(round_number=4, winner_side=Side.T, t_score_before=0, ct_score_before=3)]
     rosters = {4: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     assert any(h.type == "clutch_1v2_won" for h in highlights)
@@ -338,7 +340,7 @@ def test_clutch_1v5_emits() -> None:
             ]
         )
     )
-    rounds = [RoundMeta(round_number=4, winner_side="T", t_score_before=0, ct_score_before=3)]
+    rounds = [RoundMeta(round_number=4, winner_side=Side.T, t_score_before=0, ct_score_before=3)]
     rosters = {4: _roster([1, 2, 3, 4, 5], [21, 22, 23, 24, 25])}
     highlights = detect_highlights(parsed, rounds=rounds, rosters=rosters, friend_steam_ids={1})
     assert any(h.type == "clutch_1v5_won" for h in highlights)

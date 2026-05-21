@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 
+from app.analysis.core.side import Side
 from app.analysis.highlights import HighlightCandidateDetected
 from app.analysis.round_meta import RoundMeta
 from app.workers.parser_worker import _apply_context_weights
@@ -38,7 +39,7 @@ def _highlight(
 
 def test_round_1_baseline_multiplier() -> None:
     """Round 1, tied 0-0, no round-ender, no streak break: ~1.06× baseline."""
-    rounds = [RoundMeta(round_number=1, winner_side="T", t_score_before=0, ct_score_before=0)]
+    rounds = [RoundMeta(round_number=1, winner_side=Side.T, t_score_before=0, ct_score_before=0)]
     out = _apply_context_weights([_highlight(round_number=1)], rounds)
     assert len(out) == 1
     # match_weight ≈ 1.0625, play_weight = 1.0 → multiplier ≈ 1.0625.
@@ -51,7 +52,7 @@ def test_late_tied_game_peak_multiplier() -> None:
     (At round 19 with score gap 0: 1.0 + max(0, 1.5) * (19/24) = 2.1875.)
     """
     rounds = [
-        RoundMeta(round_number=19, winner_side="T", t_score_before=9, ct_score_before=9)
+        RoundMeta(round_number=19, winner_side=Side.T, t_score_before=9, ct_score_before=9)
     ]
     out = _apply_context_weights([_highlight(round_number=19)], rounds)
     assert math.isclose(out[0].context_multiplier, 2.1875, abs_tol=1e-3)
@@ -60,7 +61,7 @@ def test_late_tied_game_peak_multiplier() -> None:
 def test_round_ender_in_pistol_round_doubles_play_weight() -> None:
     """Round 13 ender, tied 6-6 → match_weight × play_weight(pistol-ender=2.0)."""
     rounds = [
-        RoundMeta(round_number=13, winner_side="T", t_score_before=6, ct_score_before=6)
+        RoundMeta(round_number=13, winner_side=Side.T, t_score_before=6, ct_score_before=6)
     ]
     out = _apply_context_weights(
         [_highlight(round_number=13, is_round_ender=True, actor_side="T")],
@@ -75,14 +76,14 @@ def test_round_ender_in_pistol_round_doubles_play_weight() -> None:
 def test_streak_breaker_applies_1_2x() -> None:
     """T side lost rounds 5-7 then won round 8 → 1.2× streak bonus stacks."""
     rounds = [
-        RoundMeta(round_number=1, winner_side="T"),
-        RoundMeta(round_number=2, winner_side="T"),
-        RoundMeta(round_number=3, winner_side="T"),
-        RoundMeta(round_number=4, winner_side="T"),
-        RoundMeta(round_number=5, winner_side="CT"),
-        RoundMeta(round_number=6, winner_side="CT"),
-        RoundMeta(round_number=7, winner_side="CT"),
-        RoundMeta(round_number=8, winner_side="T"),
+        RoundMeta(round_number=1, winner_side=Side.T),
+        RoundMeta(round_number=2, winner_side=Side.T),
+        RoundMeta(round_number=3, winner_side=Side.T),
+        RoundMeta(round_number=4, winner_side=Side.T),
+        RoundMeta(round_number=5, winner_side=Side.CT),
+        RoundMeta(round_number=6, winner_side=Side.CT),
+        RoundMeta(round_number=7, winner_side=Side.CT),
+        RoundMeta(round_number=8, winner_side=Side.T),
     ]
     from app.analysis.round_meta import _annotate_running_scores
 

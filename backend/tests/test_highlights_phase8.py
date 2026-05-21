@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from app.analysis.core.side import Side
+from app.analysis.core.values import RoundWinType
 from app.analysis.highlights import detect_highlights
 from app.analysis.parser import ParsedDemo
 from app.analysis.round_meta import RoundMeta
@@ -198,8 +200,8 @@ def test_last_second_defuse_fires_for_under_2s_left() -> None:
     rounds = [
         RoundMeta(
             round_number=8,
-            win_type="defuse",
-            winner_side="CT",
+            win_type=RoundWinType.DEFUSE,
+            winner_side=Side.CT,
             mvp_steam_id=21,
             bomb_plant_tick=1000,
             defuse_tick=3500,
@@ -219,8 +221,8 @@ def test_last_second_defuse_not_fired_for_easy_defuse() -> None:
     rounds = [
         RoundMeta(
             round_number=8,
-            win_type="defuse",
-            winner_side="CT",
+            win_type=RoundWinType.DEFUSE,
+            winner_side=Side.CT,
             mvp_steam_id=21,
             bomb_plant_tick=1000,
             defuse_tick=2000,
