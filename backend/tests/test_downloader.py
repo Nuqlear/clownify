@@ -41,6 +41,9 @@ async def s3(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[object]:
             aws_secret_access_key="test",
             region_name="us-east-1",
         ) as client:
+            # Prod provisions the bucket out-of-band (downloader no longer
+            # creates it at runtime); mirror that in tests.
+            await client.create_bucket(Bucket="clownify-demos-test")
             yield client
     finally:
         server.stop()
@@ -87,7 +90,6 @@ async def test_download_idempotent_when_compressed_present(s3: object) -> None:
     plaintext = _random_compressible(4096, seed=99)
     compressed = bz2.compress(plaintext)
     bucket = "clownify-demos-test"
-    await s3.create_bucket(Bucket=bucket)  # type: ignore[attr-defined]
     await s3.put_object(  # type: ignore[attr-defined]
         Bucket=bucket, Key=storage.compressed_key(999), Body=compressed
     )
