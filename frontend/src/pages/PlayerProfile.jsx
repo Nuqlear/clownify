@@ -13,6 +13,7 @@ import { useBadgeTypeLookup, useHighlightTypeLookup } from "../api/queries.js";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Button } from "../components/ui/Button.jsx";
+import { CsRatingBadge } from "../components/ui/CsRatingBadge.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { MapIcon } from "../components/ui/MapIcon.jsx";
 import { Chip } from "../components/ui/Chip.jsx";
@@ -226,6 +227,13 @@ function Hero({ player: p, name, alias }) {
           )}
         </div>
       </div>
+      {p.premier_rank_current != null && (
+        <CsRatingBadge
+          rating={p.premier_rank_current}
+          size="lg"
+          title="latest known Premier CS Rating — predicted post-match value of the most recent Premier match"
+        />
+      )}
     </div>
   );
 }

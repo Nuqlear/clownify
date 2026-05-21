@@ -219,6 +219,11 @@ class PlayerProfile(BaseModel):
     since: datetime | None
     until: datetime | None
 
+    # The player's current Premier CS Rating — taken from the most recent
+    # Premier match's predicted post-match value. Null when the player has
+    # never had a Premier match parsed with rating extraction.
+    premier_rank_current: int | None
+
     key_stats: PlayerKeyStats
     side_split: SideSplit | None  # null when no parsed match in the window has per-side data
     personal_bests: PersonalBests

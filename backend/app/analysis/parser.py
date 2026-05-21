@@ -23,7 +23,7 @@ dataclass. This is also where awpy schema drift gets normalised:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 # Extra player-level properties to extract from the per-tick state. These
 # unlock per-buy-state K/D, money tracking, and armor-aware metrics.
@@ -122,6 +122,97 @@ def read_match_type(path: str) -> str | None:
     # to ride out any single-player oddities (e.g. private profile).
     rank_type = int(values.mode().iloc[0])
     return {11: "premier", 12: "competitive", 7: "wingman"}.get(rank_type, "unknown")
+
+
+class PremierRatingProbe(NamedTuple):
+    """Per-player Premier rating snapshot pulled from one demo tick.
+
+    The demo only carries the pre-match value plus three candidate
+    post-match values — one per possible outcome. The actual post-match
+    rating is whichever ``predicted_*`` matches the team's actual outcome;
+    that resolution happens in the persistence layer where round meta and
+    starting side are already available.
+    """
+
+    rating_before: int | None
+    predicted_win: int | None
+    predicted_loss: int | None
+    predicted_tie: int | None
+
+
+def read_premier_ratings(path: str) -> dict[int, PremierRatingProbe]:
+    """Read per-player Premier rating + predicted post-match deltas.
+
+    Returns ``{steam_id: PremierRatingProbe}`` for every player whose
+    ``m_iCompetitiveRanking`` came back as a positive integer. Empty dict
+    on parse failure, when the demo isn't Premier (the columns will be 0
+    or missing), or when CS2 has renamed the underlying properties.
+
+    CS2 sets ``CCSPlayerController.m_iCompetitiveRanking`` and the three
+    ``..._RankingPredicted_{Win,Loss,Tie}`` companions per player as soon
+    as the match is reserved; the values stay constant for the whole
+    demo (the post-match update happens after broadcast ends). So we
+    sample at the same anchor tick used by ``read_match_type``.
+    """
+    from demoparser2 import DemoParser
+
+    cols = (
+        "CCSPlayerController.m_iCompetitiveRanking",
+        "CCSPlayerController.m_iCompetitiveRankingPredicted_Win",
+        "CCSPlayerController.m_iCompetitiveRankingPredicted_Loss",
+        "CCSPlayerController.m_iCompetitiveRankingPredicted_Tie",
+    )
+    try:
+        parser = DemoParser(path)
+        df = parser.parse_ticks(list(cols), ticks=[1024])
+    except BaseException as e:  # noqa: BLE001 — demoparser2 panics aren't Exception
+        if isinstance(e, (KeyboardInterrupt, SystemExit)):
+            raise
+        return {}
+    if df is None or df.empty:
+        return {}
+    if "steamid" not in df.columns or not all(c in df.columns for c in cols):
+        return {}
+
+    def _coerce(val: object) -> int | None:
+        # NaN, None, non-numeric, and 0 (CS2's "no rating yet" sentinel)
+        # all collapse to None so a missing rating doesn't masquerade as 0.
+        # pandas .tolist() yields native int / float / None, so the
+        # isinstance check covers all real inputs.
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return None
+        try:
+            n = int(val)
+        except (ValueError, OverflowError):  # float('nan'), float('inf')
+            return None
+        return n if n > 0 else None
+
+    # Column-wise iteration on purpose: iterrows() upcasts every value in a
+    # row to one common dtype, so a float NaN in the ranking column would
+    # collapse steamid to float64 and shave the bottom bits off the 64-bit
+    # ID. Pulling each column as a list keeps each value in its native dtype.
+    sids = df["steamid"].tolist()
+    befores = df[cols[0]].tolist()
+    wins = df[cols[1]].tolist()
+    losses = df[cols[2]].tolist()
+    ties = df[cols[3]].tolist()
+    out: dict[int, PremierRatingProbe] = {}
+    for i, sid in enumerate(sids):
+        if sid is None:
+            continue
+        try:
+            steam_id = int(sid)
+        except (TypeError, ValueError):
+            continue
+        probe = PremierRatingProbe(
+            rating_before=_coerce(befores[i]),
+            predicted_win=_coerce(wins[i]),
+            predicted_loss=_coerce(losses[i]),
+            predicted_tie=_coerce(ties[i]),
+        )
+        if any(v is not None for v in probe):
+            out[steam_id] = probe
+    return out
 
 
 def parse_demo(path: str) -> ParsedDemo:

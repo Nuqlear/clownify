@@ -12,6 +12,7 @@ import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
 import { Card } from "../../components/ui/Card.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
+import { CsRatingBadge } from "../../components/ui/CsRatingBadge.jsx";
 import { fmtNumber } from "../../lib/format.js";
 import { computeTeamScores } from "../../lib/teams.js";
 import { codecs, useQueryState } from "../../lib/useQueryState.js";
@@ -25,6 +26,11 @@ const COLUMNS = [
     title: "click to sort by display name",
     valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
     fmt: (p) => <PlayerName player={p} side={p.side_start} /> },
+
+  { key: "csr", label: "CSR", align: "left",
+    title: "Premier CS Rating entering the match",
+    valueOf: (p) => p.premier_rank_before ?? -1,
+    fmt: (p) => <CsRatingBadge rating={p.premier_rank_before} /> },
 
   { key: "kills", label: "K", title: "kills",
     valueOf: (p) => p.kills ?? 0, fmt: (p) => p.kills ?? 0 },

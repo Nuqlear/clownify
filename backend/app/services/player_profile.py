@@ -104,6 +104,7 @@ async def get_player_profile(
     top_highlights, top_lowlights = await _player_top_highlights(db, steam_id, since, until)
     synergy = await _player_synergy(db, steam_id, since, until)
     badges = await _player_badges(db, steam_id)
+    premier_rank_current = await _player_premier_rank_current(db, steam_id)
 
     return PlayerProfile(
         steam_id=str(player.steam_id),
@@ -113,6 +114,7 @@ async def get_player_profile(
         vac_status=player.vac_status,
         since=since,
         until=until,
+        premier_rank_current=premier_rank_current,
         key_stats=key_stats,
         side_split=side_split,
         personal_bests=personal_bests,
@@ -243,6 +245,30 @@ async def _count_rounds_in_window(
         .where(*match_window_filter(since, until))
     )
     return int((await db.execute(stmt)).scalar() or 0)
+
+
+async def _player_premier_rank_current(
+    db: AsyncSession,
+    steam_id: int,
+) -> int | None:
+    """Latest known Premier CS Rating for this player.
+
+    Picks the most recent Premier match (by ``played_at``) where
+    ``premier_rank_after`` was populated. The "after" rating reflects the
+    predicted post-match value the demo broadcast — what the player walks
+    into their NEXT match with.
+    """
+    stmt = (
+        select(MatchPlayer.premier_rank_after)
+        .select_from(MatchPlayer)
+        .join(Match, Match.steam_match_id == MatchPlayer.match_id)
+        .where(MatchPlayer.steam_id == steam_id)
+        .where(MatchPlayer.premier_rank_after.isnot(None))
+        .where(Match.match_type == "premier")
+        .order_by(Match.played_at.desc())
+        .limit(1)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
 
 
 async def _player_trend(

@@ -30,7 +30,7 @@ from app.analysis._awpy import (
 )
 from app.analysis.highlights import HighlightCandidateDetected
 from app.auth.steam_api import SteamAPIError, get_player_bans, get_player_summaries
-from app.analysis.parser import ParsedDemo
+from app.analysis.parser import ParsedDemo, PremierRatingProbe
 from app.analysis.round_meta import RoundMeta
 from app.analysis.side import is_round_flipped
 from app.analysis.stats import PlayerStats, adr
@@ -60,6 +60,7 @@ async def persist_match(
     num_rounds: int,
     highlights: list[HighlightCandidateDetected] | None = None,
     side_per_player: dict[int, str] | None = None,
+    premier_ratings: dict[int, PremierRatingProbe] | None = None,
 ) -> None:
     """Idempotently persist all parsed data for one match.
 
@@ -90,6 +91,7 @@ async def persist_match(
     await _insert_rounds(db, match_id, rounds_meta)
     await _insert_match_players(
         db, match_id, counting_stats, side_per_player or {}, rounds_meta,
+        premier_ratings or {},
     )
     await _insert_kills(db, match_id, parsed.kills)
     await _insert_damages(db, match_id, parsed.damages)
@@ -247,6 +249,7 @@ async def _insert_match_players(
     stats: dict[int, PlayerStats],
     side_per_player: dict[int, str],
     rounds: list[RoundMeta],
+    premier_ratings: dict[int, PremierRatingProbe],
 ) -> None:
     """Populate the (match_id, steam_id) join rows so per-player UIs have hits.
 
@@ -255,22 +258,56 @@ async def _insert_match_players(
     frontend `lib/teams.js::computeTeamScores`). Players that started on T
     get the same team_score; same for CT. Players with no recorded
     side_start get None (best effort).
+
+    ``premier_ratings`` (optional) carries each player's pre-match rating
+    plus the three predicted post-match values. We resolve the post-match
+    "after" by picking the predicted value matching that player's actual
+    outcome (win/loss/tie against the opposing team-identity score).
     """
     if not stats:
         return
     team_t_score, team_ct_score = _compute_team_identity_scores(rounds)
-    rows = [
-        {
-            "match_id": match_id,
-            "steam_id": steam_id,
-            "side_start": side_per_player.get(steam_id),
-            "team_score": _team_score_for_side(
-                side_per_player.get(steam_id), team_t_score, team_ct_score,
-            ),
-        }
-        for steam_id in stats
-    ]
+    rows = []
+    for steam_id in stats:
+        side = side_per_player.get(steam_id)
+        before, after = _resolve_premier_rating(
+            premier_ratings.get(steam_id), side, team_t_score, team_ct_score,
+        )
+        rows.append(
+            {
+                "match_id": match_id,
+                "steam_id": steam_id,
+                "side_start": side,
+                "team_score": _team_score_for_side(side, team_t_score, team_ct_score),
+                "premier_rank_before": before,
+                "premier_rank_after": after,
+            }
+        )
     await db.execute(insert(MatchPlayer), rows)
+
+
+def _resolve_premier_rating(
+    probe: PremierRatingProbe | None,
+    side_start: str | None,
+    team_t_score: int,
+    team_ct_score: int,
+) -> tuple[int | None, int | None]:
+    """Pick the predicted post-match rating that matches this player's outcome."""
+    if probe is None:
+        return None, None
+    if side_start == "T":
+        own, opp = team_t_score, team_ct_score
+    elif side_start == "CT":
+        own, opp = team_ct_score, team_t_score
+    else:
+        # Unknown starting side — we still know the pre-match rating but
+        # can't pick the right predicted bucket.
+        return probe.rating_before, None
+    if own > opp:
+        return probe.rating_before, probe.predicted_win
+    if own < opp:
+        return probe.rating_before, probe.predicted_loss
+    return probe.rating_before, probe.predicted_tie
 
 
 def _compute_team_identity_scores(rounds: list[RoundMeta]) -> tuple[int, int]:

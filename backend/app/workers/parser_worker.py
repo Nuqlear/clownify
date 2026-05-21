@@ -46,7 +46,12 @@ from app.analysis.economy import compute_economy
 from app.analysis.purchases import compute_purchases
 from app.analysis.highlights import HighlightCandidateDetected, detect_highlights
 from app.analysis.kast import compute_kast
-from app.analysis.parser import parse_demo, read_match_type
+from app.analysis.parser import (
+    PremierRatingProbe,
+    parse_demo,
+    read_match_type,
+    read_premier_ratings,
+)
 from app.analysis.persistence import mark_cancelled, mark_complete, mark_failed, persist_match
 from app.analysis.round_meta import RoundMeta, compute_round_meta
 from app.analysis.stats import compute_counting_stats
@@ -309,6 +314,17 @@ async def process_match(match_id: int) -> None:
                 row.match_type = match_type
                 await db.commit()
 
+    # Cheap second pre-parse: extract pre-match rating + predicted post-match
+    # values for Premier matches. CS2 only broadcasts these during Premier
+    # reservations; for competitive/wingman the columns are 0/missing and the
+    # function returns {} cleanly. Failure here must NOT fail the match.
+    premier_ratings: dict[int, PremierRatingProbe] = {}
+    if match_type == "premier":
+        try:
+            premier_ratings = await asyncio.to_thread(read_premier_ratings, demo_path)
+        except Exception:
+            log.exception("parser: premier-rating read raised for match=%s", match_id)
+
     try:
         # awpy is sync; offload to a thread so the event loop can still
         # poll for shutdown signals while parsing.
@@ -397,6 +413,7 @@ async def process_match(match_id: int) -> None:
                 num_rounds=num_rounds,
                 highlights=highlights,
                 side_per_player=side_per_player,
+                premier_ratings=premier_ratings,
             )
             await mark_complete(db, match_id)
         log.info(

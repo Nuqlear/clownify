@@ -32,6 +32,11 @@ class FeedFriendRow(BaseModel):
     rating_hltv: float | None
     kast_percent: float | None
 
+    # Premier CS Rating the friend had entering this match (the value the
+    # demo broadcasts at start of round 1 — pre-match). Null for non-Premier
+    # matches and for any match parsed before rating extraction landed.
+    premier_rank_before: int | None
+
     # Highest-tier highlight type this friend produced in the match, used by
     # the frontend to render an inline badge ("ACE", "1v3", etc.). None when
     # the friend has no recorded highlights for this match.

@@ -175,6 +175,7 @@ async def _friend_rows_for_matches(
             Player.alias,
             Player.avatar_url,
             MatchPlayer.side_start,
+            MatchPlayer.premier_rank_before,
             MatchPlayerStats.kills,
             MatchPlayerStats.deaths,
             MatchPlayerStats.assists,
@@ -212,6 +213,7 @@ async def _friend_rows_for_matches(
                 adr=r.adr,
                 rating_hltv=r.rating_hltv,
                 kast_percent=r.kast_percent,
+                premier_rank_before=r.premier_rank_before,
                 top_highlight_type=top_by_friend.get((int(r.match_id), int(r.steam_id))),
             )
         )

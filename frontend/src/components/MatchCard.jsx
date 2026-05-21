@@ -14,6 +14,7 @@ import { Link } from "react-router-dom";
 import { Card } from "./ui/Card.jsx";
 import { Chip } from "./ui/Chip.jsx";
 import { Avatar } from "./ui/Avatar.jsx";
+import { CsRatingBadge } from "./ui/CsRatingBadge.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { aliasTag, displayName, fmtNumber, fmtRelativeTime } from "../lib/format.js";
 import { mapMeta } from "../lib/maps.js";
@@ -175,7 +176,7 @@ function FriendRow({ friend, matchId, inlineHighlight }) {
       to={`/players/${friend.steam_id}`}
       style={{
         display: "grid",
-        gridTemplateColumns: "180px 90px 80px 80px 1fr",
+        gridTemplateColumns: "180px 90px 90px 80px 80px 1fr",
         alignItems: "center",
         gap: 14,
         padding: "6px 18px",
@@ -201,6 +202,10 @@ function FriendRow({ friend, matchId, inlineHighlight }) {
           {displayName(friend)}
         </span>
       </div>
+      <CsRatingBadge
+        rating={friend.premier_rank_before}
+        title="Premier CS Rating entering this match"
+      />
       <span
         style={{
           fontFamily: "var(--font-mono)",
