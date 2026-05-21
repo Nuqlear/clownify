@@ -50,9 +50,15 @@ export function Topbar() {
 
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
         {isAdmin && (
-          <Button variant="primary" size="sm" as={Link} to="/admin">
-            <Icon name="settings" size={12} />
+          <Button variant="secondary" size="sm" as={Link} to="/admin">
+            <Icon name="bolt" size={12} />
             admin
+          </Button>
+        )}
+        {user && (
+          <Button variant="secondary" size="sm" as={Link} to="/me" title="settings">
+            <Icon name="settings" size={12} />
+            settings
           </Button>
         )}
 

@@ -20,7 +20,7 @@ import {
   AreaChart,
 } from "recharts";
 
-import { useCurrentUser, usePlayerProfile } from "../api/queries.js";
+import { usePlayerProfile } from "../api/queries.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { highlightMeta, polarityTone, prettyHighlightType } from "../components/MatchCard.jsx";
 import { useBadgeTypeLookup, useHighlightTypeLookup } from "../api/queries.js";
@@ -40,8 +40,6 @@ export function PlayerProfile() {
     until: null,
   }));
   const q = usePlayerProfile(steamId, range);
-  const me = useCurrentUser();
-  const isOwnProfile = me.data && String(me.data.steam_id) === String(steamId);
 
   if (q.isLoading) return <Loading label="loading profile…" />;
   if (q.isError) return <ErrorBox error={q.error} />;
@@ -62,7 +60,7 @@ export function PlayerProfile() {
         <Icon name="arrowL" size={12} /> all players
       </Button>
 
-      <Hero player={p} name={name} alias={alias} isOwnProfile={isOwnProfile} />
+      <Hero player={p} name={name} alias={alias} />
 
       <BadgesRow badges={p.badges ?? []} />
 
@@ -145,10 +143,18 @@ function BadgesRow({ badges }) {
 }
 
 
-function Hero({ player: p, name, alias, isOwnProfile }) {
+function Hero({ player: p, name, alias }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 24, flexWrap: "wrap" }}>
-      <Avatar player={p} size={88} style={{ borderRadius: 6 }} />
+      <a
+        href={`https://steamcommunity.com/profiles/${p.steam_id}`}
+        target="_blank"
+        rel="noreferrer"
+        title="open steam profile"
+        style={{ display: "inline-flex", borderBottom: "none" }}
+      >
+        <Avatar player={p} size={88} style={{ borderRadius: 6 }} />
+      </a>
       <div style={{ flex: 1, minWidth: 240 }}>
         <h1
           style={{
@@ -178,25 +184,6 @@ function Hero({ player: p, name, alias, isOwnProfile }) {
             <Chip tone="loss">{p.vac_status}</Chip>
           )}
         </div>
-      </div>
-      <div style={{ display: "flex", gap: 8, alignSelf: "flex-start" }}>
-        {isOwnProfile && (
-          <Button variant="secondary" size="sm" as={Link} to="/me">
-            <Icon name="settings" size={12} />
-            settings
-          </Button>
-        )}
-        <Button
-          variant="secondary"
-          size="sm"
-          as="a"
-          href={`https://steamcommunity.com/profiles/${p.steam_id}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <Icon name="ext" size={12} />
-          steam profile
-        </Button>
       </div>
     </div>
   );
