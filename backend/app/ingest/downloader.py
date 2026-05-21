@@ -32,7 +32,6 @@ from app.settings import get_settings
 from app.storage import (
     compressed_key,
     decompressed_key,
-    ensure_bucket,
     object_exists,
     s3_client,
 )
@@ -67,7 +66,12 @@ async def download_demo(
     d_key = decompressed_key(steam_match_id)
 
     async with s3_client() as s3:
-        await ensure_bucket(s3, bucket)
+        # Bucket is provisioned by the deploy-side bootstrap (the
+        # SeaweedFS "Adding a consumer" recipe creates it). Don't try
+        # to create it at runtime: in prod the SeaweedFS identity only
+        # has bucket-scoped Read/Write/List/Tagging (no Admin), so
+        # create_bucket would 403. The check is also redundant — the
+        # bucket exists for the lifetime of the deployment.
 
         # Path of the compressed tempfile if we still have it on disk after
         # the fetch step — saves a round-trip when we go on to decompress.
