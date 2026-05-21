@@ -105,6 +105,18 @@ class PlayerStats:
     kd_full_k: int = 0
     kd_full_d: int = 0
 
+    # ----- v2 badge signals ---------------------------------------------
+    # Sum of (death_tick - round_start_tick) / 64 across rounds in seconds.
+    # If the player survived a round, uses round_end_tick instead. Source for
+    # the Ancient One badge (high alive-time players).
+    seconds_alive: int = 0
+    # Count of weapon-drop events where the picker-up was a teammate. Source
+    # for the Generous badge.
+    weapons_dropped_to_teammates: int = 0
+    # Count of item_purchase events with item == "item_defuser". Source for
+    # the No Kit badge (low purchase rate on CT).
+    defuse_kits_purchased: int = 0
+
     # ----- derived properties --------------------------------------------
     @property
     def kd_ratio(self) -> float | None:

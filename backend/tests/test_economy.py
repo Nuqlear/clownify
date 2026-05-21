@@ -107,6 +107,28 @@ def test_buy_state_classification_eco() -> None:
     assert stats[1].kd_eco_d == 1
 
 
+def test_equipment_value_spent_sums_round_starts() -> None:
+    """Each round's starting equipment value is summed into the player total."""
+    parsed = ParsedDemo(
+        ticks=_ticks(
+            [
+                # Round 1 — pistol round, 800
+                {"round_num": 1, "tick": 100, "steamid": 1, "current_equip_value": 800},
+                # Round 2 — eco, 1200
+                {"round_num": 2, "tick": 1000, "steamid": 1, "current_equip_value": 1200},
+                # Round 5 — full buy, 5200
+                {"round_num": 5, "tick": 4000, "steamid": 1, "current_equip_value": 5200},
+            ]
+        ),
+        kills=_kills([]),
+    )
+    rounds = [RoundMeta(round_number=1), RoundMeta(round_number=2), RoundMeta(round_number=5)]
+    stats: dict[int, PlayerStats] = {}
+    compute_economy(parsed, stats, rounds=rounds)
+
+    assert stats[1].equipment_value_spent == 800 + 1200 + 5200
+
+
 def test_no_ticks_data_means_no_economy_stats() -> None:
     """Without ticks DF, we don't fabricate per-buy-state K/D — leave at 0."""
     parsed = ParsedDemo(kills=_kills([{"round_num": 7, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2}]))

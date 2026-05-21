@@ -15,11 +15,12 @@ match size, not with corpus size.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.event import Damage, Flash, Grenade, Kill
+from app.models.event import Damage, Flash, Grenade, Inferno, Kill, Smoke
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
@@ -38,9 +39,21 @@ from app.schemas.match import (
     RoundRead,
     TickFrame,
     TickPlayerSnapshot,
+    TickRangeBombEvent,
+    TickRangeDamageEvent,
+    TickRangeFlashEvent,
+    TickRangeGrenade,
+    TickRangeInferno,
+    TickRangeKill,
     TickRangeRead,
+    TickRangeSmoke,
     TickSnapshotRead,
 )
+
+# Weapons whose damage events surface in the replay event log. Bullets /
+# rifle damage are skipped (the kill rows already cover them); we only
+# want grenade impact damage here.
+_GRENADE_DAMAGE_WEAPONS = ("hegrenade", "inferno", "molotov", "incendiary", "flashbang")
 
 
 def _opt_str(value: int | None) -> str | None:
@@ -643,10 +656,21 @@ async def get_tick_snapshot(
                 z=r.z,
                 yaw=r.yaw,
                 pitch=r.pitch,
+                is_alive=r.is_alive,
             )
             for r in rows
         ],
     )
+
+
+MAX_REPLAY_FRAMES = 240
+"""Cap on rendered frames per replay request.
+
+Stored snapshots are 8 Hz (every 8th tick at 64 tickrate); 240 frames is
+30 seconds of real time. Longer highlight windows (e.g. ``zero_damage_round``
+can span an entire round, ~16k ticks ≈ 250 s) are downsampled by skipping
+stored snapshots, never rejected — the replay is meant to give context for
+ANY highlight, not just short ones."""
 
 
 async def get_tick_range(
@@ -655,11 +679,12 @@ async def get_tick_range(
     start_tick: int,
     end_tick: int,
 ) -> TickRangeRead | None:
-    """All stored snapshots within [start_tick, end_tick].
+    """Snapshots + kills within [start_tick, end_tick].
 
-    Snapshots are downsampled to 8 Hz (every 8th tick at 64 tickrate). For a
-    typical 10-second highlight window that's ~80 frames × 10 players = 800
-    rows — one round-trip, indexed lookup on (match_id, tick).
+    Snapshots are stored at 8-tick stride (8 Hz at 64 tickrate). For long
+    windows we further downsample so the response stays under
+    ``MAX_REPLAY_FRAMES``. Kills inside the window come back alongside the
+    frames so the replay can render kill markers and hide dead players.
     """
     match = await db.get(Match, match_id)
     if match is None:
@@ -667,6 +692,12 @@ async def get_tick_range(
     if end_tick < start_tick:
         start_tick, end_tick = end_tick, start_tick
 
+    # Pull every stored snapshot in the window — the (match_id, tick) index
+    # makes this a tight range scan even for the longest highlight (a 250s
+    # zero_damage_round is ~2k frames × 10 players ≈ 20k rows). Then
+    # downsample by selecting every Nth distinct tick on the Python side so
+    # the response stays under MAX_REPLAY_FRAMES regardless of how the
+    # stored ticks are anchored.
     stmt = (
         select(TickSnapshot)
         .where(TickSnapshot.match_id == match_id)
@@ -686,17 +717,294 @@ async def get_tick_range(
                 z=r.z,
                 yaw=r.yaw,
                 pitch=r.pitch,
+                is_alive=r.is_alive,
             )
         )
-    frames = [
-        TickFrame(tick=tick, players=players)
-        for tick, players in sorted(frames_by_tick.items())
+    sorted_ticks = sorted(frames_by_tick.keys())
+    stride_factor = max(1, -(-len(sorted_ticks) // MAX_REPLAY_FRAMES))
+    stored_stride = 8
+    stride = stored_stride * stride_factor
+    kept_ticks = sorted_ticks[::stride_factor]
+    frames = [TickFrame(tick=t, players=frames_by_tick[t]) for t in kept_ticks]
+
+    # Which rounds does the window intersect? We need them for two reasons:
+    #   1. Hide players who died earlier in the round — kills before the
+    #      window start in the SAME round still count as "dead by now".
+    #   2. Fetch grenades / bomb events scoped to those rounds (their
+    #      `tick_throw` / `bomb_plant_tick` may sit inside the window even
+    #      when the kill that the highlight points at lies elsewhere).
+    round_rows = (
+        await db.execute(
+            select(Kill.round_number)
+            .where(Kill.match_id == match_id)
+            .where(Kill.tick >= start_tick)
+            .where(Kill.tick <= end_tick)
+            .distinct()
+        )
+    ).all()
+    round_numbers = {int(r[0]) for r in round_rows}
+    # Also include rounds touched by frames even when no kill landed — we
+    # find the round number for the boundary tick via a single kill row.
+    if not round_numbers:
+        anchor = (
+            await db.execute(
+                select(Kill.round_number)
+                .where(Kill.match_id == match_id)
+                .where(Kill.tick <= end_tick)
+                .order_by(Kill.tick.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if anchor is not None:
+            round_numbers = {int(anchor)}
+
+    kill_filters = [Kill.match_id == match_id]
+    if round_numbers:
+        kill_filters.append(Kill.round_number.in_(round_numbers))
+    else:
+        # Degenerate case (no rounds touched at all): just the window itself.
+        kill_filters.append(Kill.tick >= start_tick)
+        kill_filters.append(Kill.tick <= end_tick)
+    kill_rows = (
+        await db.execute(select(Kill).where(*kill_filters).order_by(Kill.tick))
+    ).scalars().all()
+    kills = [
+        TickRangeKill(
+            tick=int(k.tick),
+            killer_steam_id=_opt_str(k.killer_steam_id),
+            victim_steam_id=str(k.victim_steam_id),
+            weapon=k.weapon,
+            headshot=bool(k.headshot),
+            killer_position=k.killer_position,
+            victim_position=k.victim_position,
+            in_window=start_tick <= int(k.tick) <= end_tick,
+        )
+        for k in kill_rows
     ]
+
+    grenades: list[TickRangeGrenade] = []
+    smokes: list[TickRangeSmoke] = []
+    infernos: list[TickRangeInferno] = []
+    damages: list[TickRangeDamageEvent] = []
+    flashes: list[TickRangeFlashEvent] = []
+    if round_numbers:
+        gren_rows = (
+            await db.execute(
+                select(Grenade)
+                .where(Grenade.match_id == match_id)
+                .where(Grenade.round_number.in_(round_numbers))
+                .where(Grenade.tick_throw >= start_tick)
+                .where(Grenade.tick_throw <= end_tick)
+                .order_by(Grenade.tick_throw)
+            )
+        ).scalars().all()
+        grenades = [
+            TickRangeGrenade(
+                tick_throw=int(g.tick_throw),
+                thrower_steam_id=str(g.thrower_steam_id),
+                grenade_type=g.grenade_type,
+                throw_position=g.throw_position,
+                land_position=g.land_position,
+                trajectory=_downsample_trajectory(g.trajectory),
+            )
+            for g in gren_rows
+        ]
+
+        # Smokes overlap the window when they were deployed before
+        # ``end_tick`` AND haven't fully expired before ``start_tick``.
+        # Smokes table uses tick_deployed / tick_expired with nullable
+        # tick_expired for rounds that ended before the smoke dissipated.
+        smoke_rows = (
+            await db.execute(
+                select(Smoke)
+                .where(Smoke.match_id == match_id)
+                .where(Smoke.round_number.in_(round_numbers))
+                .where(Smoke.tick_deployed <= end_tick)
+                .where(
+                    (Smoke.tick_expired.is_(None))
+                    | (Smoke.tick_expired >= start_tick)
+                )
+                .order_by(Smoke.tick_deployed)
+            )
+        ).scalars().all()
+        smokes = [
+            TickRangeSmoke(
+                tick_deployed=int(s.tick_deployed),
+                tick_expired=int(s.tick_expired) if s.tick_expired is not None else None,
+                thrower_steam_id=_opt_str(s.thrower_steam_id),
+                center=s.center,
+            )
+            for s in smoke_rows
+            if s.tick_deployed is not None
+        ]
+
+        inferno_rows = (
+            await db.execute(
+                select(Inferno)
+                .where(Inferno.match_id == match_id)
+                .where(Inferno.round_number.in_(round_numbers))
+                .where(Inferno.tick_started <= end_tick)
+                .where(
+                    (Inferno.tick_ended.is_(None))
+                    | (Inferno.tick_ended >= start_tick)
+                )
+                .order_by(Inferno.tick_started)
+            )
+        ).scalars().all()
+        infernos = [
+            TickRangeInferno(
+                tick_started=int(i.tick_started),
+                tick_ended=int(i.tick_ended) if i.tick_ended is not None else None,
+                thrower_steam_id=_opt_str(i.thrower_steam_id),
+                area=i.area if isinstance(i.area, list) else [],
+            )
+            for i in inferno_rows
+            if i.tick_started is not None
+        ]
+
+        dmg_rows = (
+            await db.execute(
+                select(Damage)
+                .where(Damage.match_id == match_id)
+                .where(Damage.round_number.in_(round_numbers))
+                .where(Damage.tick >= start_tick)
+                .where(Damage.tick <= end_tick)
+                .where(Damage.weapon.in_(_GRENADE_DAMAGE_WEAPONS))
+                .order_by(Damage.tick)
+            )
+        ).scalars().all()
+        damages = [
+            TickRangeDamageEvent(
+                tick=int(d.tick),
+                attacker_steam_id=_opt_str(d.attacker_steam_id),
+                victim_steam_id=str(d.victim_steam_id),
+                weapon=d.weapon,
+                damage=int(d.damage or 0),
+            )
+            for d in dmg_rows
+        ]
+
+        flash_rows = (
+            await db.execute(
+                select(Flash)
+                .where(Flash.match_id == match_id)
+                .where(Flash.round_number.in_(round_numbers))
+                .where(Flash.tick_detonated >= start_tick)
+                .where(Flash.tick_detonated <= end_tick)
+                .order_by(Flash.tick_detonated)
+            )
+        ).scalars().all()
+        flashes = [
+            _build_flash_event(f)
+            for f in flash_rows
+            if f.tick_detonated is not None
+        ]
+
+    bomb_events: list[TickRangeBombEvent] = []
+    if round_numbers:
+        round_meta = (
+            await db.execute(
+                select(Round)
+                .where(Round.match_id == match_id)
+                .where(Round.round_number.in_(round_numbers))
+            )
+        ).scalars().all()
+        for rnd in round_meta:
+            if rnd.bomb_plant_tick is not None and start_tick <= int(rnd.bomb_plant_tick) <= end_tick:
+                bomb_events.append(
+                    TickRangeBombEvent(
+                        kind="plant",
+                        tick=int(rnd.bomb_plant_tick),
+                        steam_id=_opt_str(rnd.bomb_plant_steam_id),
+                        position=rnd.bomb_plant_position,
+                    )
+                )
+            if rnd.defuse_tick is not None and start_tick <= int(rnd.defuse_tick) <= end_tick:
+                bomb_events.append(
+                    TickRangeBombEvent(
+                        kind="defuse",
+                        tick=int(rnd.defuse_tick),
+                        steam_id=_opt_str(rnd.bomb_defuse_steam_id),
+                        # Defusers stand on the bomb, so the plant position
+                        # is the best stand-in until the parser captures the
+                        # defuser's own coordinates.
+                        position=rnd.bomb_plant_position,
+                    )
+                )
+        bomb_events.sort(key=lambda b: b.tick)
+
     return TickRangeRead(
         match_id=str(match_id),
         start_tick=start_tick,
         end_tick=end_tick,
+        stride=stride,
         frames=frames,
+        kills=kills,
+        grenades=grenades,
+        smokes=smokes,
+        infernos=infernos,
+        damages=damages,
+        flashes=flashes,
+        bomb_events=bomb_events,
+    )
+
+
+def _downsample_trajectory(traj: Any) -> list[dict[str, float]]:
+    """Cap a raw awpy trajectory at ~30 points so the replay payload stays
+    compact. Each emitted point keeps ``x``, ``y`` and ``tick`` so the
+    frontend can rough-time the arc against the replay clock."""
+    if not isinstance(traj, list) or len(traj) == 0:
+        return []
+    MAX_POINTS = 30
+    n = len(traj)
+    if n <= MAX_POINTS:
+        sample = traj
+    else:
+        step = n / MAX_POINTS
+        sample = [traj[min(n - 1, int(i * step))] for i in range(MAX_POINTS)]
+        # Always include the last point so the polyline reaches the land
+        # spot exactly.
+        if sample[-1] is not traj[-1]:
+            sample.append(traj[-1])
+    out: list[dict[str, float]] = []
+    for p in sample:
+        if not isinstance(p, dict):
+            continue
+        x = p.get("x")
+        y = p.get("y")
+        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            continue
+        entry: dict[str, float] = {"x": float(x), "y": float(y)}
+        tick = p.get("tick")
+        if isinstance(tick, (int, float)):
+            entry["tick"] = float(tick)
+        out.append(entry)
+    return out
+
+
+def _build_flash_event(flash: Flash) -> TickRangeFlashEvent:
+    """Translate a Flash row into the replay payload shape, normalising the
+    affected-players JSON keys."""
+    raw = flash.affected_players if isinstance(flash.affected_players, list) else []
+    affected: list[dict[str, str | float | bool]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        sid = entry.get("steam_id")
+        dur = entry.get("blind_duration_seconds") or entry.get("duration") or 0.0
+        if sid is None:
+            continue
+        affected.append(
+            {
+                "steam_id": str(sid),
+                "is_teammate": bool(entry.get("is_teammate", False)),
+                "duration": float(dur),
+            }
+        )
+    return TickRangeFlashEvent(
+        tick=int(flash.tick_detonated or 0),
+        thrower_steam_id=_opt_str(flash.thrower_steam_id),
+        affected=affected,
     )
 
 

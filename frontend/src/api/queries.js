@@ -167,7 +167,7 @@ export function useAdminPlayers(params = {}) {
     queryKey: ["admin-players", params],
     queryFn: () => api.get(`/api/admin/players${q ? "?" + q : ""}`),
     staleTime: 5_000,
-    keepPreviousData: true,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -277,7 +277,7 @@ export function useHighlightTypes() {
   return useQuery({
     queryKey: ["highlight-types"],
     queryFn: () => api.get("/api/highlight-types"),
-    staleTime: Infinity,
+    staleTime: 5 * 60_000,
     gcTime: Infinity,
   });
 }
@@ -289,6 +289,30 @@ export function useHighlightTypes() {
 
 export function useHighlightTypeLookup() {
   const { data } = useHighlightTypes();
+  return useMemo(() => {
+    const map = new Map();
+    (data?.types ?? []).forEach((t) => map.set(t.key, t));
+    return map;
+  }, [data]);
+}
+
+// ---------- Badge types registry ----------
+// Static across requests; we cache for 5 minutes so backend deploys
+// (which add new badges) eventually flow to the UI without a hard
+// browser refresh. Stays in cache for the lifetime of the tab via
+// gcTime: Infinity so repeated mounts don't re-fetch.
+
+export function useBadgeTypes() {
+  return useQuery({
+    queryKey: ["badge-types"],
+    queryFn: () => api.get("/api/badge-types"),
+    staleTime: 5 * 60_000,
+    gcTime: Infinity,
+  });
+}
+
+export function useBadgeTypeLookup() {
+  const { data } = useBadgeTypes();
   return useMemo(() => {
     const map = new Map();
     (data?.types ?? []).forEach((t) => map.set(t.key, t));

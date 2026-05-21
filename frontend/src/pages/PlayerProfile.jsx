@@ -23,7 +23,7 @@ import {
 import { useCurrentUser, usePlayerProfile } from "../api/queries.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { highlightMeta, polarityTone, prettyHighlightType } from "../components/MatchCard.jsx";
-import { useHighlightTypeLookup } from "../api/queries.js";
+import { useBadgeTypeLookup, useHighlightTypeLookup } from "../api/queries.js";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Button } from "../components/ui/Button.jsx";
@@ -35,7 +35,10 @@ import { aliasTag, displayName, fmtNumber, fmtPercent, fmtRelativeTime } from ".
 
 export function PlayerProfile() {
   const { steamId } = useParams();
-  const [range, setRange] = useState({ since: null, until: null });
+  const [range, setRange] = useState(() => ({
+    since: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
+    until: null,
+  }));
   const q = usePlayerProfile(steamId, range);
   const me = useCurrentUser();
   const isOwnProfile = me.data && String(me.data.steam_id) === String(steamId);
@@ -60,6 +63,8 @@ export function PlayerProfile() {
       </Button>
 
       <Hero player={p} name={name} alias={alias} isOwnProfile={isOwnProfile} />
+
+      <BadgesRow badges={p.badges ?? []} />
 
       <div
         style={{
@@ -91,6 +96,54 @@ export function PlayerProfile() {
     </div>
   );
 }
+
+// Title-case fallback for when the badge registry hasn't loaded yet (or
+// when the backend has added a new badge that the cached registry response
+// doesn't include). Capitalises each word so "uspicious_guy" → "Uspicious
+// Guy" instead of "uspicious guy". The real label from the registry takes
+// precedence whenever it's available.
+function titleCaseFallback(key) {
+  return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function BadgesRow({ badges }) {
+  const lookup = useBadgeTypeLookup();
+  if (!badges || badges.length === 0) return null;
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+      {badges.map((key) => {
+        const meta = lookup.get(key);
+        const label = meta?.label ?? titleCaseFallback(key);
+        const description = meta?.description ?? "";
+        const polarity = meta?.polarity ?? "positive";
+        const tone = polarityTone(polarity);
+        return (
+          <span
+            key={key}
+            title={description || undefined}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "4px 10px",
+              borderRadius: 4,
+              fontFamily: "var(--font-sans)",
+              fontSize: 12,
+              fontWeight: 500,
+              color: tone.color,
+              background: `color-mix(in oklab, ${tone.color} 12%, transparent)`,
+              border: `1px solid color-mix(in oklab, ${tone.color} 30%, transparent)`,
+            }}
+          >
+            <Icon name={tone.icon} size={11} style={{ color: tone.color }} />
+            {label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 
 function Hero({ player: p, name, alias, isOwnProfile }) {
   return (
@@ -438,6 +491,8 @@ function CompactMatchRow({ row: m }) {
         : m.rating_hltv < 0.85
           ? "var(--negative)"
           : "var(--fg-1)";
+  const mapLabel = prettyMap(m.map);
+  const typeLabel = m.match_type || "premier";
   return (
     <Link
       to={`/match/${m.match_id}`}
@@ -457,7 +512,7 @@ function CompactMatchRow({ row: m }) {
       onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
       <div
-        title={m.map ?? ""}
+        title={mapLabel}
         style={{
           width: 56,
           height: 30,
@@ -468,13 +523,26 @@ function CompactMatchRow({ row: m }) {
           justifyContent: "center",
         }}
       >
-        <MapIcon map={m.map} size={26} title={m.map} />
+        <MapIcon map={m.map} size={26} title={mapLabel} />
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <span style={{ fontSize: 13, color: "var(--fg-1)" }}>premier</span>
-        <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
-          {fmtRelativeTime(m.played_at)}
-        </span>
+      <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+        <span style={{ fontSize: 13, color: "var(--fg-1)" }}>{mapLabel}</span>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
+            fontFamily: "var(--font-mono)",
+            fontSize: 11,
+            color: "var(--fg-3)",
+          }}
+        >
+          <span>
+            {typeLabel} · {fmtRelativeTime(m.played_at)}
+          </span>
+          {m.friends?.length > 0 && <TeammateAvatars friends={m.friends} />}
+        </div>
       </div>
       <Chip tone={tone}>
         {m.won === true ? "win" : m.won === false ? "loss" : "draw"}{" "}
@@ -506,6 +574,27 @@ function CompactMatchRow({ row: m }) {
       <Icon name="chevronR" size={12} style={{ color: "var(--fg-3)" }} />
     </Link>
   );
+}
+
+function TeammateAvatars({ friends }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+      {friends.map((f) => (
+        <span
+          key={f.steam_id}
+          title={displayName(f)}
+          style={{ display: "inline-flex" }}
+        >
+          <Avatar player={f} size={16} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function prettyMap(map) {
+  if (!map) return "unknown";
+  return map.replace(/^de_/i, "");
 }
 
 function SynergyCard({ rows }) {

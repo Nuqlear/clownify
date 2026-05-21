@@ -1,20 +1,55 @@
-// 2D replay player for a tick window — fetches all stored snapshots in the
-// window once, then steps through them with a play/pause + scrubber.
-// Snapshots are 8 Hz so playback at 1× plays one frame every 125 ms.
+// 2D replay player for a highlight tick window.
 //
-// Used by Highlights to give the user a "watch this moment" view even when
-// the demo can't open in CS2.
+// Backend returns frames (downsampled to fit) + kills/grenades/bomb_events
+// across the rounds the window touches. We render the calibrated radar
+// with one dot per alive player, kill markers at each victim position,
+// grenade landing markers, and bomb plant/defuse markers.
+//
+// Dead-state precedence: stored `is_alive` (post-reparse) → fallback to
+// "killed earlier this round" from the kills table.
+//
+// Sight direction comes from stored yaw (also post-reparse); pre-reparse
+// matches all show yaw=0 so we fall back to a motion-derived heading.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTickRange } from "../api/queries.js";
 import { Button } from "./ui/Button.jsx";
 import { Icon } from "./ui/Icon.jsx";
+import { WeaponIcon, TagIcon } from "./ui/WeaponIcon.jsx";
 import { Loading } from "./Loading.jsx";
 import { buildProjection, useMapData } from "../lib/mapProjection.js";
+import { aliasTag, displayName } from "../lib/format.js";
 
-const CANVAS = 360;
-const FRAME_INTERVAL_MS = 125; // 8 Hz playback = 1× speed
-const SPEEDS = [0.5, 1, 2, 4];
+const CANVAS = 520;
+const TICKS_PER_SECOND = 64;
+const SPEEDS = [1, 2, 4, 8];
+const DEFAULT_SPEED = 2;
+const KILL_MARKER_DURATION_TICKS = 320; // 5s
+const NADE_MARKER_DURATION_TICKS = 384; // 6s — smokes/molos linger anyway
+const BOMB_MARKER_DURATION_TICKS = 480; // 7.5s — bomb events are pivotal
+const PAD_TICKS = 128; // 2s lead-in/out
+
+const SIDE_COLORS = {
+  T: "var(--orange-400)",
+  CT: "var(--info)",
+  unknown: "var(--fg-3)",
+};
+// The highlighted player gets a colour distinct from both side colours
+// (T = orange-ish, CT = blue). Using --positive (green) reuses an existing
+// theme token; the larger dot + outer ring keep them obvious even on
+// players who happen to be on the same green-friendly map regions.
+const HIGHLIGHT_COLOR = "var(--positive, #34D17C)";
+
+const NADE_GLYPH = {
+  smoke: { color: "#9aa0a6", label: "smoke" },
+  smokegrenade: { color: "#9aa0a6", label: "smoke" },
+  flashbang: { color: "#e6cf5a", label: "flash" },
+  hegrenade: { color: "#d4574e", label: "he" },
+  molotov: { color: "#d97a3c", label: "molly" },
+  incgrenade: { color: "#d97a3c", label: "incendiary" },
+  incendiary: { color: "#d97a3c", label: "incendiary" },
+  decoy: { color: "#7ca5d4", label: "decoy" },
+};
 
 export function MatchReplay({
   matchId,
@@ -22,56 +57,92 @@ export function MatchReplay({
   startTick,
   endTick,
   highlightedSteamId,
-  players, // [{ steam_id, side_start, is_friend, display_name, alias, avatar_url }]
+  players,
 }) {
-  const span = (endTick ?? 0) - (startTick ?? 0);
-  // Snap the window outward by a small lead-in/out so the highlight has
-  // context. Stored snapshots are at 8-tick stride so this is essentially free.
-  const PAD = 64; // 1 second
-  const safeStart = Math.max(0, (startTick ?? 0) - PAD);
-  const safeEnd = (endTick ?? startTick ?? 0) + PAD;
+  const safeStart = Math.max(0, (startTick ?? 0) - PAD_TICKS);
+  const safeEnd = (endTick ?? startTick ?? 0) + PAD_TICKS;
+  const enabled =
+    matchId != null && startTick != null && endTick != null && safeEnd >= safeStart;
 
-  const enabled = matchId != null && startTick != null && endTick != null && span >= 0;
   const { data, isLoading, isError } = useTickRange(matchId, safeStart, safeEnd, enabled);
   const mapData = useMapData();
 
   const frames = data?.frames ?? [];
+  const kills = data?.kills ?? [];
+  const grenades = data?.grenades ?? [];
+  const smokes = data?.smokes ?? [];
+  const damages = data?.damages ?? [];
+  const flashEvents = data?.flashes ?? [];
+  const bombEvents = data?.bomb_events ?? [];
+  const stride = data?.stride ?? 8;
+  const frameMs = (stride / TICKS_PER_SECOND) * 1000;
 
   const [frameIdx, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(DEFAULT_SPEED);
 
   useEffect(() => { setFrameIdx(0); }, [matchId, startTick, endTick]);
 
-  // RAF-driven playback. We advance to the next frame after FRAME_INTERVAL_MS / speed.
   useEffect(() => {
     if (!playing || frames.length === 0) return;
-    const interval = FRAME_INTERVAL_MS / speed;
+    const interval = frameMs / speed;
     const id = setInterval(() => {
       setFrameIdx((i) => {
-        if (i >= frames.length - 1) {
-          // Auto-pause at the end so the user can hit play again to repeat.
-          setPlaying(false);
-          return i;
-        }
+        if (i >= frames.length - 1) { setPlaying(false); return i; }
         return i + 1;
       });
-    }, interval);
+    }, Math.max(20, interval));
     return () => clearInterval(id);
-  }, [playing, frames.length, speed]);
+  }, [playing, frames.length, speed, frameMs]);
 
   const playerMap = useMemo(
     () => Object.fromEntries((players ?? []).map((p) => [p.steam_id, p])),
     [players],
   );
 
-  // Compute auto-fit points if no calibrated map exists. We use the bounding
-  // box of all positions across all frames.
+  // Per-player motion heading (used when stored yaw is unavailable / 0).
+  // Map: steam_id -> Array<heading-degrees>, one per frame. Computed from
+  // the position delta between adjacent frames; static players keep the
+  // previous heading. Length matches frames.length.
+  const motionHeadings = useMemo(() => {
+    const out = {};
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      for (const p of f.players) {
+        let heading = out[p.steam_id]?.[i - 1];
+        if (i > 0) {
+          const prev = frames[i - 1].players.find((q) => q.steam_id === p.steam_id);
+          if (prev) {
+            const dx = p.x - prev.x;
+            const dy = p.y - prev.y;
+            const speedSq = dx * dx + dy * dy;
+            if (speedSq > 0.5) { // ignore jitter
+              heading = (Math.atan2(dy, dx) * 180) / Math.PI;
+            }
+          }
+        }
+        (out[p.steam_id] ??= [])[i] = heading;
+      }
+    }
+    return out;
+  }, [frames]);
+
   const allPositions = useMemo(() => {
     const out = [];
     for (const f of frames) for (const p of f.players) out.push({ x: p.x, y: p.y });
+    for (const k of kills) {
+      if (k.victim_position) out.push(k.victim_position);
+      if (k.killer_position) out.push(k.killer_position);
+    }
+    for (const g of grenades) {
+      if (g.land_position) out.push(g.land_position);
+      if (g.throw_position) out.push(g.throw_position);
+    }
+    for (const s of smokes) {
+      if (s.center) out.push(s.center);
+    }
     return out;
-  }, [frames]);
+  }, [frames, kills, grenades, smokes]);
 
   const { project, calibrated } = useMemo(
     () => buildProjection({
@@ -90,83 +161,254 @@ export function MatchReplay({
   }
 
   const current = frames[Math.min(frameIdx, frames.length - 1)];
-  const progress = frames.length > 1 ? frameIdx / (frames.length - 1) : 0;
+  const currentTick = current.tick;
+
+  // Dead-by-now: union of (kills before this tick this round) and
+  // (snapshot is_alive=false). Pre-reparse rows have is_alive=true so the
+  // kills set carries the load there.
+  const deadByNow = new Set();
+  for (const k of kills) {
+    if (k.tick <= currentTick) deadByNow.add(k.victim_steam_id);
+  }
+  for (const p of current.players) {
+    if (p.is_alive === false) deadByNow.add(p.steam_id);
+  }
+
+  const inWindowKills = kills.filter((k) => k.in_window !== false);
+  const recentKills = inWindowKills.filter(
+    (k) => k.tick <= currentTick && currentTick - k.tick <= KILL_MARKER_DURATION_TICKS,
+  );
+  // In-flight grenades: render the throw arc while the projectile is still
+  // in the air (between tick_throw and the trajectory's last tick), plus a
+  // brief tail so a thrown HE keeps its landing dot visible after impact.
+  const inFlightGrenades = grenades.filter((g) => {
+    const lastTick = g.trajectory?.length
+      ? g.trajectory[g.trajectory.length - 1].tick ?? g.tick_throw
+      : g.tick_throw;
+    return (
+      g.tick_throw <= currentTick && currentTick - lastTick <= NADE_MARKER_DURATION_TICKS
+    );
+  });
+  // Active smokes — visible from deploy until expiry. Pre-deploy traces
+  // would clutter the radar, so we wait until the cloud is actually out.
+  const activeSmokes = smokes.filter(
+    (s) => s.tick_deployed <= currentTick && (s.tick_expired == null || s.tick_expired >= currentTick),
+  );
+  const recentBombEvents = bombEvents.filter(
+    (b) => b.tick <= currentTick && currentTick - b.tick <= BOMB_MARKER_DURATION_TICKS,
+  );
+
+  const elapsedSec = (currentTick - frames[0].tick) / TICKS_PER_SECOND;
+  const totalSec = (frames[frames.length - 1].tick - frames[0].tick) / TICKS_PER_SECOND;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ position: "relative", width: CANVAS, height: CANVAS, alignSelf: "center" }}>
-        <img
-          src={`/maps/${mapSlug}.png`}
-          alt={mapSlug}
-          width={CANVAS}
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start", justifyContent: "center" }}>
+        <div style={{ position: "relative", width: CANVAS, height: CANVAS }}>
+          <img
+            src={`/maps/${mapSlug}.png`}
+            alt={mapSlug}
+            width={CANVAS}
+            height={CANVAS}
+            style={{ position: "absolute", inset: 0, opacity: 0.55, filter: "saturate(0.8)" }}
+            onError={(e) => { e.currentTarget.style.display = "none"; }}
+          />
+          <svg width={CANVAS} height={CANVAS} style={{ position: "absolute", inset: 0 }}>
+            {/* Active smokes — filled grey blobs at their centre */}
+            {activeSmokes.map((s, i) => {
+              const c = s.center ? project(s.center) : null;
+              if (!c) return null;
+              // CS2 smokes are ~144 world units in radius. The radar
+              // projection scale collapses ~85 world units / radar px, so
+              // ~16 screen px on a 520px canvas reads about right.
+              return (
+                <g key={`s${i}`}>
+                  <circle cx={c[0]} cy={c[1]} r={20}
+                    fill="rgba(180,180,180,0.55)" stroke="rgba(220,220,220,0.85)" strokeWidth={1.5} />
+                </g>
+              );
+            })}
+
+            {/* Grenade trajectories + landing markers */}
+            {inFlightGrenades.map((g, i) => {
+              const meta = NADE_GLYPH[g.grenade_type?.toLowerCase()] ?? { color: "#aaa" };
+              const traj = g.trajectory ?? [];
+              const points = [];
+              if (g.throw_position) {
+                const p = project(g.throw_position);
+                if (p) points.push(p);
+              }
+              for (const t of traj) {
+                if (t.tick != null && t.tick > currentTick) break;
+                const p = project({ x: t.x, y: t.y });
+                if (p) points.push(p);
+              }
+              if (g.land_position && (traj.length === 0 || traj[traj.length - 1].tick <= currentTick)) {
+                const p = project(g.land_position);
+                if (p) points.push(p);
+              }
+              if (points.length < 2) return null;
+              const polylinePts = points.map((p) => `${p[0]},${p[1]}`).join(" ");
+              const head = points[points.length - 1];
+              const tail = points[0];
+              return (
+                <g key={`g${i}`} opacity={0.85}>
+                  <polyline points={polylinePts}
+                    fill="none" stroke={meta.color} strokeWidth={1.5}
+                    strokeDasharray="3 2" strokeLinejoin="round" />
+                  {/* Throw origin dot (small) */}
+                  <circle cx={tail[0]} cy={tail[1]} r={2.5} fill={meta.color} opacity={0.65} />
+                  {/* Current/land position (bigger ring) */}
+                  <circle cx={head[0]} cy={head[1]} r={5}
+                    fill={meta.color} stroke="rgba(0,0,0,0.6)" strokeWidth={1} />
+                </g>
+              );
+            })}
+
+            {/* Bomb plant / defuse markers */}
+            {recentBombEvents.map((b, i) => {
+              const pos = b.position ? project(b.position) : null;
+              if (!pos) return null;
+              const age = currentTick - b.tick;
+              const fade = Math.max(0.2, 1 - age / BOMB_MARKER_DURATION_TICKS);
+              const isPlant = b.kind === "plant";
+              const color = isPlant ? "var(--orange-400)" : "var(--info)";
+              return (
+                <g key={`b${i}`} opacity={fade}>
+                  <circle cx={pos[0]} cy={pos[1]} r={14} fill="none" stroke={color} strokeWidth={2} />
+                  <circle cx={pos[0]} cy={pos[1]} r={8} fill={color} opacity={0.5} />
+                  <text
+                    x={pos[0]} y={pos[1] - 18}
+                    fill={color}
+                    fontSize={11}
+                    fontWeight={700}
+                    textAnchor="middle"
+                    fontFamily="var(--font-mono)"
+                    paintOrder="stroke"
+                    stroke="rgba(0,0,0,0.7)"
+                    strokeWidth={2.5}
+                  >
+                    {isPlant ? "PLANT" : "DEFUSE"}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* Kill markers */}
+            {recentKills.map((k, i) => {
+              const pos = k.victim_position ? project(k.victim_position) : null;
+              if (!pos) return null;
+              const age = currentTick - k.tick;
+              const fade = 1 - age / KILL_MARKER_DURATION_TICKS;
+              const r = 10 + (1 - fade) * 8;
+              return (
+                <g key={`k${i}`} opacity={Math.max(0.15, fade)}>
+                  <circle cx={pos[0]} cy={pos[1]} r={r}
+                    fill="none" stroke="var(--danger, #d4574e)" strokeWidth={1.5} />
+                  <line x1={pos[0] - 6} y1={pos[1] - 6} x2={pos[0] + 6} y2={pos[1] + 6}
+                    stroke="var(--danger, #d4574e)" strokeWidth={2} />
+                  <line x1={pos[0] + 6} y1={pos[1] - 6} x2={pos[0] - 6} y2={pos[1] + 6}
+                    stroke="var(--danger, #d4574e)" strokeWidth={2} />
+                </g>
+              );
+            })}
+
+            {/* Players (alive only) */}
+            {current.players
+              .filter((p) => !deadByNow.has(p.steam_id))
+              .map((p) => {
+                const pos = project({ x: p.x, y: p.y });
+                if (!pos) return null;
+                const meta = playerMap[p.steam_id];
+                const isHL = p.steam_id === highlightedSteamId;
+                const side = meta?.side_start ?? "unknown";
+                const baseColor = SIDE_COLORS[side] ?? SIDE_COLORS.unknown;
+                const fill = isHL ? HIGHLIGHT_COLOR : baseColor;
+                const stroke = isHL ? "var(--fg-0)" : "rgba(0,0,0,0.7)";
+                const yawDeg = p.yaw && p.yaw !== 0 ? p.yaw : motionHeadings[p.steam_id]?.[frameIdx];
+                const hasYaw = Number.isFinite(yawDeg);
+                const yawRad = hasYaw ? (yawDeg * Math.PI) / 180 : 0;
+                const armLen = isHL ? 13 : 11;
+                const dx = hasYaw ? Math.cos(yawRad) * armLen : 0;
+                const dy = hasYaw ? -Math.sin(yawRad) * armLen : 0;
+                const r = isHL ? 7 : 5;
+                const name = meta ? (aliasTag(meta) ?? displayName(meta)) : null;
+                return (
+                  <g key={p.steam_id}>
+                    {isHL && (
+                      <circle cx={pos[0]} cy={pos[1]} r={r + 5}
+                        fill="none" stroke={HIGHLIGHT_COLOR} strokeWidth={1.5} opacity={0.5} />
+                    )}
+                    {hasYaw && (
+                      <line
+                        x1={pos[0]} y1={pos[1]}
+                        x2={pos[0] + dx} y2={pos[1] + dy}
+                        stroke={fill}
+                        strokeWidth={isHL ? 2.5 : 2}
+                        opacity={0.95}
+                      />
+                    )}
+                    <circle cx={pos[0]} cy={pos[1]} r={r}
+                      fill={fill} stroke={stroke} strokeWidth={isHL ? 2 : 1} />
+                    {name && (
+                      <text
+                        x={pos[0]} y={pos[1] - r - 4}
+                        fill={isHL ? "var(--fg-0)" : meta?.is_friend ? "var(--fg-1)" : "var(--fg-2)"}
+                        fontSize={isHL ? 11 : 10}
+                        fontWeight={isHL ? 700 : meta?.is_friend ? 600 : 400}
+                        textAnchor="middle"
+                        fontFamily="var(--font-mono)"
+                        paintOrder="stroke"
+                        stroke="rgba(0,0,0,0.8)"
+                        strokeWidth={2.5}
+                        style={{ pointerEvents: "none" }}
+                      >
+                        {name}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+
+            {/* Dead-player ghosts: last known position with an X */}
+            {current.players
+              .filter((p) => deadByNow.has(p.steam_id))
+              .map((p) => {
+                const pos = project({ x: p.x, y: p.y });
+                if (!pos) return null;
+                return (
+                  <g key={`d${p.steam_id}`} opacity={0.35}>
+                    <line x1={pos[0] - 4} y1={pos[1] - 4} x2={pos[0] + 4} y2={pos[1] + 4}
+                      stroke="var(--fg-3)" strokeWidth={1.5} />
+                    <line x1={pos[0] + 4} y1={pos[1] - 4} x2={pos[0] - 4} y2={pos[1] + 4}
+                      stroke="var(--fg-3)" strokeWidth={1.5} />
+                  </g>
+                );
+              })}
+          </svg>
+          {!calibrated && (
+            <div style={overlayChip}>auto-fit (no radar calibration)</div>
+          )}
+          {stride > 8 && (
+            <div style={{ ...overlayChip, right: 8, left: "auto" }}>
+              {stride / 8}× downsampled
+            </div>
+          )}
+        </div>
+
+        <EventLog
+          kills={inWindowKills}
+          bombEvents={bombEvents}
+          damages={damages}
+          flashEvents={flashEvents}
+          currentTick={currentTick}
+          startTick={frames[0].tick}
+          playerMap={playerMap}
           height={CANVAS}
-          style={{ position: "absolute", inset: 0, opacity: 0.7 }}
-          onError={(e) => { e.currentTarget.style.display = "none"; }}
         />
-        <svg
-          width={CANVAS}
-          height={CANVAS}
-          style={{ position: "absolute", inset: 0 }}
-        >
-          {current.players.map((p) => {
-            const pos = project({ x: p.x, y: p.y });
-            if (!pos) return null;
-            const meta = playerMap[p.steam_id];
-            const isHL = p.steam_id === highlightedSteamId;
-            const side = meta?.side_start;
-            // Sides swap at half — we don't know which half we're in from the
-            // tick alone without round-windows. Keep colour fixed to start-side
-            // for simplicity (consistent with the rest of the UI).
-            const fill = isHL
-              ? "var(--accent)"
-              : side === "T"
-                ? "var(--orange-400)"
-                : side === "CT"
-                  ? "var(--info)"
-                  : "var(--fg-3)";
-            const yawRad = (p.yaw * Math.PI) / 180;
-            const dx = Math.cos(yawRad) * 9;
-            const dy = -Math.sin(yawRad) * 9;
-            return (
-              <g key={p.steam_id}>
-                <line
-                  x1={pos[0]} y1={pos[1]}
-                  x2={pos[0] + dx} y2={pos[1] + dy}
-                  stroke={fill}
-                  strokeWidth={1.5}
-                  opacity={0.8}
-                />
-                <circle
-                  cx={pos[0]} cy={pos[1]} r={isHL ? 5 : 4}
-                  fill={fill}
-                  stroke={isHL ? "var(--fg-0)" : "rgba(0,0,0,0.5)"}
-                  strokeWidth={isHL ? 1.5 : 1}
-                />
-              </g>
-            );
-          })}
-        </svg>
-        {!calibrated && (
-          <div
-            style={{
-              position: "absolute",
-              left: 8, bottom: 8,
-              padding: "2px 6px",
-              background: "var(--surface-2)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius-xs)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 9,
-              color: "var(--fg-3)",
-              textTransform: "uppercase",
-              letterSpacing: "0.08em",
-            }}
-          >
-            auto-fit (no radar calibration)
-          </div>
-        )}
       </div>
 
+      {/* Transport */}
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Button
           variant="ghost"
@@ -177,11 +419,9 @@ export function MatchReplay({
           }}
           style={{ padding: "4px 10px" }}
         >
-          {playing ? (
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>❚❚ pause</span>
-          ) : (
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>▶ play</span>
-          )}
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>
+            {playing ? "❚❚ pause" : "▶ play"}
+          </span>
         </Button>
         <input
           type="range"
@@ -189,40 +429,259 @@ export function MatchReplay({
           max={frames.length - 1}
           value={frameIdx}
           onChange={(e) => { setPlaying(false); setFrameIdx(Number(e.target.value)); }}
-          style={{ flex: 1, minWidth: 120 }}
+          style={{ flex: 1, minWidth: 200 }}
           aria-label="replay scrubber"
         />
         <span
           style={{
             fontFamily: "var(--font-mono)",
             fontSize: 11,
+            fontVariantNumeric: "tabular-nums",
             color: "var(--fg-3)",
-            minWidth: 56,
+            minWidth: 86,
             textAlign: "right",
           }}
         >
-          {frameIdx + 1}/{frames.length}
+          {elapsedSec.toFixed(1)}s / {totalSec.toFixed(1)}s
         </span>
         <select
           value={speed}
           onChange={(e) => setSpeed(Number(e.target.value))}
-          style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            background: "var(--surface-2)",
+            color: "var(--fg-1)",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-xs)",
+            padding: "3px 6px",
+          }}
         >
           {SPEEDS.map((s) => (
             <option key={s} value={s}>{s}×</option>
           ))}
         </select>
       </div>
-      <div
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 10,
-          color: "var(--fg-3)",
-          textAlign: "center",
-        }}
-      >
-        tick {current.tick} · {Math.round(progress * 100)}% through window
-      </div>
     </div>
   );
 }
+
+const overlayChip = {
+  position: "absolute",
+  left: 8,
+  bottom: 8,
+  padding: "2px 6px",
+  background: "var(--surface-2)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius-xs)",
+  fontFamily: "var(--font-mono)",
+  fontSize: 9,
+  color: "var(--fg-3)",
+  textTransform: "uppercase",
+  letterSpacing: "0.08em",
+};
+
+function EventLog({ kills, bombEvents, damages, flashEvents, currentTick, startTick, playerMap, height }) {
+  // Merge every event type into one chronological list.
+  const events = useMemo(() => {
+    const out = [];
+    for (const k of kills) out.push({ kind: "kill", tick: k.tick, payload: k });
+    for (const b of bombEvents) out.push({ kind: b.kind, tick: b.tick, payload: b });
+    // Combine damage rows from the same nade-detonation into one entry per
+    // (attacker, weapon, tick). awpy emits a damage event per HP-tick of
+    // burn damage; rolling them up to "X did 42 to Y w/ molotov" keeps the
+    // log readable.
+    const dmgByKey = new Map();
+    for (const d of damages ?? []) {
+      const key = `${d.tick}|${d.attacker_steam_id ?? ""}|${d.victim_steam_id}|${d.weapon ?? ""}`;
+      const cur = dmgByKey.get(key);
+      if (cur) cur.damage += d.damage;
+      else dmgByKey.set(key, { ...d });
+    }
+    for (const d of dmgByKey.values()) out.push({ kind: "damage", tick: d.tick, payload: d });
+    for (const f of flashEvents ?? []) {
+      // Only log flashes that actually blinded someone meaningfully.
+      const meaningful = (f.affected ?? []).filter((a) => a.duration >= 1.0);
+      if (meaningful.length === 0) continue;
+      out.push({ kind: "flash", tick: f.tick, payload: { ...f, affected: meaningful } });
+    }
+    out.sort((a, b) => a.tick - b.tick);
+    return out;
+  }, [kills, bombEvents, damages, flashEvents]);
+
+  return (
+    <div style={{ ...logShell, maxHeight: height }}>
+      <div style={logHeader}>events · {events.length}</div>
+      {events.length === 0 ? (
+        <div style={{ padding: 12, color: "var(--fg-3)", fontSize: 11, fontFamily: "var(--font-mono)" }}>
+          no events in this window
+        </div>
+      ) : (
+        <div style={{ maxHeight: height - 32, overflowY: "auto" }}>
+          {events.map((ev, i) => (
+            <EventRow
+              key={i}
+              event={ev}
+              currentTick={currentTick}
+              startTick={startTick}
+              playerMap={playerMap}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EventRow({ event, currentTick, startTick, playerMap }) {
+  const sec = (event.tick - startTick) / TICKS_PER_SECOND;
+  const seen = event.tick <= currentTick;
+  const opacity = seen ? 1 : 0.5;
+  const baseColor = seen ? "var(--fg-1)" : "var(--fg-3)";
+
+  if (event.kind === "kill") {
+    const k = event.payload;
+    const killer = k.killer_steam_id ? playerMap[k.killer_steam_id] : null;
+    const victim = playerMap[k.victim_steam_id];
+    const killerName = killer ? (aliasTag(killer) ?? displayName(killer)) : "?";
+    const victimName = victim ? (aliasTag(victim) ?? displayName(victim)) : "?";
+    return (
+      <div style={{ ...rowShell, color: baseColor, opacity }}>
+        <span style={tsCell}>{sec.toFixed(1)}s</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ color: seen ? "var(--accent)" : "inherit" }}>{killerName}</span>
+          <span style={{ color: "var(--fg-3)" }}>→</span>
+          <span style={{ color: seen ? "var(--danger, #d4574e)" : "inherit" }}>{victimName}</span>
+          {k.weapon && (
+            <span style={{ color: seen ? "var(--fg-2)" : "inherit", display: "inline-flex", alignItems: "center" }}>
+              <WeaponIcon weapon={k.weapon} size={14} />
+            </span>
+          )}
+          {k.headshot && (
+            <span style={{ color: seen ? "var(--warning, #d4a93b)" : "inherit", display: "inline-flex", alignItems: "center" }}>
+              <TagIcon name="headshot" size={11} title="headshot" />
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  }
+
+  if (event.kind === "plant" || event.kind === "defuse") {
+    const isPlant = event.kind === "plant";
+    const actor = event.payload.steam_id ? playerMap[event.payload.steam_id] : null;
+    const actorName = actor ? (aliasTag(actor) ?? displayName(actor)) : "?";
+    const tone = isPlant ? "var(--orange-400)" : "var(--info)";
+    return (
+      <div style={{ ...rowShell, color: baseColor, opacity }}>
+        <span style={tsCell}>{sec.toFixed(1)}s</span>
+        <span>
+          <span style={{ color: seen ? tone : "inherit", fontWeight: 700 }}>
+            {isPlant ? "PLANT" : "DEFUSE"}
+          </span>
+          <span style={{ color: "var(--fg-3)" }}> · </span>
+          <span style={{ color: seen ? "var(--fg-1)" : "inherit" }}>{actorName}</span>
+        </span>
+      </div>
+    );
+  }
+
+  if (event.kind === "damage") {
+    const d = event.payload;
+    const attacker = d.attacker_steam_id ? playerMap[d.attacker_steam_id] : null;
+    const victim = playerMap[d.victim_steam_id];
+    const attackerName = attacker ? (aliasTag(attacker) ?? displayName(attacker)) : "?";
+    const victimName = victim ? (aliasTag(victim) ?? displayName(victim)) : "?";
+    return (
+      <div style={{ ...rowShell, color: baseColor, opacity }}>
+        <span style={tsCell}>{sec.toFixed(1)}s</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ color: seen ? "var(--accent)" : "inherit" }}>{attackerName}</span>
+          <span style={{ color: "var(--fg-3)" }}>{d.damage} dmg →</span>
+          <span style={{ color: seen ? "var(--fg-1)" : "inherit" }}>{victimName}</span>
+          {d.weapon && (
+            <span style={{ color: seen ? "var(--fg-2)" : "inherit", display: "inline-flex", alignItems: "center" }}>
+              <WeaponIcon weapon={d.weapon} size={14} />
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  }
+
+  if (event.kind === "flash") {
+    const f = event.payload;
+    const thrower = f.thrower_steam_id ? playerMap[f.thrower_steam_id] : null;
+    const throwerName = thrower ? (aliasTag(thrower) ?? displayName(thrower)) : "?";
+    const enemies = f.affected.filter((a) => !a.is_teammate);
+    const teamies = f.affected.filter((a) => a.is_teammate);
+    const nameOf = (sid) => {
+      const p = playerMap[sid];
+      return p ? (aliasTag(p) ?? displayName(p)) : "?";
+    };
+    const renderGroup = (list, tone) =>
+      list
+        .slice()
+        .sort((a, b) => b.duration - a.duration)
+        .map((a, i) => (
+          <span key={a.steam_id ?? i} style={{ color: seen ? tone : "inherit" }}>
+            {i > 0 ? ", " : ""}
+            {nameOf(a.steam_id)} ({a.duration.toFixed(1)}s)
+          </span>
+        ));
+    return (
+      <div style={{ ...rowShell, color: baseColor, opacity }}>
+        <span style={tsCell}>{sec.toFixed(1)}s</span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ color: seen ? "var(--accent)" : "inherit" }}>{throwerName}</span>
+          <span style={{ color: seen ? "var(--fg-2)" : "inherit", display: "inline-flex", alignItems: "center" }}>
+            <WeaponIcon weapon="flashbang" size={14} />
+          </span>
+          {enemies.length > 0 && (
+            <span style={{ display: "inline-flex", flexWrap: "wrap" }}>
+              {renderGroup(enemies, "var(--positive)")}
+            </span>
+          )}
+          {teamies.length > 0 && (
+            <span style={{ display: "inline-flex", flexWrap: "wrap" }}>
+              <span style={{ color: "var(--fg-3)" }}>{enemies.length > 0 ? " · ally " : "ally "}</span>
+              {renderGroup(teamies, "var(--danger, #d4574e)")}
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  }
+  return null;
+}
+
+const logShell = {
+  width: 280,
+  minWidth: 240,
+  background: "var(--surface-2)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius-md)",
+  overflow: "hidden",
+};
+const logHeader = {
+  padding: "6px 10px",
+  borderBottom: "1px solid var(--border)",
+  fontFamily: "var(--font-mono)",
+  fontSize: 10,
+  color: "var(--fg-3)",
+  textTransform: "uppercase",
+  letterSpacing: "0.08em",
+};
+const rowShell = {
+  display: "grid",
+  gridTemplateColumns: "44px 1fr",
+  gap: 8,
+  padding: "6px 10px",
+  fontSize: 12,
+  fontFamily: "var(--font-mono)",
+  borderBottom: "1px solid var(--border)",
+};
+const tsCell = {
+  fontVariantNumeric: "tabular-nums",
+  color: "var(--fg-3)",
+};

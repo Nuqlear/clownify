@@ -15,6 +15,7 @@ import { useHighlightTypeLookup } from "../../api/queries.js";
 import { Empty, Loading } from "../../components/Loading.jsx";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
+import { PolarityFilter } from "../../components/PolarityFilter.jsx";
 import { displayName } from "../../lib/format.js";
 import { SortHeader, useSort } from "./_sort.jsx";
 
@@ -29,13 +30,6 @@ const COLUMNS = [
   { key: "round_number", label: "round",        valueOf: (h) => h.round_number ?? 0 },
   { key: "significance", label: "significance", valueOf: (h) => h.significance_score ?? 0 },
   { key: "actions",      label: "",             sortable: false },
-];
-
-const POLARITY_OPTIONS = [
-  { value: "all",      label: "all" },
-  { value: "positive", label: "highlights" },
-  { value: "lowlight", label: "lowlights" },
-  { value: "neutral",  label: "neutral" },
 ];
 
 export function Highlights({ match }) {
@@ -104,24 +98,7 @@ export function Highlights({ match }) {
               selected={filterRounds}
               onChange={setFilterRounds}
             />
-            <select
-              value={filterPolarity}
-              onChange={(e) => setFilterPolarity(e.target.value)}
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: 12,
-                background: "var(--bg-2)",
-                color: "var(--fg-1)",
-                border: "1px solid var(--border)",
-                borderRadius: 4,
-                padding: "4px 8px",
-              }}
-              title="filter by polarity"
-            >
-              {POLARITY_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
+            <PolarityFilter value={filterPolarity} onChange={setFilterPolarity} />
           </div>
           <span
             style={{

@@ -20,8 +20,9 @@ import logging
 import os
 import signal
 import tempfile
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.settings import get_settings
@@ -29,8 +30,11 @@ from app.storage import decompressed_key, s3_client
 
 from dataclasses import replace as dataclass_replace
 
+from app.analysis.alive_time import compute_alive_time
 from app.analysis.clutches import compute_clutches
+from app.analysis.drops import compute_drops
 from app.analysis.economy import compute_economy
+from app.analysis.purchases import compute_purchases
 from app.analysis.highlights import HighlightCandidateDetected, detect_highlights
 from app.analysis.kast import compute_kast
 from app.analysis.parser import parse_demo
@@ -54,6 +58,34 @@ from app.models.player import Player
 log = logging.getLogger(__name__)
 
 POLL_INTERVAL_SECONDS = 10  # How often we poll when no work is queued.
+ZOMBIE_SWEEP_INTERVAL_SECONDS = 5 * 60  # 5 min between periodic zombie sweeps.
+STALE_RUNNING_THRESHOLD_MINUTES = 15
+
+
+async def sweep_stale_running(db: AsyncSession) -> int:
+    """Reset zombie 'running' matches back to 'pending'.
+
+    A match goes zombie when the worker that claimed it dies (restart, OOM,
+    SIGKILL) before flipping the status to 'complete' / 'failed'. The
+    ``SELECT ... FOR UPDATE SKIP LOCKED`` claim query won't touch 'running'
+    rows, so without this sweep the match is invisible to subsequent
+    workers and never re-parsed.
+
+    Returns the count of rows reset so the caller can log it. Tolerant of
+    rows with no ``analysis_started_at`` (legacy data pre-migration).
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALE_RUNNING_THRESHOLD_MINUTES)
+    stmt = (
+        update(Match)
+        .where(
+            Match.analysis_status == "running",
+            (Match.analysis_started_at.is_(None)) | (Match.analysis_started_at < cutoff),
+        )
+        .values(analysis_status="pending", analysis_started_at=None)
+    )
+    result = await db.execute(stmt)
+    await db.commit()
+    return result.rowcount or 0
 
 
 async def claim_one_match(db: AsyncSession) -> int | None:
@@ -82,6 +114,7 @@ async def claim_one_match(db: AsyncSession) -> int | None:
         return None
 
     row.analysis_status = "running"
+    row.analysis_started_at = datetime.now(timezone.utc)
     await db.commit()
     return row.steam_match_id
 
@@ -157,6 +190,11 @@ async def process_match(match_id: int) -> None:
         compute_clutches(parsed, stats, rounds=rounds, rosters=rosters)
         compute_utility(parsed, stats, rosters=rosters)
         compute_economy(parsed, stats, rounds=rounds)
+        # v2 badge signals: alive time, weapon drops, defuse-kit purchases.
+        # All three silently no-op when their source data isn't available.
+        compute_alive_time(parsed, stats)
+        compute_purchases(parsed, stats)
+        compute_drops(parsed, stats)
 
         # Phase C: highlight detection. We need the friend allow-list so the
         # rules only emit candidates for registered friends as primary actor.
@@ -260,7 +298,35 @@ async def main() -> None:
         loop.add_signal_handler(sig, stop_event.set)
 
     log.info("parser-worker starting (poll interval %ds)", POLL_INTERVAL_SECONDS)
+
+    # Startup sweep: reset any 'running' rows from previous workers that
+    # died before completing. Without this, a `docker compose restart` (or
+    # OOM, host reboot) leaves the in-progress match stuck forever — the
+    # claim query only sees 'pending' rows.
+    try:
+        async with async_session_maker() as db:
+            reset = await sweep_stale_running(db)
+            if reset:
+                log.warning("parser-worker: reset %d zombie 'running' match(es) on startup", reset)
+    except Exception:
+        log.exception("parser-worker: startup zombie sweep raised")
+
+    last_sweep = asyncio.get_event_loop().time()
     while not stop_event.is_set():
+        # Periodic zombie sweep — catches matches stuck in 'running' by a
+        # still-alive worker (e.g. awpy hung on a corrupt demo) AND zombies
+        # from a sibling replica that died.
+        now = asyncio.get_event_loop().time()
+        if now - last_sweep >= ZOMBIE_SWEEP_INTERVAL_SECONDS:
+            try:
+                async with async_session_maker() as db:
+                    reset = await sweep_stale_running(db)
+                    if reset:
+                        log.warning("parser-worker: reset %d zombie 'running' match(es)", reset)
+            except Exception:
+                log.exception("parser-worker: periodic zombie sweep raised")
+            last_sweep = now
+
         match_id: int | None = None
         try:
             async with async_session_maker() as db:

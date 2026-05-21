@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from app.api import (
     admin,
     auth,
+    badges,
     feed,
     highlight_types,
     leaderboard,
@@ -49,3 +50,4 @@ app.include_router(match.router)
 app.include_router(players.router)
 app.include_router(leaderboard.router)
 app.include_router(highlight_types.router)
+app.include_router(badges.router)

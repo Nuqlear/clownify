@@ -254,6 +254,10 @@ class TickPlayerSnapshot(BaseModel):
     z: float
     yaw: float
     pitch: float
+    # Populated by the parser starting from ``replay_metadata`` migration.
+    # ``None`` for snapshot rows written before then so the replay can
+    # fall back to kills-based dead-state inference.
+    is_alive: bool | None = None
 
 
 class TickSnapshotRead(BaseModel):
@@ -270,13 +274,107 @@ class TickFrame(BaseModel):
     players: list[TickPlayerSnapshot]
 
 
+class TickRangeKill(BaseModel):
+    """A kill in the replay context. ``in_window`` distinguishes kills the
+    replay should render markers for (inside the window) from kills used
+    only to hide players who died earlier in the round (outside the
+    window, but in a round that intersects it)."""
+
+    tick: int
+    killer_steam_id: str | None
+    victim_steam_id: str
+    weapon: str | None
+    headshot: bool
+    killer_position: dict[str, float] | None  # {"x","y","z"}
+    victim_position: dict[str, float] | None
+    in_window: bool = True
+
+
+class TickRangeGrenade(BaseModel):
+    """A grenade throw landing inside the replay window.
+
+    ``trajectory`` is downsampled to ~30 points (each ``{x, y, tick}``) so
+    the replay can render the throw arc without shipping the raw 1.5k-point
+    awpy trace per smoke/molotov.
+    """
+
+    tick_throw: int
+    thrower_steam_id: str
+    grenade_type: str  # smoke | hegrenade | flashbang | molotov | incendiary | decoy
+    throw_position: dict[str, float] | None
+    land_position: dict[str, float] | None
+    trajectory: list[dict[str, float]] = []
+
+
+class TickRangeSmoke(BaseModel):
+    """Smoke cloud that is, was, or will be active during the window."""
+
+    tick_deployed: int
+    tick_expired: int | None
+    thrower_steam_id: str | None
+    center: dict[str, float] | None
+
+
+class TickRangeInferno(BaseModel):
+    """Molotov / incendiary burn zone active during the window. ``area`` is
+    the polygon awpy emits for the fire footprint — list of ``{x, y}``."""
+
+    tick_started: int
+    tick_ended: int | None
+    thrower_steam_id: str | None
+    area: list[dict[str, float]] = []
+
+
+class TickRangeDamageEvent(BaseModel):
+    """Grenade-damage events in the window (HE / molotov / inferno hits)."""
+
+    tick: int
+    attacker_steam_id: str | None
+    victim_steam_id: str
+    weapon: str | None  # hegrenade | molotov | inferno | flashbang (rare)
+    damage: int
+
+
+class TickRangeFlashEvent(BaseModel):
+    """Flash detonation in the window with its affected-players payload."""
+
+    tick: int
+    thrower_steam_id: str | None
+    # Each entry: {"steam_id": "...", "is_teammate": bool, "duration": float}
+    affected: list[dict[str, str | float | bool]] = []
+
+
+class TickRangeBombEvent(BaseModel):
+    """Bomb plant / defuse inside the replay window."""
+
+    kind: str  # "plant" | "defuse"
+    tick: int
+    steam_id: str | None
+    position: dict[str, float] | None
+
+
 class TickRangeRead(BaseModel):
-    """Range of tick snapshots — used by the 2D replay for a highlight window."""
+    """Range of tick snapshots — used by the 2D replay for a highlight window.
+
+    The server may downsample frames if the requested span would exceed the
+    frame budget. ``stride`` reports the tick stride actually returned (8
+    for no downsampling at 8 Hz storage). ``kills`` includes both in-window
+    kills (rendered as markers) and out-of-window same-round kills (used
+    to hide already-dead players).
+    """
 
     match_id: str
     start_tick: int
     end_tick: int
+    stride: int = 8
     frames: list[TickFrame]
+    kills: list[TickRangeKill] = []
+    grenades: list[TickRangeGrenade] = []
+    smokes: list[TickRangeSmoke] = []
+    infernos: list[TickRangeInferno] = []
+    damages: list[TickRangeDamageEvent] = []
+    flashes: list[TickRangeFlashEvent] = []
+    bomb_events: list[TickRangeBombEvent] = []
 
 
 __all__ = [
@@ -291,5 +389,12 @@ __all__ = [
     "TickPlayerSnapshot",
     "TickSnapshotRead",
     "TickFrame",
+    "TickRangeKill",
+    "TickRangeGrenade",
+    "TickRangeSmoke",
+    "TickRangeInferno",
+    "TickRangeDamageEvent",
+    "TickRangeFlashEvent",
+    "TickRangeBombEvent",
     "TickRangeRead",
 ]

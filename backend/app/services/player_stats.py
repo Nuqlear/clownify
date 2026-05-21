@@ -18,10 +18,13 @@ from typing import Any
 from sqlalchemy import ColumnElement, case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analysis.badges import BadgeInput, compute_badges
+from app.models.event import Kill
 from app.models.highlight import HighlightCandidate
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
+from app.models.round import Round
 from app.models.stats import MatchPlayerStats
 from app.schemas.players import (
     LeaderboardMetric,
@@ -33,14 +36,16 @@ from app.schemas.players import (
     PlayerSummary,
     RecentHighlightRow,
     RecentMatchRow,
+    RecentMatchTeammate,
     SynergyRow,
     TrendPoint,
 )
 
 
-RECENT_MATCHES_LIMIT = 25
+RECENT_MATCHES_LIMIT = 10
 RECENT_HIGHLIGHTS_LIMIT = 20
 TREND_POINTS_LIMIT = 50
+SYNERGY_LIMIT = 10
 
 
 def _win_expr() -> ColumnElement[int | None]:
@@ -139,12 +144,17 @@ async def get_player_profile(
     if player is None or not player.is_friend:
         return None
 
+    # Date filter applies only to the aggregate-style sections (key_stats,
+    # map_breakdown, synergy). Trend, recent matches, recent highlights, and
+    # badges are always all-time so the "recent" panels stay populated and
+    # the trait badges reflect the player's full history.
     key_stats = await _player_key_stats(db, steam_id, since, until)
-    trend = await _player_trend(db, steam_id, since, until)
+    trend = await _player_trend(db, steam_id)
     map_breakdown = await _player_map_breakdown(db, steam_id, since, until)
-    recent_matches = await _player_recent_matches(db, steam_id, since, until)
-    recent_highlights = await _player_recent_highlights(db, steam_id, since, until)
+    recent_matches = await _player_recent_matches(db, steam_id)
+    recent_highlights = await _player_recent_highlights(db, steam_id)
     synergy = await _player_synergy(db, steam_id, since, until)
+    badges = await _player_badges(db, steam_id)
 
     return PlayerProfile(
         steam_id=str(player.steam_id),
@@ -160,6 +170,7 @@ async def get_player_profile(
         recent_matches=recent_matches,
         recent_highlights=recent_highlights,
         synergy=synergy,
+        badges=badges,
     )
 
 
@@ -259,8 +270,6 @@ async def _player_key_stats(
 async def _player_trend(
     db: AsyncSession,
     steam_id: int,
-    since: datetime | None,
-    until: datetime | None,
 ) -> list[TrendPoint]:
     stmt = (
         select(
@@ -278,7 +287,7 @@ async def _player_trend(
             (MatchPlayerStats.match_id == MatchPlayer.match_id)
             & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
         )
-        .where(*_player_match_filter(steam_id, since, until))
+        .where(MatchPlayer.steam_id == steam_id)
         .order_by(Match.played_at.desc())
         .limit(TREND_POINTS_LIMIT)
     )
@@ -348,13 +357,12 @@ async def _player_map_breakdown(
 async def _player_recent_matches(
     db: AsyncSession,
     steam_id: int,
-    since: datetime | None,
-    until: datetime | None,
 ) -> list[RecentMatchRow]:
     stmt = (
         select(
             Match.steam_match_id,
             Match.map,
+            Match.match_type,
             Match.played_at,
             Match.final_score_t,
             Match.final_score_ct,
@@ -373,11 +381,53 @@ async def _player_recent_matches(
             (MatchPlayerStats.match_id == MatchPlayer.match_id)
             & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
         )
-        .where(*_player_match_filter(steam_id, since, until))
+        .where(MatchPlayer.steam_id == steam_id)
         .order_by(Match.played_at.desc())
         .limit(RECENT_MATCHES_LIMIT)
     )
     rows = (await db.execute(stmt)).all()
+    if not rows:
+        return []
+
+    # Same-team registered friends per match (excluding the profile player).
+    # Same `side_start` ⇒ same team across the side swap at halftime.
+    me_mp = MatchPlayer.__table__.alias("me_mp")
+    other_mp = MatchPlayer.__table__.alias("other_mp")
+    match_ids = [r.steam_match_id for r in rows]
+    friends_stmt = (
+        select(
+            me_mp.c.match_id,
+            Player.steam_id,
+            Player.display_name,
+            Player.alias,
+            Player.avatar_url,
+        )
+        .select_from(me_mp)
+        .join(
+            other_mp,
+            (other_mp.c.match_id == me_mp.c.match_id)
+            & (other_mp.c.side_start == me_mp.c.side_start),
+        )
+        .join(Player, Player.steam_id == other_mp.c.steam_id)
+        .where(
+            me_mp.c.steam_id == steam_id,
+            other_mp.c.steam_id != steam_id,
+            Player.is_friend.is_(True),
+            me_mp.c.match_id.in_(match_ids),
+        )
+        .order_by(Player.display_name.nulls_last(), Player.steam_id)
+    )
+    friends_by_match: dict[int, list[RecentMatchTeammate]] = {}
+    for fr in (await db.execute(friends_stmt)).all():
+        friends_by_match.setdefault(fr.match_id, []).append(
+            RecentMatchTeammate(
+                steam_id=str(fr.steam_id),
+                display_name=fr.display_name,
+                alias=fr.alias,
+                avatar_url=fr.avatar_url,
+            )
+        )
+
     out: list[RecentMatchRow] = []
     for r in rows:
         opp = None
@@ -394,6 +444,7 @@ async def _player_recent_matches(
             RecentMatchRow(
                 match_id=str(r.steam_match_id),
                 map=r.map,
+                match_type=r.match_type,
                 played_at=r.played_at,
                 side_start=r.side_start,
                 team_score=r.team_score,
@@ -404,6 +455,7 @@ async def _player_recent_matches(
                 assists=r.assists,
                 adr=r.adr,
                 rating_hltv=r.rating_hltv,
+                friends=friends_by_match.get(r.steam_match_id, []),
             )
         )
     return out
@@ -412,15 +464,7 @@ async def _player_recent_matches(
 async def _player_recent_highlights(
     db: AsyncSession,
     steam_id: int,
-    since: datetime | None,
-    until: datetime | None,
 ) -> list[RecentHighlightRow]:
-    conditions: list[ColumnElement[bool]] = [HighlightCandidate.player_steam_id == steam_id]
-    if since is not None:
-        conditions.append(Match.played_at >= since)
-    if until is not None:
-        conditions.append(Match.played_at < until)
-
     stmt = (
         select(
             HighlightCandidate,
@@ -428,7 +472,7 @@ async def _player_recent_highlights(
             Match.played_at,
         )
         .join(Match, Match.steam_match_id == HighlightCandidate.match_id)
-        .where(*conditions)
+        .where(HighlightCandidate.player_steam_id == steam_id)
         .order_by(Match.played_at.desc(), HighlightCandidate.significance_score.desc())
         .limit(RECENT_HIGHLIGHTS_LIMIT)
     )
@@ -451,6 +495,192 @@ async def _player_recent_highlights(
         )
         for h, map_, played_at in rows
     ]
+
+
+async def _player_badges(
+    db: AsyncSession,
+    steam_id: int,
+) -> list[str]:
+    """Aggregate this player's stats + highlight counts and run the badge
+    classifier. Returns the set of badge keys the player qualifies for."""
+    # All-time aggregates — badges describe enduring traits, so the profile's
+    # date filter is intentionally ignored here.
+    stat_conditions: list[ColumnElement[bool]] = [MatchPlayerStats.steam_id == steam_id]
+
+    stat_stmt = (
+        select(
+            func.count(func.distinct(MatchPlayerStats.match_id)).label("matches"),
+            func.coalesce(func.sum(MatchPlayerStats.kills), 0).label("kills"),
+            func.coalesce(func.sum(MatchPlayerStats.deaths), 0).label("deaths"),
+            func.coalesce(
+                func.sum(
+                    MatchPlayerStats.kills
+                    * (func.coalesce(MatchPlayerStats.headshot_percent, 0) / 100.0)
+                ),
+                0,
+            ).label("hs_kills"),
+            func.coalesce(func.sum(MatchPlayerStats.util_damage_total), 0).label("util_damage"),
+            func.coalesce(func.sum(MatchPlayerStats.flashes_thrown), 0).label("flashes_thrown"),
+            func.coalesce(func.sum(MatchPlayerStats.enemies_flashed), 0).label("enemies_flashed"),
+            func.coalesce(func.sum(MatchPlayerStats.teammates_flashed), 0).label("teammates_flashed"),
+            func.coalesce(func.sum(MatchPlayerStats.he_thrown), 0).label("he_thrown"),
+            func.coalesce(func.sum(MatchPlayerStats.smokes_thrown), 0).label("smokes_thrown"),
+            func.coalesce(func.sum(MatchPlayerStats.molotovs_thrown), 0).label("molotovs_thrown"),
+            func.coalesce(func.sum(MatchPlayerStats.knife_kills), 0).label("knife_kills"),
+            func.coalesce(func.sum(MatchPlayerStats.opening_kills), 0).label("opening_kills"),
+            func.coalesce(func.sum(MatchPlayerStats.trade_kills), 0).label("trade_kills"),
+            func.coalesce(func.sum(MatchPlayerStats.equipment_value_spent), 0).label("equip_spent"),
+            # v2 additions
+            func.coalesce(func.sum(MatchPlayerStats.damage_dealt), 0).label("damage_dealt"),
+            func.coalesce(func.sum(MatchPlayerStats.smoke_kills), 0).label("smoke_kills"),
+            func.coalesce(func.sum(MatchPlayerStats.kd_pistol_k), 0).label("pistol_kills"),
+            (
+                func.coalesce(func.sum(MatchPlayerStats.clutch_1v1_won), 0)
+                + func.coalesce(func.sum(MatchPlayerStats.clutch_1v2_won), 0)
+                + func.coalesce(func.sum(MatchPlayerStats.clutch_1v3_won), 0)
+                + func.coalesce(func.sum(MatchPlayerStats.clutch_1v4_won), 0)
+                + func.coalesce(func.sum(MatchPlayerStats.clutch_1v5_won), 0)
+            ).label("clutches_won"),
+            func.coalesce(func.sum(MatchPlayerStats.seconds_alive), 0).label("seconds_alive"),
+            func.coalesce(
+                func.sum(MatchPlayerStats.weapons_dropped_to_teammates), 0,
+            ).label("weapons_dropped"),
+            func.coalesce(
+                func.sum(MatchPlayerStats.defuse_kits_purchased), 0,
+            ).label("kits_purchased"),
+        )
+        .where(*stat_conditions)
+    )
+    row = (await db.execute(stat_stmt)).one()
+
+    matches: int = row.matches or 0
+    if matches == 0:
+        return []
+
+    # 2. Rounds played: count distinct (match_id, round_number) pairs for
+    # any match the player appeared in. Used by The Investor's per-round
+    # equipment average.
+    rounds_stmt = (
+        select(func.count(func.distinct(func.concat(Round.match_id, ":", Round.round_number))))
+        .join(MatchPlayerStats, MatchPlayerStats.match_id == Round.match_id)
+        .where(*stat_conditions)
+    )
+    rounds_played = int((await db.execute(rounds_stmt)).scalar_one() or 0)
+
+    # 3. Per-weapon kill counts — for Sniper / Shotgun Goblin.
+    weapon_stmt = (
+        select(Kill.weapon, func.count())
+        .where(
+            Kill.killer_steam_id == steam_id,
+            Kill.killer_steam_id != Kill.victim_steam_id,
+        )
+        .group_by(Kill.weapon)
+    )
+    weapon_kills: dict[str, int] = {
+        (w or "").lower(): int(c) for w, c in (await db.execute(weapon_stmt)).all()
+    }
+    awp_kills = weapon_kills.get("awp", 0)
+    shotgun_kills = sum(weapon_kills.get(s, 0) for s in ("mag7", "sawedoff", "nova", "xm1014"))
+
+    # 4. Bomb plant + defuse counts attributed to this player + the matching
+    #    denominators (T rounds played, plant-eligible rounds, etc.).
+    bomb_stmt = (
+        select(
+            func.count(case((Round.bomb_plant_steam_id == steam_id, 1))).label("plants"),
+            func.count(case((Round.bomb_defuse_steam_id == steam_id, 1))).label("defuses"),
+            func.count(case((Round.bomb_plant_tick.isnot(None), 1))).label("rounds_with_plant"),
+            func.count(
+                case(((Round.win_type == "defuse") & (Round.winner_side == "CT"), 1))
+            ).label("ct_rounds_with_defuse"),
+        )
+        .join(MatchPlayer, (MatchPlayer.match_id == Round.match_id) & (MatchPlayer.steam_id == steam_id))
+    )
+    brow = (await db.execute(bomb_stmt)).one()
+    total_plants = int(brow.plants or 0)
+    total_defuses = int(brow.defuses or 0)
+    rounds_with_plant = int(brow.rounds_with_plant or 0)
+    ct_rounds_with_defuse = int(brow.ct_rounds_with_defuse or 0)
+
+    # 5. T / CT round counts via match_player side_start (sides flip at
+    #    halftime, but for the purposes of "did this player play CT this
+    #    match" the side_start is enough — half their rounds are on the
+    #    starting side, the other half on the opposite).
+    side_stmt = (
+        select(MatchPlayer.side_start, func.count(func.distinct(Round.round_number)))
+        .join(Round, Round.match_id == MatchPlayer.match_id)
+        .where(MatchPlayer.steam_id == steam_id)
+        .group_by(MatchPlayer.side_start)
+    )
+    # Roughly: half the rounds in each match are played on side_start, the
+    # other half on the opposite side after halftime. We approximate by
+    # halving the total rounds per match — this slightly over- or under-counts
+    # in matches that didn't reach halftime, but it's good enough for badge
+    # thresholding given the noise inherent in the per-friend totals.
+    side_rounds: dict[str | None, int] = {
+        s: int(c) for s, c in (await db.execute(side_stmt)).all()
+    }
+    total_rounds_per_match = sum(side_rounds.values())
+    t_rounds = total_rounds_per_match // 2
+    ct_rounds = total_rounds_per_match - t_rounds  # remainder rounds (if any) go CT
+
+    # 6. Highlight counts grouped by type — for the lowlight-driven badges.
+    hl_stmt = (
+        select(HighlightCandidate.type, func.count())
+        .where(HighlightCandidate.player_steam_id == steam_id)
+        .group_by(HighlightCandidate.type)
+    )
+    hl_counts: dict[str, int] = {t: int(c) for t, c in (await db.execute(hl_stmt)).all()}
+
+    self_lowlight_count = sum(
+        hl_counts.get(t, 0)
+        for t in (
+            "self_kill_grenade",
+            "self_kill_fall",
+            "self_flash_then_died",
+            "nade_in_hand_at_death",
+        )
+    )
+
+    inp = BadgeInput(
+        matches=matches,
+        rounds_played=rounds_played,
+        total_kills=int(row.kills or 0),
+        total_deaths=int(row.deaths or 0),
+        total_headshot_kills=int(round(float(row.hs_kills or 0))),
+        total_util_damage=int(row.util_damage or 0),
+        total_flashes_thrown=int(row.flashes_thrown or 0),
+        total_enemies_flashed=int(row.enemies_flashed or 0),
+        total_teammates_flashed=int(row.teammates_flashed or 0),
+        total_he_thrown=int(row.he_thrown or 0),
+        total_smokes_thrown=int(row.smokes_thrown or 0),
+        total_molotovs_thrown=int(row.molotovs_thrown or 0),
+        total_knife_kills=int(row.knife_kills or 0),
+        total_opening_kills=int(row.opening_kills or 0),
+        total_trade_kills=int(row.trade_kills or 0),
+        equipment_value_spent=int(row.equip_spent or 0),
+        zero_damage_rounds=hl_counts.get("zero_damage_round", 0),
+        team_kill_count=hl_counts.get("team_kill", 0),
+        team_damage_high_count=hl_counts.get("team_damage_high", 0),
+        team_flash_long_count=hl_counts.get("team_flash_long", 0),
+        self_lowlight_count=self_lowlight_count,
+        # v2 additions
+        total_damage_dealt=int(row.damage_dealt or 0),
+        total_smoke_kills=int(row.smoke_kills or 0),
+        total_pistol_round_kills=int(row.pistol_kills or 0),
+        total_clutches_won=int(row.clutches_won or 0),
+        awp_kills=awp_kills,
+        shotgun_kills=shotgun_kills,
+        total_seconds_alive=int(row.seconds_alive or 0),
+        total_weapons_dropped_to_teammates=int(row.weapons_dropped or 0),
+        total_defuse_kits_purchased=int(row.kits_purchased or 0),
+        total_plants=total_plants,
+        total_defuses=total_defuses,
+        t_rounds=t_rounds,
+        ct_rounds=ct_rounds,
+        rounds_with_plant=rounds_with_plant,
+        ct_rounds_with_defuse=ct_rounds_with_defuse,
+    )
+    return [b.value for b in compute_badges(inp)]
 
 
 async def _player_synergy(
@@ -505,6 +735,7 @@ async def _player_synergy(
         .where(*conditions)
         .group_by(Player.steam_id, Player.display_name, Player.alias, Player.avatar_url)
         .order_by(desc("matches_together"))
+        .limit(SYNERGY_LIMIT)
     )
     rows = (await db.execute(stmt)).all()
     out: list[SynergyRow] = []

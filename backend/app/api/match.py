@@ -19,11 +19,6 @@ from app.services.match_detail import (
 
 router = APIRouter(prefix="/api/match", tags=["match"])
 
-# Cap on the number of ticks a single range request may span — guards
-# against client mistakes (whole-match scrub) hammering the snapshot table.
-# 30 s at 64 tickrate = 1920 ticks; round up to 2000.
-MAX_TICK_RANGE_SPAN = 2000
-
 
 @router.get("/{match_id}", response_model=MatchDetail)
 async def match_detail(
@@ -55,11 +50,6 @@ async def match_tick_range(
     end: int = Query(..., description="inclusive end tick"),
     db: AsyncSession = Depends(get_session),
 ) -> TickRangeRead:
-    if end - start > MAX_TICK_RANGE_SPAN:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"range too large: max {MAX_TICK_RANGE_SPAN} ticks",
-        )
     rng = await get_tick_range(db, match_id, start, end)
     if rng is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")

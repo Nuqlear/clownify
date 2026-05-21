@@ -161,18 +161,28 @@ export function extractMatchInfo(match, shareCode) {
   const demoUrl =
     typeof url === "string" && /^https?:\/\//.test(url) ? url : null;
 
-  // cs-demo-downloader's heuristic for match type:
-  //   isWingman: <=4 players in reservation
-  //   isPremier: b_switched_teams === true on round 0
-  //   isCompetitive: otherwise
-  const playerCount = firstRoundStats?.reservation?.account_ids?.filter((id) => id !== 0)?.length;
-  const isWingman = playerCount && playerCount <= 4;
-  const isPremier = !!firstRoundStats?.b_switched_teams;
+  // game_type is a CS2 gametype bitfield set by the matchmaking server. The
+  // GC populates `reservation.game_type` only on the final roundstats entry
+  // (the match-summary one) — round 0's reservation has it null. Bits:
+  //   0x002 = Wingman, 0x008 = Competitive, 0x200 = Premier-ranked.
+  // Premier matches set 0x208 (= 520).
+  const gameType =
+    lastRoundStats?.reservation?.game_type ?? firstRoundStats?.reservation?.game_type ?? null;
 
   let matchType = "unknown";
-  if (isWingman) matchType = "wingman";
-  else if (isPremier) matchType = "premier";
-  else if (firstRoundStats != null) matchType = "competitive";
+  if (gameType != null) {
+    if (gameType & 0x200) matchType = "premier";
+    else if (gameType & 0x002) matchType = "wingman";
+    else if (gameType & 0x008) matchType = "competitive";
+  } else {
+    // Fallback for matches where game_type is missing entirely (old demos?).
+    // Uses cs-demo-downloader's heuristic: ≤4 active reservation slots →
+    // wingman, b_switched_teams on round 0 → premier, else competitive.
+    const playerCount = firstRoundStats?.reservation?.account_ids?.filter((id) => id !== 0)?.length;
+    if (playerCount && playerCount <= 4) matchType = "wingman";
+    else if (firstRoundStats?.b_switched_teams) matchType = "premier";
+    else if (firstRoundStats != null) matchType = "competitive";
+  }
 
   return {
     match_id: String(match.matchid),

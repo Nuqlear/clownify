@@ -289,6 +289,36 @@ async def list_matches(
 
     page_stmt = base.order_by(Match.played_at.desc()).limit(limit).offset(offset)
     rows = (await db.execute(page_stmt)).scalars().all()
+
+    # Registered friends in each match — answers "which of our users does this
+    # match belong to?" in the admin table. Cheap: one extra query per page,
+    # bounded by `limit` matches.
+    friends_by_match: dict[int, list[dict[str, object]]] = {}
+    if rows:
+        match_ids = [m.steam_match_id for m in rows]
+        friends_stmt = (
+            select(
+                MatchPlayer.match_id,
+                Player.steam_id,
+                Player.display_name,
+                Player.alias,
+                Player.avatar_url,
+            )
+            .join(Player, Player.steam_id == MatchPlayer.steam_id)
+            .where(MatchPlayer.match_id.in_(match_ids))
+            .where(Player.is_friend.is_(True))
+            .order_by(Player.display_name.nulls_last(), Player.steam_id)
+        )
+        for r in (await db.execute(friends_stmt)).all():
+            friends_by_match.setdefault(r.match_id, []).append(
+                {
+                    "steam_id": str(r.steam_id),
+                    "display_name": r.display_name,
+                    "alias": r.alias,
+                    "avatar_url": r.avatar_url,
+                }
+            )
+
     return {
         "total": int(total or 0),
         "limit": limit,
@@ -306,6 +336,7 @@ async def list_matches(
                 "download_status": m.download_status,
                 "analysis_status": m.analysis_status,
                 "error_message": m.error_message,
+                "friends": friends_by_match.get(m.steam_match_id, []),
             }
             for m in rows
         ],

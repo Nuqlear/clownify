@@ -67,7 +67,7 @@ export function Admin() {
 // Players
 // ─────────────────────────────────────────────────────────────────────────
 
-const PLAYERS_PAGE_SIZE = 25;
+const PLAYERS_PAGE_SIZE = 10;
 
 function PlayersPanel() {
   const [searchInput, setSearchInput] = useState("");
@@ -450,18 +450,18 @@ function StatusPanel() {
 // Per-friend last poll
 // ─────────────────────────────────────────────────────────────────────────
 
-const FRIEND_POLL_INITIAL = 20;
+const FRIEND_POLL_PAGE_SIZE = 10;
 
 function PerFriendPollPanel() {
   const status = useAdminStatus();
-  const [showAll, setShowAll] = useState(false);
+  const [page, setPage] = useState(0);
   if (status.isLoading) return null;
   if (status.isError) return null;
   const s = status.data;
   if (!s.friends?.length) return null;
 
   // Sort most-recently-polled first; never-polled go to the bottom. This
-  // keeps the rows that need attention visible without expanding.
+  // keeps the rows that need attention visible on page 1.
   const sorted = [...s.friends].sort((a, b) => {
     if (a.last_tick_at && b.last_tick_at) {
       return new Date(b.last_tick_at) - new Date(a.last_tick_at);
@@ -470,8 +470,11 @@ function PerFriendPollPanel() {
     if (b.last_tick_at) return 1;
     return 0;
   });
-  const visible = showAll ? sorted : sorted.slice(0, FRIEND_POLL_INITIAL);
-  const hiddenCount = sorted.length - visible.length;
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / FRIEND_POLL_PAGE_SIZE));
+  const clampedPage = Math.min(page, totalPages - 1);
+  const start = clampedPage * FRIEND_POLL_PAGE_SIZE;
+  const visible = sorted.slice(start, start + FRIEND_POLL_PAGE_SIZE);
 
   return (
     <Card padded={false}>
@@ -500,9 +503,8 @@ function PerFriendPollPanel() {
           </tr>
         </thead>
         <tbody>
-          {visible.map((f, i) => {
-            const last = i === visible.length - 1 && hiddenCount === 0;
-            const bb = last ? "none" : "1px solid var(--border)";
+          {visible.map((f) => {
+            const bb = "1px solid var(--border)";
             return (
               <tr key={f.steam_id}>
                 <td style={cell(bb)}>{f.display_name || f.alias || f.steam_id}</td>
@@ -525,20 +527,45 @@ function PerFriendPollPanel() {
           })}
         </tbody>
       </table>
-      {hiddenCount > 0 && (
-        <div style={{ padding: "10px 14px", borderTop: "1px solid var(--border)" }}>
-          <Button variant="ghost" size="sm" onClick={() => setShowAll(true)}>
-            show all ({sorted.length})
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "10px 14px",
+          borderTop: "1px solid var(--border)",
+          fontFamily: "var(--font-mono)",
+          fontSize: 11,
+          color: "var(--fg-3)",
+        }}
+      >
+        <span>
+          {total === 0
+            ? "no friends"
+            : `${start + 1}–${Math.min(start + FRIEND_POLL_PAGE_SIZE, total)} of ${total}`}
+        </span>
+        <div style={{ display: "flex", gap: 6 }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPage(Math.max(0, clampedPage - 1))}
+            disabled={clampedPage === 0}
+          >
+            prev
+          </Button>
+          <span style={{ alignSelf: "center" }}>
+            page {clampedPage + 1} / {totalPages}
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPage(Math.min(totalPages - 1, clampedPage + 1))}
+            disabled={clampedPage >= totalPages - 1}
+          >
+            next
           </Button>
         </div>
-      )}
-      {showAll && sorted.length > FRIEND_POLL_INITIAL && (
-        <div style={{ padding: "10px 14px", borderTop: "1px solid var(--border)" }}>
-          <Button variant="ghost" size="sm" onClick={() => setShowAll(false)}>
-            collapse
-          </Button>
-        </div>
-      )}
+      </div>
     </Card>
   );
 }
@@ -547,7 +574,7 @@ function PerFriendPollPanel() {
 // Matches (per-row parse / delete)
 // ─────────────────────────────────────────────────────────────────────────
 
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 10;
 
 function MatchesPanel() {
   const [downloadFilter, setDownloadFilter] = useState("");
@@ -596,11 +623,11 @@ function MatchesPanel() {
 
           <thead>
             <tr>
-              {["share code", "type", "map", "played", "download", "analysis", "actions"].map((h, i) => (
+              {["match id", "share code", "users", "type", "map", "played", "download", "analysis", "actions"].map((h, i, arr) => (
                 <th
                   key={h}
                   style={{
-                    textAlign: i === 6 ? "right" : "left",
+                    textAlign: i === arr.length - 1 ? "right" : "left",
                     padding: "8px 14px",
                     fontFamily: "var(--font-mono)",
                     fontSize: 10,
@@ -625,6 +652,21 @@ function MatchesPanel() {
                     fontFamily: "var(--font-mono)",
                     fontSize: 11,
                     color: "var(--fg-2)",
+                    maxWidth: 180,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                  title={m.match_id}
+                >
+                  {m.match_id}
+                </td>
+                <td
+                  style={{
+                    padding: "8px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 11,
+                    color: "var(--fg-2)",
                     maxWidth: 220,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -633,6 +675,9 @@ function MatchesPanel() {
                   title={m.share_code || ""}
                 >
                   {m.share_code || <em style={{ color: "var(--fg-3)" }}>(none)</em>}
+                </td>
+                <td style={{ padding: "8px 14px" }}>
+                  <MatchFriends friends={m.friends} />
                 </td>
                 <td style={{ padding: "8px 14px", fontSize: 12 }}>{m.match_type || "—"}</td>
                 <td style={{ padding: "8px 14px", fontSize: 12 }}>{m.map}</td>
@@ -681,7 +726,7 @@ function MatchesPanel() {
             {items.length === 0 && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={9}
                   style={{
                     padding: "16px 14px",
                     fontFamily: "var(--font-mono)",
@@ -753,6 +798,26 @@ function MatchesPanel() {
         </div>
       )}
     </Card>
+  );
+}
+
+function MatchFriends({ friends }) {
+  if (!friends?.length) {
+    return <span style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 11 }}>—</span>;
+  }
+  return (
+    <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+      {friends.map((f) => (
+        <span
+          key={f.steam_id}
+          title={f.steam_id}
+          style={{ display: "inline-flex", alignItems: "center", gap: 5 }}
+        >
+          <Avatar player={f} size={18} />
+          <span style={{ fontSize: 12, color: "var(--fg-1)" }}>{displayName(f)}</span>
+        </span>
+      ))}
+    </div>
   );
 }
 

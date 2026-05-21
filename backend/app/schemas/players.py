@@ -61,9 +61,17 @@ class MapBreakdownRow(BaseModel):
     kast_percent: float | None
 
 
+class RecentMatchTeammate(BaseModel):
+    steam_id: str
+    display_name: str | None
+    alias: str | None
+    avatar_url: str | None
+
+
 class RecentMatchRow(BaseModel):
     match_id: str
     map: str
+    match_type: str | None
     played_at: datetime
     side_start: str | None
     team_score: int | None
@@ -74,6 +82,9 @@ class RecentMatchRow(BaseModel):
     assists: int | None
     adr: float | None
     rating_hltv: float | None
+    # Registered friends who were on the player's team. Excludes the profile
+    # player themselves. Empty when the player solo-queued.
+    friends: list[RecentMatchTeammate] = []
 
 
 class RecentHighlightRow(BaseModel):
@@ -120,6 +131,9 @@ class PlayerProfile(BaseModel):
     recent_matches: list[RecentMatchRow]
     recent_highlights: list[RecentHighlightRow]
     synergy: list[SynergyRow]
+    # Trait badges derived from aggregate stats — keys correspond to
+    # /api/badge-types entries. See app/analysis/badges.py.
+    badges: list[str] = []
 
 
 # --- Leaderboard ---
@@ -176,6 +190,7 @@ __all__ = [
     "PlayerKeyStats",
     "TrendPoint",
     "MapBreakdownRow",
+    "RecentMatchTeammate",
     "RecentMatchRow",
     "RecentHighlightRow",
     "SynergyRow",

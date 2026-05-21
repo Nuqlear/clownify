@@ -659,14 +659,26 @@ def _detect_pistol_round_mvp(
             continue
         if r.mvp_steam_id is None or r.mvp_steam_id not in friends:
             continue
+        # Use the round's actual tick bounds so the replay loads the right
+        # slice. Previously tick_start=0 would point at the demo origin,
+        # which on round 13/25/31 is a different round entirely.
+        if r.start_tick is None or r.end_tick is None:
+            # Old demos / awpy schema drift: fall back to a relative span.
+            # The replay loader can't show the right round but the row is
+            # still valid in lists / leaderboards.
+            tick_start = 0
+            tick_end = int(r.duration_seconds or 0) * 64
+        else:
+            tick_start = r.start_tick
+            tick_end = r.end_tick
         out.append(
             HighlightCandidateDetected(
                 type=HighlightType.PISTOL_ROUND_MVP,
                 polarity="positive",
                 player_steam_id=r.mvp_steam_id,
                 round_number=r.round_number,
-                tick_start=0,
-                tick_end=int(r.duration_seconds or 0) * 64,
+                tick_start=tick_start,
+                tick_end=tick_end,
                 description=f"Pistol round MVP, round {r.round_number}",
                 base_score=BASE_SCORES[HighlightType.PISTOL_ROUND_MVP],
                 actor_side=rosters.get(r.round_number, {}).get(r.mvp_steam_id),

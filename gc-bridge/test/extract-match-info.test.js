@@ -11,14 +11,17 @@ const tenPlayerReservation = { account_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] };
 const fourPlayerReservation = { account_ids: [1, 2, 3, 4, 0, 0, 0, 0, 0, 0] };
 
 describe("extractMatchInfo", () => {
-  test("premier match — b_switched_teams=true with 10 players", () => {
+  test("premier match — reservation.game_type=520 on last roundstats", () => {
     const out = extractMatchInfo(
       {
         matchid: 12345,
         matchtime: 1700000000,
         roundstatsall: [
-          { map: "de_anubis", b_switched_teams: true, reservation: tenPlayerReservation },
-          { map: "https://example.com/match.dem.bz2" },
+          { map: "de_anubis", reservation: { account_ids: tenPlayerReservation.account_ids } },
+          {
+            map: "https://example.com/match.dem.bz2",
+            reservation: { account_ids: tenPlayerReservation.account_ids, game_type: 520 },
+          },
         ],
       },
       "CSGO-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE",
@@ -31,13 +34,13 @@ describe("extractMatchInfo", () => {
     assert.equal(out.played_at_unix, 1700000000);
   });
 
-  test("wingman match — ≤4 active reservation slots", () => {
+  test("wingman match — reservation.game_type bit 0x002", () => {
     const out = extractMatchInfo(
       {
         matchid: 2,
         roundstatsall: [
-          { map: "de_inferno", b_switched_teams: false, reservation: fourPlayerReservation },
-          { map: "" },
+          { map: "de_inferno", reservation: { account_ids: fourPlayerReservation.account_ids } },
+          { map: "", reservation: { account_ids: fourPlayerReservation.account_ids, game_type: 0x002 } },
         ],
       },
       "X",
@@ -45,12 +48,54 @@ describe("extractMatchInfo", () => {
     assert.equal(out.match_type, "wingman");
   });
 
-  test("competitive match — 10 players, no team switch", () => {
+  test("competitive match — reservation.game_type=8", () => {
     const out = extractMatchInfo(
       {
         matchid: 3,
         roundstatsall: [
-          { map: "de_mirage", b_switched_teams: false, reservation: tenPlayerReservation },
+          { map: "de_mirage", reservation: { account_ids: tenPlayerReservation.account_ids } },
+          { reservation: { account_ids: tenPlayerReservation.account_ids, game_type: 8 } },
+        ],
+      },
+      "X",
+    );
+    assert.equal(out.match_type, "competitive");
+  });
+
+  test("fallback — no game_type, ≤4 players → wingman", () => {
+    const out = extractMatchInfo(
+      {
+        matchid: 21,
+        roundstatsall: [
+          { map: "de_inferno", reservation: fourPlayerReservation },
+          {},
+        ],
+      },
+      "X",
+    );
+    assert.equal(out.match_type, "wingman");
+  });
+
+  test("fallback — no game_type, b_switched_teams=true → premier", () => {
+    const out = extractMatchInfo(
+      {
+        matchid: 22,
+        roundstatsall: [
+          { map: "de_mirage", b_switched_teams: true, reservation: tenPlayerReservation },
+          {},
+        ],
+      },
+      "X",
+    );
+    assert.equal(out.match_type, "premier");
+  });
+
+  test("fallback — no game_type, no switch → competitive", () => {
+    const out = extractMatchInfo(
+      {
+        matchid: 23,
+        roundstatsall: [
+          { map: "de_mirage", reservation: tenPlayerReservation },
           {},
         ],
       },

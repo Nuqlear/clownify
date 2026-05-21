@@ -206,13 +206,17 @@ async def _insert_rounds(db: AsyncSession, match_id: int, rounds: list[RoundMeta
             "win_type": r.win_type,
             "winner_side": r.winner_side,
             "duration_seconds": r.duration_seconds,
+            "start_tick": r.start_tick,
+            "end_tick": r.end_tick,
             "opening_kill_steam_id": r.opening_kill_steam_id,
             "round_winning_kill_steam_id": r.round_winning_kill_steam_id,
             "mvp_steam_id": r.mvp_steam_id,
             "bomb_plant_tick": r.bomb_plant_tick,
             "bomb_plant_position": r.bomb_plant_position,
+            "bomb_plant_steam_id": r.bomb_plant_steam_id,
             "defuse_tick": r.defuse_tick,
             "defuse_time_remaining_seconds": r.defuse_time_remaining_seconds,
+            "bomb_defuse_steam_id": r.bomb_defuse_steam_id,
             "damage_t": r.damage_t,
             "damage_ct": r.damage_ct,
             "equipment_value_t": r.equipment_value_t,
@@ -558,8 +562,12 @@ async def _insert_tick_snapshots(db: AsyncSession, match_id: int, df: Any) -> No
                 "x": _float(r.get("X") or r.get("x")) or 0.0,
                 "y": _float(r.get("Y") or r.get("y")) or 0.0,
                 "z": _float(r.get("Z") or r.get("z")) or 0.0,
-                "yaw": _float(r.get("yaw") or r.get("pitch_yaw") or 0.0) or 0.0,
-                "pitch": _float(r.get("pitch") or 0.0) or 0.0,
+                "yaw": _float(r.get("yaw")) or 0.0,
+                "pitch": _float(r.get("pitch")) or 0.0,
+                # ``is_alive`` is a demoparser2 boolean. Default to alive
+                # if the column is missing (older demos / awpy quirks) so
+                # the replay still renders the player.
+                "is_alive": bool(r.get("is_alive")) if r.get("is_alive") is not None else True,
             }
         )
     if rows:
@@ -651,6 +659,10 @@ async def _insert_player_stats(
             "money_received": rec.money_received,
             "money_dropped": rec.money_dropped,
             "saves": rec.saves,
+            # v2 badge signals
+            "seconds_alive": rec.seconds_alive,
+            "weapons_dropped_to_teammates": rec.weapons_dropped_to_teammates,
+            "defuse_kits_purchased": rec.defuse_kits_purchased,
         }
         for rec in stats.values()
     ]

@@ -34,6 +34,13 @@ EXTRA_PLAYER_PROPS = [
     "round_start_equip_value",
     "balance",
     "armor_value",
+    # Replay needs facing direction (yaw) per snapshot and a per-tick alive
+    # flag — without yaw every dot points east; without is_alive the replay
+    # has to reconstruct death state from the kills table which can't see
+    # disconnects / suicides outside the kill events.
+    "yaw",
+    "pitch",
+    "is_alive",
 ]
 
 
@@ -57,6 +64,13 @@ class ParsedDemo:
     rounds: Any = None
     ticks: Any = None  # carries current_equip_value, round_start_equip_value, balance, armor
     bomb: Any = None
+    # demoparser2 ``item_purchase`` events — source for No Kit badge.
+    # Columns: tick, user_steamid, item.
+    item_purchases: Any = None
+    # demoparser2 ``item_pickup`` events filtered to non-throwables — source
+    # for the Generous badge (count of weapons dropped to teammates).
+    # Columns: tick, user_steamid, item.
+    item_pickups: Any = None
     header: dict[str, Any] = field(default_factory=dict)
 
 
@@ -74,11 +88,19 @@ def parse_demo(path: str) -> ParsedDemo:
     demo = Demo(path)
     demo.parse(player_props=EXTRA_PLAYER_PROPS)
 
-    # awpy 2.x's `.flashes` returns an empty DataFrame even when
-    # ``player_blind`` events are in the demo. Bypass it and read the
-    # underlying event directly. We pay one extra full-file parse here;
-    # not ideal but acceptable while we wait for awpy to fix this.
-    flashes = _read_player_blind(DemoParser(path))
+    # awpy 2.x's `.flashes` returns empty for ``player_blind`` events;
+    # we also need ``item_purchase`` and ``item_pickup`` for badge data.
+    # demoparser2's ``parse_events([...])`` returns all three in a single
+    # pass — ~3× cheaper than calling ``parse_event`` per event since
+    # each call would otherwise walk the file. Result is a list of
+    # ``(event_name, pandas_df)`` tuples.
+    parser = DemoParser(path)
+    events_by_name = _parse_events_batched(
+        parser, ["player_blind", "item_purchase", "item_pickup"]
+    )
+    flashes = _finalise_player_blind(events_by_name.get("player_blind"))
+    item_purchases = _to_polars_or_none(events_by_name.get("item_purchase"))
+    item_pickups = _to_polars_or_none(events_by_name.get("item_pickup"))
 
     return ParsedDemo(
         kills=_attr_or_none(demo, "kills"),
@@ -92,30 +114,58 @@ def parse_demo(path: str) -> ParsedDemo:
         rounds=_attr_or_none(demo, "rounds"),
         ticks=_attr_or_none(demo, "ticks"),
         bomb=_attr_or_none(demo, "bomb"),
+        item_purchases=item_purchases,
+        item_pickups=item_pickups,
         header=_header_to_dict(getattr(demo, "header", {})),
     )
 
 
-def _read_player_blind(parser: Any) -> Any:
-    """Pull the ``player_blind`` event into a Polars DataFrame.
+def _parse_events_batched(parser: Any, event_names: list[str]) -> dict[str, Any]:
+    """Parse multiple events in a single demoparser2 pass.
 
-    Columns produced match what downstream code expects:
-      ``round_num``, ``tick``, ``attacker_steamid``, ``flashed_steamid``,
-      ``blind_duration``, ``is_teammate``. (We rename ``user_steamid`` →
-      ``flashed_steamid`` for clarity.)
-
-    ``round_num`` and ``is_teammate`` are placeholders here (0 and False);
-    they get filled in by ``enrich_flashes`` once rounds and rosters are
-    built downstream — demoparser2's player_blind event doesn't carry
-    either natively.
+    Returns ``{event_name: pandas.DataFrame}``. Missing or empty events
+    are simply absent from the dict. ``parse_events`` returns a list of
+    ``(event_name, df)`` tuples; we transpose into a dict for convenient
+    keyed access.
     """
     try:
-        df = parser.parse_event("player_blind")
+        results = parser.parse_events(event_names)
     except Exception:
-        return None
+        return {}
+    out: dict[str, Any] = {}
+    for entry in results or []:
+        try:
+            name, df = entry
+        except (TypeError, ValueError):
+            continue
+        if df is None or len(df) == 0:
+            continue
+        out[name] = df
+    return out
+
+
+def _to_polars_or_none(df: Any) -> Any:
+    """Convert a pandas DataFrame to Polars; pass through None."""
     if df is None or len(df) == 0:
         return None
+    import polars as pl
 
+    return pl.from_pandas(df)
+
+
+def _finalise_player_blind(df: Any) -> Any:
+    """Normalise the ``player_blind`` DataFrame columns to what
+    downstream code expects.
+
+    Columns produced: ``round_num``, ``tick``, ``attacker_steamid``,
+    ``flashed_steamid``, ``blind_duration``, ``is_teammate``. ``round_num``
+    and ``is_teammate`` are placeholders here (0 and False); they get
+    filled in by ``enrich_flashes`` once rounds and rosters are built
+    downstream — demoparser2's player_blind event doesn't carry either
+    natively.
+    """
+    if df is None or len(df) == 0:
+        return None
     import polars as pl
 
     pl_df = pl.from_pandas(df)

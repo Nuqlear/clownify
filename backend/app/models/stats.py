@@ -92,6 +92,17 @@ class MatchPlayerStats(Base):
     money_dropped: Mapped[int | None] = mapped_column(Integer, nullable=True)
     saves: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # v2 badge signals
+    seconds_alive: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    weapons_dropped_to_teammates: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    defuse_kits_purchased: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
     # Per-buy-state K/D (kills, deaths) — one pair per state
     kd_pistol_k: Mapped[int | None] = mapped_column(Integer, nullable=True)
     kd_pistol_d: Mapped[int | None] = mapped_column(Integer, nullable=True)

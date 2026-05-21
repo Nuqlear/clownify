@@ -43,10 +43,10 @@ const Head = lazy(() => import("./Head.jsx").then((m) => ({ default: m.Head })))
 const TABS = [
   { to: "scoreboard", icon: "list",      label: "scoreboard" },
   { to: "highlights", icon: "bolt",      label: "highlights" },
-  { to: "map",        icon: "map",       label: "map" },
   { to: "head",       icon: "users",     label: "head-to-head" },
   { to: "kills",      icon: "crosshair", label: "kills" },
   { to: "nades",      weapon: "hegrenade", label: "nades" },
+  { to: "map",        icon: "map",       label: "map" },
   // /rounds route is still wired (Routes block) so deep links resolve, but
   // it's no longer in the tab strip.
 ];

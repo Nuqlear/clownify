@@ -96,6 +96,13 @@ def compute_economy(
             continue
         state = _classify_buy_state(rnum, eq)
         per_player_state[(rnum, sid)] = state
+        if eq is not None and eq > 0:
+            # Roll equipment value into the per-player total. This is the
+            # source for the Investor badge and any future "average buy"
+            # display. Saved equipment still counts as "spent" the round it
+            # was bought — pistol rounds and save rounds both increment.
+            rec = _ensure(stats, sid)
+            rec.equipment_value_spent += eq
 
     if parsed.kills is None:
         return

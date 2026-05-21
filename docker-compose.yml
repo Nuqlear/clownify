@@ -75,6 +75,12 @@ services:
     volumes:
       - ./backend:/app
     command: python -m app.workers.parser_worker
+    # 3 replicas parse demos in parallel. Each worker claims a different
+    # match via `FOR UPDATE SKIP LOCKED`, so they never collide. Re-parses
+    # of the full corpus drop from ~10 min to ~3-4 min. Memory cost ~200MB
+    # per worker; CPU ~1 core per worker (awpy is single-threaded).
+    deploy:
+      replicas: 3
 
   seaweedfs:
     image: chrislusf/seaweedfs:3.69

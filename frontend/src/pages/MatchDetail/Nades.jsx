@@ -361,18 +361,25 @@ export function Nades({ match }) {
                   : side === "CT"
                     ? "var(--info)"
                     : "var(--fg-3)";
-              const yawRad = ((sp.yaw ?? 0) * Math.PI) / 180;
-              const dx = Math.cos(yawRad) * 9;
-              const dy = -Math.sin(yawRad) * 9;
+              // Only draw the sight arm when we have a real yaw — matches
+              // written before the parser captured ``yaw`` store 0, which
+              // would make every dot face east. The dot alone is still
+              // useful for "where was X standing when this nade landed".
+              const hasYaw = Number.isFinite(sp.yaw) && sp.yaw !== 0;
+              const yawRad = hasYaw ? (sp.yaw * Math.PI) / 180 : 0;
+              const dx = hasYaw ? Math.cos(yawRad) * 9 : 0;
+              const dy = hasYaw ? -Math.sin(yawRad) * 9 : 0;
               return (
                 <g key={`pp-${sp.steam_id}`}>
-                  <line
-                    x1={pt[0]} y1={pt[1]}
-                    x2={pt[0] + dx} y2={pt[1] + dy}
-                    stroke={color}
-                    strokeWidth={1.5}
-                    opacity={0.8}
-                  />
+                  {hasYaw && (
+                    <line
+                      x1={pt[0]} y1={pt[1]}
+                      x2={pt[0] + dx} y2={pt[1] + dy}
+                      stroke={color}
+                      strokeWidth={1.5}
+                      opacity={0.8}
+                    />
+                  )}
                   <circle
                     cx={pt[0]} cy={pt[1]} r={isThrower ? 5 : 4}
                     fill={color}

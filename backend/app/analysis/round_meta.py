@@ -24,6 +24,13 @@ class RoundMeta:
     win_type: str | None = None  # bomb | time | elim | defuse
     winner_side: str | None = None  # "T" | "CT"
     duration_seconds: float | None = None
+    # awpy ``rounds_df`` row bounds. Captured so highlight emitters that
+    # span an entire round (pistol MVP, ninja defuse fallback) can write a
+    # correct tick window into ``highlight_candidates``. ``start_tick``
+    # corresponds to freeze-end (round live tick), not the freeze-time
+    # start; ``end_tick`` to round-end / win condition.
+    start_tick: int | None = None
+    end_tick: int | None = None
 
     opening_kill_steam_id: int | None = None
     opening_death_steam_id: int | None = None
@@ -32,8 +39,10 @@ class RoundMeta:
 
     bomb_plant_tick: int | None = None
     bomb_plant_position: dict[str, float] | None = None
+    bomb_plant_steam_id: int | None = None  # planter SteamID (C4 courier badge)
     defuse_tick: int | None = None
     defuse_time_remaining_seconds: float | None = None
+    bomb_defuse_steam_id: int | None = None  # defuser SteamID (The Defuser badge)
 
     damage_t: int = 0
     damage_ct: int = 0
@@ -130,6 +139,10 @@ def _annotate_duration(meta: RoundMeta, row: dict[str, Any]) -> None:
     start = row.get("start_tick") or row.get("freeze_end")
     end = row.get("end_tick") or row.get("end")
     tickrate = row.get("tickrate") or 64
+    if isinstance(start, (int, float)):
+        meta.start_tick = int(start)
+    if isinstance(end, (int, float)):
+        meta.end_tick = int(end)
     if isinstance(start, (int, float)) and isinstance(end, (int, float)) and tickrate:
         meta.duration_seconds = float(end - start) / float(tickrate)
 
@@ -255,6 +268,9 @@ def _annotate_bomb_events(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         if meta is None:
             continue
         meta.bomb_plant_tick = _to_int(event_row.get("tick"))
+        meta.bomb_plant_steam_id = _to_int(
+            event_row.get("user_steamid") or event_row.get("steamid") or event_row.get("player_steamid")
+        )
         x = event_row.get("X") or event_row.get("x")
         y = event_row.get("Y") or event_row.get("y")
         z = event_row.get("Z") or event_row.get("z")
@@ -266,6 +282,9 @@ def _annotate_bomb_events(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         if meta is None:
             continue
         meta.defuse_tick = _to_int(event_row.get("tick"))
+        meta.bomb_defuse_steam_id = _to_int(
+            event_row.get("user_steamid") or event_row.get("steamid") or event_row.get("player_steamid")
+        )
 
 
 def _iter_round_groups(df: Any) -> Any:

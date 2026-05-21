@@ -7,7 +7,7 @@ dominant query: "give me everyone's position at tick X in this match."
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Float, ForeignKey, Index, Integer
+from sqlalchemy import BigInteger, Boolean, Float, ForeignKey, Index, Integer
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -27,6 +27,10 @@ class TickSnapshot(Base):
     z: Mapped[float] = mapped_column(Float, nullable=False)
     yaw: Mapped[float] = mapped_column(Float, nullable=False)
     pitch: Mapped[float] = mapped_column(Float, nullable=False)
+    # Defaults to True for back-compat with rows written before the parser
+    # started extracting ``is_alive``. Once a match is re-parsed the column
+    # carries the real per-tick alive flag.
+    is_alive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 Index("ix_tick_snapshots_match_tick", TickSnapshot.match_id, TickSnapshot.tick)
