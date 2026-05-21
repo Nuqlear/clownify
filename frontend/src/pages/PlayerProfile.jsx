@@ -69,13 +69,6 @@ export function PlayerProfile() {
 
       <SideSplitStrip split={p.side_split} />
 
-      <MapBreakdownCard rows={p.map_breakdown} />
-
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, alignItems: "start" }}>
-        <PersonalBestsCard bests={p.personal_bests} />
-        <HighlightTallyCard tally={p.highlight_tally} />
-      </div>
-
       <EntryTradeClutchRow data={p.entry_trade_clutch} />
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, alignItems: "start" }}>
@@ -83,13 +76,21 @@ export function PlayerProfile() {
         <HitGroupsCard rows={p.hit_groups} />
       </div>
 
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, alignItems: "start" }}>
+        <PersonalBestsCard bests={p.personal_bests} />
+        <HighlightTallyCard tally={p.highlight_tally} />
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, alignItems: "start" }}>
+        <TopHighlightsCard rows={p.top_highlights} title="top highlights" />
+        <TopHighlightsCard rows={p.top_lowlights} title="top lowlights" />
+      </div>
+
+      <MapBreakdownCard rows={p.map_breakdown} />
+
       <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16, alignItems: "start" }}>
         <RecentMatchesCard rows={p.recent_matches} />
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <SynergyCard rows={p.synergy} />
-          <TopHighlightsCard rows={p.top_highlights} title="top highlights" />
-          <TopHighlightsCard rows={p.top_lowlights} title="top lowlights" />
-        </div>
+        <SynergyCard rows={p.synergy} />
       </div>
     </div>
   );
@@ -1068,20 +1069,18 @@ function TradeCard({ data }) {
   );
 }
 
-// Every bucket counts the SAME event — "I became my team's sole survivor
-// against N enemies still alive" — bucketed by N. 1v1 is almost always 0
-// because rounds essentially never reach the exact moment where both
-// teams are simultaneously at 1 alive: by the time your last teammate
-// dies, the enemy usually has more than 1 left. We tag the FIRST 1vN
-// entry per round, so a 1v3 you grind down to 1v1 and win still counts
-// as a 1v3 (matches HLTV's convention).
+// Each bucket counts rounds where you became your team's sole survivor with
+// N enemies still alive — bucketed by N. We tag the FIRST 1vN entry per
+// round (HLTV convention), so a 1v3 you grind down to 1v1 and win still
+// counts as a 1v3. The 1v1 bucket would only fire if a round reached
+// exactly 1v1 as the FIRST 1vN state, which essentially never happens —
+// so we hide it from the display.
 const CLUTCH_HEADER_TOOLTIP =
   "Each bucket counts rounds where you became your team's sole survivor against that many enemies. " +
-  "1v1 is rare because rounds seldom reach a 1v1 entry state — usually you become sole survivor with multiple enemies left. " +
   "Buckets reflect the FIRST 1vN entry per round (HLTV convention).";
 
 function ClutchGridCard({ rows }) {
-  const displayRows = rows ?? [];
+  const displayRows = (rows ?? []).filter((r) => r.bucket !== "1v1");
   if (displayRows.length === 0) {
     return (
       <Card padded={false}>
