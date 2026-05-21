@@ -4,7 +4,7 @@
 // All numbers come from match.duels which the backend pre-aggregates per
 // (attacker, victim). No extra fetches.
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Card } from "../../components/ui/Card.jsx";
 import { Icon } from "../../components/ui/Icon.jsx";
 import { SideIcon } from "../../components/ui/SideIcon.jsx";
@@ -12,6 +12,7 @@ import { TagIcon, WeaponIcon } from "../../components/ui/WeaponIcon.jsx";
 import { SinglePlayerPicker } from "../../components/SinglePlayerPicker.jsx";
 import { displayName } from "../../lib/format.js";
 import { weaponMeta } from "../../lib/weapons.js";
+import { useQueryState } from "../../lib/useQueryState.js";
 
 const CATEGORY_ORDER = [
   { key: "sniper",     label: "snipers",    sample: "awp" },
@@ -43,8 +44,18 @@ export function Head({ match }) {
     return { a: friend.steam_id, b };
   }, [players, match.duels]);
 
-  const [a, setA] = useState(defaults.a);
-  const [b, setB] = useState(defaults.b);
+  // URL-backed picks. Defaults are data-dependent (computed from the match
+  // payload) so we don't strip them from the URL — once the user picks, the
+  // choice is always explicit in the URL. If the URL value is missing OR
+  // points at a player not in this match (stale share link from a different
+  // match), fall back to the computed default.
+  const [aRaw, setAParam] = useQueryState("h_a", null);
+  const [bRaw, setBParam] = useQueryState("h_b", null);
+  const validIds = useMemo(() => new Set(players.map((p) => p.steam_id)), [players]);
+  const a = aRaw && validIds.has(aRaw) ? aRaw : defaults.a;
+  const b = bRaw && validIds.has(bRaw) ? bRaw : defaults.b;
+  const setA = setAParam;
+  const setB = setBParam;
 
   const playerA = players.find((p) => p.steam_id === a);
   const playerB = players.find((p) => p.steam_id === b);

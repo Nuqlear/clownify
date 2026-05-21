@@ -8,12 +8,26 @@
 // World-to-pixel calibration comes from /maps/map-data.json (shipped by
 // `make maps` alongside the radar PNGs).
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Card } from "../../components/ui/Card.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
 import { RadarZoomControls } from "../../components/RadarZoomControls.jsx";
 import { useMapData, buildProjection } from "../../lib/mapProjection.js";
 import { useRadarZoom } from "../../lib/useRadarZoom.js";
+import { codecs, useQueryState } from "../../lib/useQueryState.js";
+
+// Custom codec for the layer-toggle CSV: an empty selection (every layer
+// disabled) needs to survive the URL round-trip, so we serialize it as the
+// sentinel "none" instead of dropping the param.
+const layersCodec = {
+  parse: (raw) => (raw === "none" ? [] : raw.split(",").map((s) => s.trim()).filter(Boolean)),
+  serialize: (v) => (v.length === 0 ? "none" : v.join(",")),
+  equal: (a, b) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+    return true;
+  },
+};
 
 // Layer toggles. The "heatmap" layer is positional density of all kills.
 const LAYERS = [
@@ -26,20 +40,32 @@ const LAYERS = [
   { key: "heatmap",   label: "Position heatmap" },
 ];
 
+const DEFAULT_LAYERS = ["kills", "smokes", "molotovs", "plants"];
+
 const CANVAS = 720;
 
 export function MapTab({ match }) {
-  const [enabled, setEnabled] = useState({
-    kills: true,
-    smokes: true,
-    molotovs: true,
-    flashes: false,
-    he: false,
-    plants: true,
-    heatmap: false,
-  });
+  // Persist layer toggles as a CSV of the currently-enabled layer keys. The
+  // diff against DEFAULT_LAYERS is what shows up in the URL, so default
+  // selections stay invisible.
+  const [activeLayers, setActiveLayers] = useQueryState(
+    "m_layers",
+    DEFAULT_LAYERS,
+    layersCodec,
+  );
+  const enabled = useMemo(() => {
+    const set = new Set(activeLayers);
+    return Object.fromEntries(LAYERS.map((l) => [l.key, set.has(l.key)]));
+  }, [activeLayers]);
+  const setEnabled = (next) => {
+    setActiveLayers(LAYERS.filter((l) => next[l.key]).map((l) => l.key));
+  };
 
-  const [selectedRounds, setSelectedRounds] = useState([]);
+  const [selectedRounds, setSelectedRounds] = useQueryState(
+    "m_rounds",
+    [],
+    codecs.csvNumbers,
+  );
   const radar = useRadarZoom({ canvas: CANVAS });
   const { zoom } = radar;
 

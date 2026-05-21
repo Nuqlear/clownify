@@ -5,10 +5,21 @@
 // arrow. Columns declare a `valueOf(row, ctx)` that returns a sortable
 // scalar (number or string). Columns with `sortable: false` render as
 // plain headers (e.g. action columns).
+//
+// Pass `paramKey` to back the sort state with a URL query param so it
+// survives refresh and link sharing. The param shape is `key:dir`
+// (e.g. `?k_sort=round_number:asc`); the default state is omitted from
+// the URL. Without `paramKey`, behavior is unchanged (local state).
 
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 export function useSort(initial = { key: null, direction: "asc" }) {
+  const { paramKey, ...defaults } = initial;
+  return paramKey ? useUrlSort(paramKey, defaults) : useLocalSort(defaults);
+}
+
+function useLocalSort(initial) {
   const [key, setKey] = useState(initial.key);
   const [direction, setDirection] = useState(initial.direction);
 
@@ -21,6 +32,48 @@ export function useSort(initial = { key: null, direction: "asc" }) {
     }
   };
 
+  return buildResult({ key, direction, setSort });
+}
+
+function useUrlSort(paramKey, initial) {
+  const [search, setSearch] = useSearchParams();
+  const raw = search.get(paramKey);
+  const parsed = parseSortParam(raw);
+  const key = parsed?.key ?? initial.key;
+  const direction = parsed?.direction ?? initial.direction;
+
+  const setSort = (nextKey) => {
+    let next;
+    if (nextKey === key) {
+      next = { key, direction: direction === "asc" ? "desc" : "asc" };
+    } else {
+      next = { key: nextKey, direction: "asc" };
+    }
+    setSearch(
+      (prev) => {
+        const sp = new URLSearchParams(prev);
+        if (next.key === initial.key && next.direction === initial.direction) {
+          sp.delete(paramKey);
+        } else {
+          sp.set(paramKey, `${next.key}:${next.direction}`);
+        }
+        return sp;
+      },
+      { replace: true },
+    );
+  };
+
+  return buildResult({ key, direction, setSort });
+}
+
+function parseSortParam(raw) {
+  if (!raw) return null;
+  const [key, direction] = raw.split(":");
+  if (!key) return null;
+  return { key, direction: direction === "asc" ? "asc" : "desc" };
+}
+
+function buildResult({ key, direction, setSort }) {
   const apply = (rows, columns, ctx = {}) => {
     if (!key) return rows;
     const col = columns.find((c) => c.key === key);

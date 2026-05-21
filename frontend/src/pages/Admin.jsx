@@ -24,6 +24,7 @@ import { Chip } from "../components/ui/Chip.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { ErrorBox, Loading } from "../components/Loading.jsx";
 import { fmtDateTime, fmtRelativeTime, displayName } from "../lib/format.js";
+import { codecs, useQueryState } from "../lib/useQueryState.js";
 
 export function Admin() {
   return (
@@ -70,23 +71,32 @@ export function Admin() {
 const PLAYERS_PAGE_SIZE = 10;
 
 function PlayersPanel() {
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-  const [friendFilter, setFriendFilter] = useState(""); // "" | "true" | "false"
-  const [page, setPage] = useState(0);
+  const [debouncedQ, setDebouncedQ] = useQueryState("ap_q", "");
+  const [friendFilter, setFriendFilter] = useQueryState("ap_friend", ""); // "" | "true" | "false"
+  const [page, setPage] = useQueryState("ap_page", 0, codecs.number);
+  // Local raw input. Seeded from the URL so a shared link with ?ap_q=… both
+  // shows the value in the box AND drives the debounced fetch.
+  const [searchInput, setSearchInput] = useState(debouncedQ);
 
   // Debounce search input so we don't hammer the backend with every keystroke.
+  // Only flips the URL once the user stops typing.
   useEffect(() => {
     const t = setTimeout(() => {
-      setDebouncedQ(searchInput);
-      setPage(0);
+      if (searchInput !== debouncedQ) {
+        setDebouncedQ(searchInput);
+        setPage(0);
+      }
     }, 250);
     return () => clearTimeout(t);
+    // setDebouncedQ / setPage are stable callbacks; debouncedQ is read so
+    // we avoid re-debouncing when the URL already matches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
   // Reset paging when the friend filter changes so we don't land past the end.
   useEffect(() => {
     setPage(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [friendFilter]);
 
   const players = useAdminPlayers({
@@ -601,24 +611,32 @@ function PerFriendPollPanel() {
 const PAGE_SIZE = 10;
 
 function MatchesPanel() {
-  const [downloadFilter, setDownloadFilter] = useState("");
-  const [analysisFilter, setAnalysisFilter] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-  const [page, setPage] = useState(0);
+  const [downloadFilter, setDownloadFilter] = useQueryState("am_dl", "");
+  const [analysisFilter, setAnalysisFilter] = useQueryState("am_an", "");
+  const [debouncedQ, setDebouncedQ] = useQueryState("am_q", "");
+  const [page, setPage] = useQueryState("am_page", 0, codecs.number);
+  // Local raw input. Seeded from the URL so a shared link both populates the
+  // box AND drives the debounced fetch.
+  const [searchInput, setSearchInput] = useState(debouncedQ);
 
   // Debounce search input so we don't hammer the backend with every keystroke.
+  // Only flips the URL once the user stops typing.
   useEffect(() => {
     const t = setTimeout(() => {
-      setDebouncedQ(searchInput.trim());
-      setPage(0);
+      const next = searchInput.trim();
+      if (next !== debouncedQ) {
+        setDebouncedQ(next);
+        setPage(0);
+      }
     }, 250);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
   // Reset paging when filters change so we don't land past the end.
   useEffect(() => {
     setPage(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [downloadFilter, analysisFilter]);
 
   const matches = useAdminMatches({

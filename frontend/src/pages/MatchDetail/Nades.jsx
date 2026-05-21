@@ -20,6 +20,7 @@ import { buildRoundClocks, tickToClock } from "../../lib/weapons.js";
 import { Fragment } from "react";
 import { aliasTag, displayName } from "../../lib/format.js";
 import { playerSideAt, sideSwitchRounds } from "../../lib/teams.js";
+import { codecs, useQueryState } from "../../lib/useQueryState.js";
 import { HalftimeRow } from "./Kills.jsx";
 import { SortHeader, useSort } from "./_sort.jsx";
 
@@ -86,16 +87,16 @@ export function Nades({ match }) {
 
   const [pinned, setPinned] = useState(() => new Set());
   const [hover, setHover] = useState(null);
-  const [filterType, setFilterType] = useState(new Set());
-  const [filterThrowers, setFilterThrowers] = useState([]);
-  const [filterRounds, setFilterRounds] = useState([]);
+  const [filterType, setFilterType] = useQueryState("n_types", new Set(), codecs.csvSet);
+  const [filterThrowers, setFilterThrowers] = useQueryState("n_throwers", [], codecs.csv);
+  const [filterRounds, setFilterRounds] = useQueryState("n_rounds", [], codecs.csvNumbers);
   const radar = useRadarZoom({ canvas: CANVAS });
   // Inverse-zoom factor so UI markers (dots, text, stroke widths) stay
   // visually constant while smoke/molotov radii continue to scale with the
   // map (they represent real-world coverage).
   const inv = 1 / Math.max(1, radar.zoom * 0.6);
 
-  const sort = useSort({ key: "round_number", direction: "asc" });
+  const sort = useSort({ key: "round_number", direction: "asc", paramKey: "n_sort" });
 
   // Derive type filter options from grenades actually present in the match —
   // CS2 has CMolotovProjectile (→ "molotov") and CIncendiaryGrenade (which
@@ -565,7 +566,7 @@ function avg(num, denom) {
 function UtilitySummary({ players, availableTypes, filterThrowers }) {
   // Default sort: by `player` valueOf which groups friends first, then by
   // side, then by name (squad always pinned at top).
-  const sort = useSort({ key: "player", direction: "asc" });
+  const sort = useSort({ key: "player", direction: "asc", paramKey: "util_sort" });
 
   const rows = useMemo(() => {
     let r = (players ?? []).filter((p) => {

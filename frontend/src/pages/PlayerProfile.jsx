@@ -3,8 +3,8 @@
 // highlight tally + entry/trade/clutch block + top weapons + hit groups +
 // recent matches + synergy + top highlights / lowlights.
 
-import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useMemo } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { usePlayerProfile } from "../api/queries.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
@@ -23,10 +23,7 @@ import { SortHeader, useSort } from "./MatchDetail/_sort.jsx";
 
 export function PlayerProfile() {
   const { steamId } = useParams();
-  const [range, setRange] = useState(() => ({
-    since: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
-    until: null,
-  }));
+  const [range, setRange] = useUrlDateRange();
   const q = usePlayerProfile(steamId, range);
 
   if (q.isLoading) return <Loading label="loading profile…" />;
@@ -94,6 +91,49 @@ export function PlayerProfile() {
       </div>
     </div>
   );
+}
+
+// URL-backed date range for the player profile page.
+//
+// Encoding:
+//   • bare URL (no since/until/range) → 30-day default
+//   • ?range=all                      → explicit "all time" (both null)
+//   • ?since=ISO[&until=ISO]          → custom or preset window with literal
+//                                        ISO bounds (the recipient sees the
+//                                        same window the sharer was viewing)
+//
+// The `range=all` sentinel exists because dropping all params would re-trigger
+// the 30-day default on refresh, making "all time" un-persistable otherwise.
+function useUrlDateRange() {
+  const [search, setSearch] = useSearchParams();
+  const explicit = search.get("range") === "all";
+  const since = search.get("since");
+  const until = search.get("until");
+
+  let range;
+  if (explicit) {
+    range = { since: null, until: null };
+  } else if (since || until) {
+    range = { since: since || null, until: until || null };
+  } else {
+    range = { since: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(), until: null };
+  }
+
+  const setRange = ({ since: nextSince, until: nextUntil }) => {
+    const sp = new URLSearchParams(search);
+    sp.delete("range");
+    sp.delete("since");
+    sp.delete("until");
+    if (!nextSince && !nextUntil) {
+      sp.set("range", "all");
+    } else {
+      if (nextSince) sp.set("since", nextSince);
+      if (nextUntil) sp.set("until", nextUntil);
+    }
+    setSearch(sp, { replace: true });
+  };
+
+  return [range, setRange];
 }
 
 // Title-case fallback for when the badge registry hasn't loaded yet (or
@@ -362,7 +402,7 @@ const MAP_BREAKDOWN_COLUMNS = [
 ];
 
 function MapBreakdownCard({ rows }) {
-  const sort = useSort({ key: "matches_played", direction: "desc" });
+  const sort = useSort({ key: "matches_played", direction: "desc", paramKey: "map_sort" });
   const sorted = useMemo(
     () => sort.apply(rows ?? [], MAP_BREAKDOWN_COLUMNS),
     [rows, sort.key, sort.direction],

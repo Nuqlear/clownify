@@ -5,7 +5,7 @@
 // Steam deep links are disabled post-S3 migration, so the secondary CS2
 // button only appears when the backend opts back in to deep linking.
 
-import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card } from "../../components/ui/Card.jsx";
 import { Avatar } from "../../components/ui/Avatar.jsx";
@@ -18,6 +18,7 @@ import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
 import { PolarityFilter } from "../../components/PolarityFilter.jsx";
 import { displayName } from "../../lib/format.js";
+import { codecs, useQueryState } from "../../lib/useQueryState.js";
 import { SortHeader, useSort } from "./_sort.jsx";
 
 const MatchReplay = lazy(() =>
@@ -34,9 +35,9 @@ const COLUMNS = [
 ];
 
 export function Highlights({ match }) {
-  const [filterPlayers, setFilterPlayers] = useState([]);
-  const [filterRounds, setFilterRounds] = useState([]);
-  const [filterPolarity, setFilterPolarity] = useState("all");
+  const [filterPlayers, setFilterPlayers] = useQueryState("hl_players", [], codecs.csv);
+  const [filterRounds, setFilterRounds] = useQueryState("hl_rounds", [], codecs.csvNumbers);
+  const [filterPolarity, setFilterPolarity] = useQueryState("hl_pol", "all");
   const [search, setSearch] = useSearchParams();
   const expandedId = search.get("highlight");
   const setExpanded = (idOrNull) => {
@@ -53,7 +54,7 @@ export function Highlights({ match }) {
   }, [expandedId]);
   const types = useHighlightTypeLookup();
 
-  const sort = useSort({ key: "significance", direction: "desc" });
+  const sort = useSort({ key: "significance", direction: "desc", paramKey: "hl_sort" });
 
   const players = useMemo(
     () => Object.fromEntries(match.players.map((p) => [p.steam_id, p])),

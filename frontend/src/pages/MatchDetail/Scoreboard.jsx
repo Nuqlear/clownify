@@ -7,13 +7,14 @@
 // signal density: core perf → duels → util. Every column is sortable + has
 // a hover tooltip explaining the abbreviation.
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
 import { Card } from "../../components/ui/Card.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
 import { fmtNumber } from "../../lib/format.js";
 import { computeTeamScores } from "../../lib/teams.js";
+import { codecs, useQueryState } from "../../lib/useQueryState.js";
 import { SortHeader, useSort } from "./_sort.jsx";
 
 // One source of truth for both the header (label + tooltip) and the cell
@@ -113,7 +114,7 @@ function clutchSummary(p) {
 }
 
 export function Scoreboard({ match }) {
-  const [filterPlayers, setFilterPlayers] = useState([]);
+  const [filterPlayers, setFilterPlayers] = useQueryState("sb_players", [], codecs.csv);
 
   const allPlayers = match.players ?? [];
 
@@ -156,6 +157,7 @@ export function Scoreboard({ match }) {
       key: "T", label: "team 1", startedAs: "T",
       accent: "var(--orange-400)",
       score: teams.teamT.score, players: tPlayers, isYours: friendOnT,
+      sortParamKey: "t_sort",
     });
   }
   if (ctPlayers.length > 0) {
@@ -163,6 +165,7 @@ export function Scoreboard({ match }) {
       key: "CT", label: "team 2", startedAs: "CT",
       accent: "var(--info)",
       score: teams.teamCt.score, players: ctPlayers, isYours: friendOnCT && !friendOnT,
+      sortParamKey: "ct_sort",
     });
   }
   // Squad team first.
@@ -204,6 +207,7 @@ export function Scoreboard({ match }) {
           score={t.score}
           players={t.players}
           isYours={t.isYours}
+          sortParamKey={t.sortParamKey}
         />
       ))}
       {unassigned.length > 0 && (
@@ -224,8 +228,8 @@ export function Scoreboard({ match }) {
   );
 }
 
-function TeamCard({ label, startedAs, accent, score, players, note, isYours }) {
-  const sort = useSort({ key: "rating", direction: "desc" });
+function TeamCard({ label, startedAs, accent, score, players, note, isYours, sortParamKey }) {
+  const sort = useSort({ key: "rating", direction: "desc", paramKey: sortParamKey });
   const sortedPlayers = useMemo(() => sort.apply(players, COLUMNS), [players, sort.key, sort.direction]);
 
   return (

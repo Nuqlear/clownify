@@ -1,7 +1,7 @@
 // Kills tab — every kill in the match. Header click sorts; click again
 // flips direction. Filter by weapon category + headshots-only.
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
@@ -13,6 +13,7 @@ import {
 } from "../../lib/weapons.js";
 import { displayName } from "../../lib/format.js";
 import { playerSideAt, sideSwitchRounds } from "../../lib/teams.js";
+import { codecs, useQueryState } from "../../lib/useQueryState.js";
 import { SortHeader, useSort } from "./_sort.jsx";
 import { Fragment } from "react";
 
@@ -33,17 +34,17 @@ function playerLabel(p) {
 }
 
 export function Kills({ match }) {
-  const [filterCategory, setFilterCategory] = useState("");
-  const [filterHsOnly, setFilterHsOnly] = useState(false);
-  const [filterPlayers, setFilterPlayers] = useState([]);
-  const [filterRounds, setFilterRounds] = useState([]);
+  const [filterCategory, setFilterCategory] = useQueryState("k_cat", "");
+  const [filterHsOnly, setFilterHsOnly] = useQueryState("k_hs", false, codecs.bool);
+  const [filterPlayers, setFilterPlayers] = useQueryState("k_players", [], codecs.csv);
+  const [filterRounds, setFilterRounds] = useQueryState("k_rounds", [], codecs.csvNumbers);
 
   const players = useMemo(
     () => Object.fromEntries(match.players.map((p) => [p.steam_id, p])),
     [match.players],
   );
   const clocks = useMemo(() => buildRoundClocks(match), [match]);
-  const sort = useSort({ key: "round_number", direction: "asc" });
+  const sort = useSort({ key: "round_number", direction: "asc", paramKey: "k_sort" });
 
   // Player picker options: every player who appears as either killer or
   // victim. Friends first, then by display name — same convention used by
