@@ -398,8 +398,6 @@ function crumbsForPath(pathname) {
       return ["me"];
     case "onboarding":
       return ["onboarding"];
-    case "login":
-      return ["login"];
     default:
       return [parts.join(" / ")];
   }

@@ -51,12 +51,6 @@
   box-sizing: border-box;
 }
 
-.app-login {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
 /* ─────────────────────────────────────────────────────────
  * Transitional legacy classes
  * Used by Admin, Onboarding, DateRangePicker, Loading, etc. until they

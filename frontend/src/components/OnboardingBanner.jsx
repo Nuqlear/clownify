@@ -3,7 +3,7 @@
 // has no obvious next step — the feed is empty because nothing's polling for
 // them yet.
 //
-// Hidden on /onboarding itself (the CTA target) and /login (no shell).
+// Hidden on /onboarding itself (the CTA target).
 
 import { Link, useLocation } from "react-router-dom";
 import { Icon } from "./ui/Icon.jsx";
@@ -16,9 +16,7 @@ export function OnboardingBanner() {
   if (!u) return null;
   if (!u.is_friend) return null;
   if (u.is_onboarded) return null;
-  if (location.pathname.startsWith("/onboarding") || location.pathname.startsWith("/login")) {
-    return null;
-  }
+  if (location.pathname.startsWith("/onboarding")) return null;
 
   return (
     <Link

@@ -48,15 +48,16 @@ async def steam_callback(request: Request, db: AsyncSession = Depends(get_sessio
     steam_id = await verify_callback(query)
     if steam_id is None:
         params = urlencode({"error": "openid_invalid"})
-        return RedirectResponse(f"{settings.app_base_url}/login?{params}", status_code=303)
+        return RedirectResponse(f"{settings.app_base_url}/?{params}", status_code=303)
 
     is_admin = is_admin_steam_id(steam_id)
     player = await ensure_player(db, steam_id, is_friend=True if is_admin else None)
 
     if not player.is_friend:
-        # Not on the allow-list (and not admin) — show the "ask admin" page.
+        # Not on the allow-list (and not admin) — surface the error + SteamID on
+        # the feed via AuthErrorBanner so the user can ask the admin to add it.
         params = urlencode({"error": "not_allowed", "steam_id": str(steam_id)})
-        return RedirectResponse(f"{settings.app_base_url}/login?{params}", status_code=303)
+        return RedirectResponse(f"{settings.app_base_url}/?{params}", status_code=303)
 
     # Issue a session.
     user_agent = request.headers.get("user-agent")

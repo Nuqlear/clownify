@@ -1,15 +1,16 @@
-// Router shell. The clownify chrome (sidebar + topbar) wraps every authed and
-// public route; `/login` renders bare (no shell) because it's the no-context
-// landing for anonymous users redirected from a protected route.
+// Router shell. The clownify chrome (sidebar + topbar) wraps every route.
+// There is no dedicated /login page — the Topbar's "sign in" button kicks
+// off the Steam OpenID flow directly, and the backend redirects auth errors
+// back to `/?error=...` where AuthErrorBanner surfaces them.
 
 import { Routes, Route, Outlet } from "react-router-dom";
 
 import { Sidebar } from "./components/Sidebar.jsx";
 import { Topbar } from "./components/Topbar.jsx";
 import { OnboardingBanner } from "./components/OnboardingBanner.jsx";
+import { AuthErrorBanner } from "./components/AuthErrorBanner.jsx";
 import { ProtectedRoute } from "./components/ProtectedRoute.jsx";
 
-import { Login } from "./pages/Login.jsx";
 import { Onboarding } from "./pages/Onboarding.jsx";
 import { Me } from "./pages/Me.jsx";
 import { Feed } from "./pages/Feed.jsx";
@@ -22,9 +23,6 @@ import { NotFound } from "./pages/NotFound.jsx";
 export default function App() {
   return (
     <Routes>
-      <Route path="/login" element={<LoginShell />}>
-        <Route index element={<Login />} />
-      </Route>
       <Route element={<AppShell />}>
         <Route path="/" element={<Feed />} />
         <Route path="/match/:matchId/*" element={<MatchDetail />} />
@@ -45,19 +43,12 @@ function AppShell() {
       <Sidebar />
       <div className="app-body">
         <Topbar />
+        <AuthErrorBanner />
         <OnboardingBanner />
         <main className="main">
           <Outlet />
         </main>
       </div>
-    </div>
-  );
-}
-
-function LoginShell() {
-  return (
-    <div className="app-login">
-      <Outlet />
     </div>
   );
 }
