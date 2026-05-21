@@ -47,12 +47,14 @@ async def list_players(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
     q: str | None = None,
+    is_friend: bool | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> AdminPlayerPage:
     """Paginated list of every player ever seen, with an optional substring search.
 
     ``q`` matches case-insensitively against display_name, alias, or steam_id.
+    ``is_friend`` filters to friends-only or guests-only when set.
     """
     last_match_subq = (
         select(func.max(Match.played_at))
@@ -78,6 +80,8 @@ async def list_players(
             | (Player.alias.ilike(pattern))
             | (func.cast(Player.steam_id, sa.String).ilike(pattern))
         )
+    if is_friend is not None:
+        base = base.where(Player.is_friend.is_(is_friend))
 
     # Count uses the SAME filter set; clone before pagination + ordering.
     total = await db.scalar(select(func.count()).select_from(base.subquery()))
@@ -273,15 +277,22 @@ async def list_matches(
     db: AsyncSession = Depends(get_session),
     download_status: str | None = None,
     analysis_status: str | None = None,
+    q: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, object]:
-    """Paginated match list for the admin dashboard."""
+    """Paginated match list for the admin dashboard.
+
+    ``q`` substring-matches against the steam_match_id (cast to text).
+    """
     base = select(Match)
     if download_status:
         base = base.where(Match.download_status == download_status)
     if analysis_status:
         base = base.where(Match.analysis_status == analysis_status)
+    if q:
+        pattern = f"%{q.strip()}%"
+        base = base.where(func.cast(Match.steam_match_id, sa.String).ilike(pattern))
 
     total = await db.scalar(
         select(func.count()).select_from(base.subquery())
@@ -353,9 +364,11 @@ async def trigger_parse(
 
     - ``download_status='complete'`` → flip ``analysis_status='pending'``;
       parser-worker picks it up.
-    - ``download_status in {'cancelled', 'failed'}`` → flip
-      ``download_status='queued'``; parser-worker re-resolves the demo URL
-      via gc-bridge, downloads, then parses.
+    - ``download_status in {'skipped', 'cancelled', 'failed'}`` → flip
+      ``download_status='queued'``. parser-worker re-resolves the demo URL
+      via gc-bridge, downloads, then parses. ``'skipped'`` covers the
+      onboarding-discovered backfill case; ``'cancelled'`` is rejected-
+      by-Premier-filter; ``'failed'`` is a real error retry.
     - any other state is a no-op with 400.
     """
     match = await db.get(Match, match_id)
@@ -368,7 +381,7 @@ async def trigger_parse(
         await db.commit()
         return {"status": "queued_for_parse", "match_id": str(match_id)}
 
-    if match.download_status in ("cancelled", "failed"):
+    if match.download_status in ("skipped", "cancelled", "failed"):
         if not match.share_code:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -423,15 +436,21 @@ async def trigger_ingest_now(
     return {"status": "woken"}
 
 
-@router.post("/reparse-all", status_code=status.HTTP_202_ACCEPTED)
-async def reparse_all_matches(
+@router.post("/reparse-completed", status_code=status.HTTP_202_ACCEPTED)
+async def reparse_completed_matches(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
-    """Queue EVERY downloaded match for re-parse.
+    """Re-parse every match whose demo is still on S3.
 
-    Useful after a stats-formula change: bulk-flip the queue, the
-    parser-worker drains it at its own pace.
+    Flips ``analysis_status`` to ``'pending'`` for every row in
+    ``download_status='complete'``. Useful after a stats-formula change:
+    the demos are already on disk so the parser-worker just re-runs
+    awpy + persistence over them at its own pace.
+
+    Doesn't touch ``skipped`` / ``cancelled`` / ``failed`` rows — their
+    demos aren't on S3, so they'd need to be re-downloaded first. See
+    ``/reparse-all`` for the bulk re-download-and-re-parse variant.
     """
     stmt = (
         update(Match)
@@ -440,24 +459,51 @@ async def reparse_all_matches(
     )
     result = await db.execute(stmt)
     await db.commit()
-    return {"status": "queued", "matches_queued": result.rowcount}
+    return {"status": "queued", "matches_queued": result.rowcount or 0}
 
 
-@router.post("/reparse/cancel", status_code=status.HTTP_202_ACCEPTED)
-async def cancel_pending_reparses(
+@router.post("/reparse-all", status_code=status.HTTP_202_ACCEPTED)
+async def reparse_all_matches(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, object]:
-    """Cancel all currently-queued reparse jobs.
+    """Re-process EVERY match in any terminal state.
 
-    Matches in ``analysis_status='pending'`` are moved to
-    ``analysis_status='cancelled'`` so the parser-worker stops claiming
-    them. Matches already in ``'running'`` finish on their own — the
-    parser doesn't support graceful mid-parse cancellation (awpy is sync).
+    Two flips happen in one transaction:
+
+      * ``download='complete'`` rows: flip ``analysis_status='pending'``
+        (no re-download needed; demo's on S3).
+      * ``download in {'skipped', 'cancelled', 'failed'}`` rows with a
+        share_code: flip ``download_status='queued'`` so parser-worker
+        re-resolves the demo URL via gc-bridge, downloads, then parses.
+
+    In-flight rows (``download='downloading'`` or ``analysis='running'``)
+    are left alone — they're being processed; flipping mid-flight would
+    race with the worker. Run this again after they settle if needed.
     """
-    stmt = (
-        update(Match).where(Match.analysis_status == "pending").values(analysis_status="cancelled")
+    reparse_stmt = (
+        update(Match)
+        .where(Match.download_status == "complete")
+        .values(analysis_status="pending", error_message=None)
     )
-    result = await db.execute(stmt)
+    redownload_stmt = (
+        update(Match)
+        .where(
+            Match.download_status.in_(("skipped", "cancelled", "failed")),
+            Match.share_code.is_not(None),
+        )
+        .values(
+            download_status="queued",
+            download_started_at=None,
+            analysis_status="pending",
+            error_message=None,
+        )
+    )
+    reparsed = await db.execute(reparse_stmt)
+    redownloaded = await db.execute(redownload_stmt)
     await db.commit()
-    return {"status": "ok", "cancelled": result.rowcount}
+    return {
+        "status": "queued",
+        "reparsed": reparsed.rowcount or 0,
+        "redownloaded": redownloaded.rowcount or 0,
+    }

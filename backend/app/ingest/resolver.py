@@ -44,12 +44,26 @@ async def poll_one_friend(
     *,
     http_client: httpx.AsyncClient | None = None,
 ) -> int:
-    """Walk the chain for one friend and queue every new match for download.
+    """Walk the chain for one friend, log result, return new-match count.
 
-    Returns the number of new rows inserted. Per-step errors are recorded
-    into ``poll_log`` and do not abort the rest of the loop. Wingman
-    matches (when ``ingest_premier_only=True``) are silently skipped at
-    the gc-bridge gate without producing a DB row.
+    Two modes, distinguished by ``creds.onboarding_walked``:
+
+    * **First poll** (``False``): every historical share code Steam returns
+      gets resolved via gc-bridge and recorded as
+      ``download_status='skipped' / analysis_status='skipped'``. The match
+      metadata is captured but no demo is fetched — admin promotes
+      individual matches to ``queued`` via the parse endpoint when they
+      want to backfill. Once the chain exhausts, flip
+      ``onboarding_walked=True``.
+
+    * **Steady state** (``True``): every new share code becomes a
+      ``download_status='queued'`` row that parser-worker drains
+      automatically.
+
+    Wingman matches drop at the gc-bridge gate in both modes when
+    ``INGEST_PREMIER_ONLY=True`` — they never get a row.
+
+    Per-step errors land in ``poll_log`` and don't abort the loop.
     """
     creds = await db.get(PlayerCredentials, steam_id)
     if creds is None or not creds.is_active:
@@ -59,11 +73,10 @@ async def poll_one_friend(
 
     auth_code = decrypt(creds.auth_code_encrypted)
     last_share_code = decrypt(creds.latest_share_code_encrypted)
+    discovery_only = not creds.onboarding_walked
 
-    # Walk the chain and ingest each code as it comes back. Every match
-    # queues identically — downloads happen asynchronously in parser-worker,
-    # so onboarding (potentially 30+ codes) returns in seconds.
     new_count = 0
+    chain_completed = False
     try:
         async for share_code in web_api.iter_chain(
             steam_id=steam_id,
@@ -76,10 +89,11 @@ async def poll_one_friend(
                     db,
                     share_code=share_code,
                     http_client=http_client,
+                    discovery_only=discovery_only,
                 )
             except Exception as e:
-                # Transient ingest failure: leave the cursor at the previous
-                # successful code so the next tick retries from there.
+                # Transient ingest failure: leave the cursor at the
+                # previous successful code so the next tick retries.
                 log.exception("ingest failed for share_code=%s", share_code)
                 db.add(
                     PollLog(
@@ -93,15 +107,26 @@ async def poll_one_friend(
             if created:
                 new_count += 1
             # Advance the cursor as we go so a crash mid-walk doesn't
-            # re-run already-handled codes on the next tick.
+            # re-resolve already-handled codes on the next tick.
             creds.latest_share_code_encrypted = encrypt(share_code)
             creds.codes_updated_at = datetime.now(timezone.utc)
             await db.commit()
+        else:
+            # async-for ran to natural exhaustion (Steam returned n/a).
+            chain_completed = True
     except Exception as e:
         log.exception("chain walk failed for steam_id=%s", steam_id)
         db.add(PollLog(steam_id=steam_id, status="error", error_message=str(e)[:1000]))
         await db.commit()
         return new_count
+
+    # Flip the onboarding flag only on a complete walk. If iter_chain
+    # stopped early (MAX_CHAIN_STEPS, transient HTTP error), leave it
+    # False so the next tick resumes discovery from the new cursor.
+    if discovery_only and chain_completed:
+        creds.onboarding_walked = True
+        await db.commit()
+        log.info("onboarding discovery complete for steam_id=%s", steam_id)
 
     db.add(
         PollLog(
@@ -119,12 +144,21 @@ async def _ingest_one_share_code(
     *,
     share_code: str,
     http_client: httpx.AsyncClient | None = None,
+    discovery_only: bool = False,
 ) -> bool:
-    """Resolve one share code and insert a queued match row.
+    """Resolve one share code and insert a match row.
 
-    No download here — parser-worker drains the ``download_status='queued'``
-    queue asynchronously. Returns True if a new row was inserted, False if
-    it was a dupe or was rejected by the wingman gate.
+    ``discovery_only=False`` (steady state): inserts as
+    ``download='queued' / analysis='pending'``; parser-worker drains it.
+
+    ``discovery_only=True`` (onboarding chain walk): inserts as
+    ``download='skipped' / analysis='skipped'``. The match is recorded
+    (share code + metadata from gc-bridge) but no demo is downloaded.
+    Admin promotes individual rows to ``queued`` via the parse endpoint
+    when they want to backfill.
+
+    Returns True if a new row was inserted, False if it was a dupe or
+    rejected by the wingman gate.
     """
     info = await gc_bridge.get_match_info(share_code, http_client=http_client)
     if info is None:
@@ -144,6 +178,13 @@ async def _ingest_one_share_code(
         else datetime.now(timezone.utc)
     )
 
+    if discovery_only:
+        download_status = "skipped"
+        analysis_status = "skipped"
+    else:
+        download_status = "queued"
+        analysis_status = "pending"
+
     insert_stmt = (
         pg_insert(Match)
         .values(
@@ -155,8 +196,8 @@ async def _ingest_one_share_code(
             # app/analysis/persistence.py). Use "unknown" as a placeholder.
             map=info.map or "unknown",
             played_at=played_at,
-            download_status="queued",
-            analysis_status="pending",
+            download_status=download_status,
+            analysis_status=analysis_status,
         )
         .on_conflict_do_nothing(index_elements=[Match.steam_match_id])
         .returning(Match.steam_match_id)

@@ -33,8 +33,9 @@ class PlayerCredentials(Base):
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     codes_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
-    # Legacy column from the previous "onboarding inserts as skipped, steady
-    # state inserts as pending" flow. The resolver no longer reads or writes
-    # this — every match queues identically. Kept on the model to avoid an
-    # unnecessary migration; defaults to False forever.
+    # False until the first chain walk has fast-forwarded the cursor past
+    # all of the friend's historical matches without ingesting any of them
+    # (we don't want to backfill demos for games played before signup).
+    # Once True, steady-state polls insert every new share code as
+    # ``download_status='queued'`` for parser-worker to download + parse.
     onboarding_walked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

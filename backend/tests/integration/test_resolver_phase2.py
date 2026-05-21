@@ -35,7 +35,7 @@ def _fake_get_match_info(monkeypatch: pytest.MonkeyPatch, *, match_type: str | N
 async def test_ingest_one_share_code_queues_match(
     clean_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ranked-5v5 ingest (match_type=None from gc-bridge) inserts a queued row."""
+    """Steady-state ingest (discovery_only=False) → queued/pending."""
     _fake_get_match_info(monkeypatch, match_type=None)
 
     async with async_session_maker() as db:
@@ -50,6 +50,32 @@ async def test_ingest_one_share_code_queues_match(
         assert m.analysis_status == "pending"
         assert m.share_code == SHARE
         assert m.match_type is None
+
+
+@pytest.mark.asyncio
+async def test_ingest_one_share_code_discovery_only_inserts_skipped(
+    clean_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Onboarding chain walk (discovery_only=True) → skipped/skipped.
+
+    Metadata (share_code, match_type) is captured but no download triggers.
+    The row is parked until admin promotes it to 'queued' via /parse.
+    """
+    _fake_get_match_info(monkeypatch, match_type=None)
+
+    async with async_session_maker() as db:
+        created = await _ingest_one_share_code(
+            db, share_code=SHARE, discovery_only=True
+        )
+    assert created is True
+
+    async with async_session_maker() as db:
+        m = (
+            await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
+        ).scalar_one()
+        assert m.download_status == "skipped"
+        assert m.analysis_status == "skipped"
+        assert m.share_code == SHARE
 
 
 @pytest.mark.asyncio

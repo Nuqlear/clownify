@@ -255,15 +255,19 @@ export function useTriggerIngestNow() {
   });
 }
 
-export function useReparseAll() {
+// Reparse every downloaded match (demos already on S3). Fast — no
+// re-downloads, just re-runs awpy + persistence.
+export function useReparseCompleted() {
   return useMutation({
-    mutationFn: () => api.post("/api/admin/reparse-all"),
+    mutationFn: () => api.post("/api/admin/reparse-completed"),
   });
 }
 
-export function useCancelReparses() {
+// Reparse every terminal-state match: re-runs the parse for demos on S3,
+// re-downloads then re-parses for skipped/cancelled/failed rows.
+export function useReparseAll() {
   return useMutation({
-    mutationFn: () => api.post("/api/admin/reparse/cancel"),
+    mutationFn: () => api.post("/api/admin/reparse-all"),
   });
 }
 

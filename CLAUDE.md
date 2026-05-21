@@ -209,10 +209,20 @@ If `INGEST_PREMIER_ONLY=True`, non-Premier matches end up as
 `download_status='cancelled' / analysis_status='cancelled'` with the demo
 deleted from S3.
 
-**Match lifecycle.** `ingest-worker` chain-walks Steam Web API and
-inserts each new match as `download_status='queued' / analysis_status=
-'pending'`. It never touches Valve's CDN or S3. `parser-worker` owns
-everything downstream via a single claim loop with two job kinds:
+**Match lifecycle.** `ingest-worker` chain-walks Steam Web API. The
+initial status of new rows depends on `player_credentials.onboarding_walked`:
+
+  * **First poll** (`onboarding_walked=False`): every discovered match
+    is recorded as `download='skipped' / analysis='skipped'`. Metadata
+    (share code, match_type from gc-bridge, played_at) is captured but
+    no demo is fetched. When the chain naturally exhausts, the flag
+    flips to True. Admin promotes individual skipped rows to `queued`
+    via `POST /api/admin/matches/{id}/parse` for selective backfill.
+  * **Steady state** (`True`): every new match queues as
+    `download='queued' / analysis='pending'` for parser-worker to drain.
+
+`parser-worker` owns everything downstream via a single claim loop with
+two job kinds:
 
   * `download` — picks up `download='queued'`, re-resolves the demo URL
     via gc-bridge, fetches to S3, flips to `download='complete' /
@@ -223,8 +233,9 @@ everything downstream via a single claim loop with two job kinds:
 
 The two job types share one `FOR UPDATE SKIP LOCKED` claim path so the
 three parser-worker replicas interleave downloads and parses naturally.
-`cancelled` is the explicit terminal state for "rejected by
-`INGEST_PREMIER_ONLY`"; `skipped` no longer exists.
+`cancelled` is the terminal state for "rejected by `INGEST_PREMIER_ONLY`";
+`skipped` means "discovered during onboarding, never downloaded — admin
+can promote to `queued` to backfill."
 
 ### awpy schema drift
 

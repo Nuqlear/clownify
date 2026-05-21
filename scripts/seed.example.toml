@@ -1,0 +1,29 @@
+# Copy this to scripts/seed.local.toml and fill in real values.
+# scripts/seed.local.toml is gitignored.
+
+# Your Premier auth code (from CS2: Settings → Game → Authentication code).
+auth_code = "ABCD-EFGHI-JKLM"
+
+# Your latest known share code. The ingest worker chain-walks forward
+# from here, so a recent one (last few weeks) is plenty.
+latest_share_code = "CSGO-aBcDe-FgHiJ-kLmNo-PqRsT-uVwXy"
+
+# Optional. Defaults to ADMIN_STEAMID from .env, which is usually what you want.
+# my_steam_id = "76561198000000000"
+
+# Each friend gets is_friend=True (allow-listed to sign in + appear in
+# leaderboards). They do NOT need their own auth/share codes here — only
+# the admin (you) needs codes to drive the ingest poll.
+# `id` accepts: bare SteamID64, /profiles/<id> URL, /id/<vanity> URL, or
+# bare vanity name. Vanity names are resolved via Steam Web API.
+[[friends]]
+id = "76561198000000001"
+alias = "buddy1"
+
+[[friends]]
+id = "https://steamcommunity.com/id/somevanityname"
+alias = "buddy2"
+
+[[friends]]
+id = "76561198000000003"
+# alias is optional — omit to leave display_name unchanged.

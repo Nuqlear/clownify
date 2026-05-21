@@ -10,8 +10,8 @@ import {
   useAddPlayer,
   usePatchPlayer,
   usePatchConfig,
+  useReparseCompleted,
   useReparseAll,
-  useCancelReparses,
   useAdminMatches,
   useParseMatch,
   useDeleteMatch,
@@ -72,6 +72,7 @@ const PLAYERS_PAGE_SIZE = 10;
 function PlayersPanel() {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
+  const [friendFilter, setFriendFilter] = useState(""); // "" | "true" | "false"
   const [page, setPage] = useState(0);
 
   // Debounce search input so we don't hammer the backend with every keystroke.
@@ -83,8 +84,14 @@ function PlayersPanel() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  // Reset paging when the friend filter changes so we don't land past the end.
+  useEffect(() => {
+    setPage(0);
+  }, [friendFilter]);
+
   const players = useAdminPlayers({
     q: debouncedQ,
+    is_friend: friendFilter,
     limit: PLAYERS_PAGE_SIZE,
     offset: page * PLAYERS_PAGE_SIZE,
   });
@@ -107,6 +114,15 @@ function PlayersPanel() {
         title="registered players"
         right={
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <FilterSelect
+              label="friend"
+              value={friendFilter}
+              onChange={setFriendFilter}
+              options={[
+                { value: "true", label: "yes" },
+                { value: "false", label: "no" },
+              ]}
+            />
             <input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -157,6 +173,9 @@ function PlayersPanel() {
             const draft = editing[p.steam_id] ?? {};
             const last = i === items.length - 1;
             const bb = last ? "none" : "1px solid var(--border)";
+            const savedAlias = (p.alias ?? "").trim();
+            const draftAlias = draft.alias === undefined ? null : draft.alias.trim();
+            const aliasUnchanged = draftAlias === null || draftAlias === savedAlias;
             return (
               <tr key={p.steam_id}>
                 <td style={cell(bb)}>
@@ -201,13 +220,18 @@ function PlayersPanel() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() =>
-                        patch.mutate({
+                      onClick={async () => {
+                        await patch.mutateAsync({
                           steamId: p.steam_id,
-                          payload: { alias: draft.alias ?? p.alias ?? "" },
-                        })
-                      }
-                      disabled={draft.alias === undefined}
+                          payload: { alias: draftAlias ?? "" },
+                        });
+                        setEditing((prev) => {
+                          const next = { ...prev };
+                          delete next[p.steam_id];
+                          return next;
+                        });
+                      }}
+                      disabled={aliasUnchanged || patch.isPending}
                     >
                       save
                     </Button>
@@ -579,10 +603,28 @@ const PAGE_SIZE = 10;
 function MatchesPanel() {
   const [downloadFilter, setDownloadFilter] = useState("");
   const [analysisFilter, setAnalysisFilter] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [page, setPage] = useState(0);
+
+  // Debounce search input so we don't hammer the backend with every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQ(searchInput.trim());
+      setPage(0);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  // Reset paging when filters change so we don't land past the end.
+  useEffect(() => {
+    setPage(0);
+  }, [downloadFilter, analysisFilter]);
+
   const matches = useAdminMatches({
     download_status: downloadFilter,
     analysis_status: analysisFilter,
+    q: debouncedQ,
     limit: PAGE_SIZE,
     offset: page * PAGE_SIZE,
   });
@@ -597,18 +639,34 @@ function MatchesPanel() {
       <SectionLabel
         title="matches"
         right={
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="search match id"
+              style={{
+                background: "var(--surface-2)",
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius-xs)",
+                color: "var(--fg-1)",
+                fontFamily: "var(--font-mono)",
+                fontSize: 11,
+                padding: "4px 10px",
+                width: 180,
+                outline: "none",
+              }}
+            />
             <FilterSelect
               label="download"
               value={downloadFilter}
               onChange={setDownloadFilter}
-              options={["queued", "downloading", "complete", "failed", "cancelled"]}
+              options={["skipped", "queued", "downloading", "complete", "failed", "cancelled"]}
             />
             <FilterSelect
               label="analysis"
               value={analysisFilter}
               onChange={setAnalysisFilter}
-              options={["pending", "running", "complete", "failed", "cancelled"]}
+              options={["skipped", "pending", "running", "complete", "failed", "cancelled"]}
             />
           </div>
         }
@@ -822,6 +880,9 @@ function MatchFriends({ friends }) {
 }
 
 function FilterSelect({ label, value, onChange, options }) {
+  const normalized = options.map((o) =>
+    typeof o === "string" ? { value: o, label: o } : o
+  );
   return (
     <select
       value={value}
@@ -840,9 +901,9 @@ function FilterSelect({ label, value, onChange, options }) {
       }}
     >
       <option value="">{label}: all</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {label}: {o}
+      {normalized.map((o) => (
+        <option key={o.value} value={o.value}>
+          {label}: {o.label}
         </option>
       ))}
     </select>
@@ -883,53 +944,43 @@ function StatusChip({ status }) {
 // ─────────────────────────────────────────────────────────────────────────
 
 function ReparsePanel() {
+  const completed = useReparseCompleted();
   const all = useReparseAll();
-  const cancel = useCancelReparses();
+  const resultLineStyle = {
+    marginTop: 8,
+    fontFamily: "var(--font-mono)",
+    fontSize: 11,
+    color: "var(--fg-3)",
+  };
   return (
     <Card>
       <CardLabel>reparse</CardLabel>
-      <div
-        style={{
-          fontSize: 13,
-          color: "var(--fg-2)",
-          marginBottom: 12,
-          lineHeight: 1.5,
-        }}
-      >
-        queue every downloaded match for re-parse, or cancel any pending
-        reparse jobs. the parser worker picks queued matches up at its own pace
-        via skip-locked.
-      </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <Button variant="secondary" size="sm" onClick={() => all.mutate()} disabled={all.isPending}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => completed.mutate()}
+          disabled={completed.isPending}
+        >
+          reparse completed
+        </Button>
+        <Button
+          variant="danger"
+          size="sm"
+          onClick={() => all.mutate()}
+          disabled={all.isPending}
+        >
           reparse everything
         </Button>
-        <Button variant="danger" size="sm" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
-          cancel pending
-        </Button>
       </div>
-      {all.isSuccess && (
-        <div
-          style={{
-            marginTop: 8,
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            color: "var(--fg-3)",
-          }}
-        >
-          queued {all.data.matches_queued} matches.
+      {completed.isSuccess && (
+        <div style={resultLineStyle}>
+          queued {completed.data.matches_queued} matches for re-parse.
         </div>
       )}
-      {cancel.isSuccess && (
-        <div
-          style={{
-            marginTop: 8,
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            color: "var(--fg-3)",
-          }}
-        >
-          cancelled {cancel.data.cancelled} matches.
+      {all.isSuccess && (
+        <div style={resultLineStyle}>
+          reparsed {all.data.reparsed}, requeued for download {all.data.redownloaded}.
         </div>
       )}
     </Card>

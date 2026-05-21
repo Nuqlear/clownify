@@ -19,3 +19,4 @@ demo_archive/
 *.dem.bz2
 .claude
 demos
+scripts/seed.local.toml

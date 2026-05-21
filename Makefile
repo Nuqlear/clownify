@@ -4,7 +4,7 @@ DC := docker compose
 # `<img src="/maps/<match.map>.png">`, so the filename must match `matches.map`.
 PREMIER_MAPS := de_ancient de_anubis de_dust2 de_inferno de_mirage de_nuke de_overpass de_train de_vertigo
 
-.PHONY: help up down clean logs migrate migration check db maps
+.PHONY: help up down clean logs migrate migration check db maps seed
 
 help:  ## Show this help
 	@awk -F':.*## ' '/^[a-zA-Z_-]+:.*## / {printf "  \033[1;36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,6 +38,15 @@ check:  ## Lint + typecheck + tests (api ruff/mypy/pytest + gc-bridge node --tes
 
 db:  ## Open psql against the dev database
 	$(DC) exec postgres psql -U clownify -d clownify
+
+CFG ?= scripts/seed.local.toml
+FLAGS ?=
+
+seed:  ## Seed admin creds + friends from $(CFG) and wake ingest (FLAGS=--no-wake to skip wake)
+	$(DC) run --rm --no-deps \
+	  -v "$(CURDIR)/scripts:/scripts" \
+	  -e PYTHONPATH=/app \
+	  api python /scripts/seed_dev.py /scripts/$(notdir $(CFG)) $(FLAGS)
 
 maps:  ## Download official radar PNGs + map-data.json into frontend/public/maps/ (via awpy)
 	$(DC) run --rm --no-deps \
