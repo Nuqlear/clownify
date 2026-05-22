@@ -29,7 +29,7 @@ _None._ The existing four capabilities (`match-ingest`, `match-analysis`, `web-u
 
 ## Impact
 
-- **Repository**: new `dev/k8s/` flat directory (one YAML per service); new `Tiltfile` at repo root; new `scripts/cluster-up.sh`; rewritten `Makefile`; removed `docker-compose.yml` (kept under `legacy/docker-compose.yml` for one release cycle as a rollback). `seaweedfs/s3config.json` moves into a ConfigMap manifest. No code changes under `backend/`, `frontend/`, or `gc-bridge/` except for the small Dockerfile cleanups called out below.
+- **Repository**: new `dev/k8s/` flat directory (one YAML per service); new `Tiltfile` at repo root; new `scripts/cluster-up.sh` + `scripts/check-dev-prereqs.sh`; rewritten `Makefile`; `docker-compose.yml` deleted outright (no `legacy/` shim — `git revert` if a rollback is ever needed). `seaweedfs/s3config.json` is folded into a ConfigMap manifest and the standalone file is deleted. No code changes under `backend/`, `frontend/`, or `gc-bridge/` except for the small Dockerfile cleanups called out below.
 - **Production manifests are out of scope for this repo.** They live elsewhere. This change ships no `overlays/prod/`, no production secrets handling, no ingress templates.
 - **Database**: no schema changes. The Postgres data on existing developers' machines is in a compose-managed named volume and will NOT transfer automatically — developers run `make clean` + re-seed. Documented.
 - **External dependencies**: new dev-machine prerequisites are `k3d` (≥ 5.6), `kubectl` (≥ 1.28), `tilt` (≥ 0.33). docker is still required (k3d runs on it). All three installable per-platform; README documents the install one-liners.

@@ -12,19 +12,25 @@ dashboard.
 
 ## Architecture
 
-Six docker-compose services. The three Python services share one image
-(`clownify-py`) and one codebase (`backend/`); they differ only in
-entrypoint.
+Eight workloads on a local k3d cluster, driven by Tilt. The four Python
+workloads share one image (`clownify-py`) and one codebase (`backend/`);
+they differ only in `command:` override on the Pod spec.
 
-| service       | role |
-| ------------- | ---- |
-| postgres      | Source of truth + job queue (`FOR UPDATE SKIP LOCKED` on `matches.analysis_status`) |
-| migrate       | One-shot `alembic upgrade head`. Other services `depend_on` it via `service_completed_successfully`. |
-| api           | FastAPI on uvicorn. Async I/O only — never CPU work or background polling. |
-| ingest-worker | Polls Steam Web API, downloads demos, inserts match rows. |
-| parser-worker | Claims pending matches, runs awpy, writes events/stats. CPU-bound. |
-| gc-bridge     | Node sidecar. The ONLY thing speaking the Steam GC protocol. `POST /match-info`, `GET /health`. |
-| frontend      | Vite + React SPA. |
+| workload      | k8s kind            | role |
+| ------------- | ------------------- | ---- |
+| postgres      | Deployment + PVC    | Source of truth + job queue (`FOR UPDATE SKIP LOCKED` on `matches.analysis_status`) |
+| migrate       | Job                 | One-shot `alembic upgrade head`. Other Deployments wait for it via Tilt `resource_deps`. |
+| api           | Deployment          | FastAPI on uvicorn. Async I/O only — never CPU work or background polling. |
+| ingest-worker | Deployment          | Polls Steam Web API, downloads demos, inserts match rows. |
+| parser-worker | Deployment ×3       | Claims pending matches, runs awpy, writes events/stats. CPU-bound. |
+| seaweedfs     | Deployment + PVC    | S3-compatible blob store for demo archives. |
+| gc-bridge     | Deployment          | Node sidecar. The ONLY thing speaking the Steam GC protocol. `POST /match-info`, `GET /health`. |
+| frontend      | Deployment          | Vite + React SPA (dev server). |
+
+All Services are `ClusterIP`; host access is via Tilt port-forwards. Every
+workload runs under a dedicated ServiceAccount (`clownify-<workload>`) —
+no Roles are bound yet, but the SAs are the RBAC scaffolding future work
+hangs permissions off of.
 
 **Three Python services, not one:** awpy parse is 5–15s CPU per match;
 in-process would freeze the API. Separate processes give the api hard
@@ -53,6 +59,29 @@ backend/app/
 ```
 
 Parser logic (future, post-chunk-5) will live in `app.analysis.*`.
+
+### Dev manifest layout
+
+```
+dev/k8s/
+  namespace.yaml         clownify namespace
+  postgres.yaml          Deployment + Service + PVC + ServiceAccount
+  seaweedfs.yaml         Deployment + Service + PVC + ConfigMap + ServiceAccount
+  api.yaml               Deployment + Service + ServiceAccount
+  ingest-worker.yaml     Deployment + ServiceAccount
+  parser-worker.yaml     Deployment (3 replicas) + ServiceAccount
+  migrate.yaml           Job + ServiceAccount
+  gc-bridge.yaml         Deployment + Service + ServiceAccount
+  frontend.yaml          Deployment + Service + ServiceAccount
+Tiltfile                 image builds, live_update sync rules, port_forwards, resource_deps
+scripts/cluster-up.sh    idempotent k3d cluster create (UDP 27015 pre-mapped)
+scripts/check-dev-prereqs.sh   tool/version checks (used by `make prereqs`)
+```
+
+Flat layout, no kustomize, no overlays — production manifests live in a
+separate repo. The cluster-DNS overrides (`DATABASE_URL`, `GC_BRIDGE_URL`,
+`S3_ENDPOINT_URL`) are set inline on each Deployment; the rest of `.env`
+flows in via the Tilt-regenerated `clownify-env` Secret.
 
 ## Spec-driven workflow
 
@@ -90,7 +119,7 @@ DB-backed integration tests should use a separate test database (not
 yet wired).
 
 Full quality gate: `make check`. Quick test loop:
-`docker compose exec api pytest -v`.
+`kubectl exec -n clownify deploy/api -- pytest -v`.
 
 ## Frontend conventions
 
@@ -119,8 +148,8 @@ paths in components.
 
 ## gc-bridge conventions
 
-- **Runs in compose under `node:22-bookworm-slim`.** `engines.node` is
-  `>=22`. `gc-bridge/.nvmrc` (24.11) is a hint for occasional host runs.
+- **Runs in k8s on `node:22-bookworm-slim`.** `engines.node` is `>=22`.
+  `gc-bridge/.nvmrc` (24.11) is a hint for occasional host runs.
 - **`src/app.js` vs `src/server.js`.** `app.js` exports
   `createApp({ gc, log })` — pure express wiring, no env reads, no
   `listen()`. `server.js` is the process entry: loads `.env` via
@@ -128,44 +157,76 @@ paths in components.
   listens. Tests import `createApp` directly and stub `gc`.
 - **Tests in `gc-bridge/test/`** — Node's built-in test runner
   (`node --test`). Run via `make check` or
-  `docker compose exec gc-bridge npm test`. The compose bind-mount
-  includes the whole `gc-bridge/` dir so tests are visible.
+  `kubectl exec -n clownify deploy/gc-bridge -- npm test`. Tilt syncs
+  the whole `gc-bridge/src` into the Pod so tests stay visible against
+  the latest source.
 - **2FA via `steam-totp`.** `SteamUser.generateAuthCode()` was removed
   in steam-user v5.
 
 ## Dev workflows
 
-Single mode: compose-only. Hot-reload built in (uvicorn `--reload`,
-vite HMR, gc-bridge `src/` bind-mounted). For IDE LSP / type-checking,
+Single mode: k3d + Tilt. The k3d cluster is one-time bootstrap via
+`make cluster` (idempotent). `make up` brings the stack online with hot
+reload wired up by Tilt's `live_update` rules; the Tilt UI streams every
+Pod's logs at <http://localhost:10350>. For IDE LSP / type-checking,
 create a venv under `backend/.venv` purely for editor integration (see
 README).
 
 ```
-make up                    # boot the stack
+make prereqs               # verify k3d / kubectl / tilt / docker / jq versions
+make cluster               # create the local k3d cluster (one-time; idempotent)
+make up                    # boot the stack (auto-runs make cluster first)
 make logs [s=<svc>]        # all logs, or one service
-make migrate               # apply pending migrations
-make migration name=add_X  # autogenerate a revision
-make check                 # ruff + mypy + pytest + gc-bridge tests
-make db                    # psql
-make down / make clean     # stop / stop+wipe-volumes
+make migrate               # re-run the migrate Job (tilt trigger migrate)
+make migration name=add_X  # autogenerate a revision inside the api Pod, copy back to host
+make check                 # ruff + mypy + pytest in api Pod + gc-bridge tests
+make db                    # kubectl exec into the postgres Pod
+make seed [CFG=...]        # kubectl cp scripts/ into api Pod, exec the seed script
+make maps                  # exec awpy in api Pod, kubectl cp radar PNGs back to frontend/public/maps/
+make down                  # tilt down — Pods stop, PVCs survive
+make clean                 # confirms, then deletes the k3d cluster + all PVCs
+make cluster-delete        # delete the k3d cluster (no confirmation)
 ```
 
-`.env` at the repo root is the only env file. Compose loads it via
-`env_file: .env` and overrides `DATABASE_URL` / `GC_BRIDGE_URL` /
-`DEMO_ARCHIVE_PATH` inline so containers always use service names +
-container paths regardless of what's in `.env`.
+`.env` at the repo root is the only env file. Tilt regenerates the
+`clownify-env` Secret from it on every run (`kubectl create secret
+--from-env-file=.env --dry-run=client -o yaml | kubectl apply`); every
+Deployment loads env via `envFrom: secretRef: clownify-env`. The three
+service-discovery overrides (`DATABASE_URL`, `GC_BRIDGE_URL`,
+`S3_ENDPOINT_URL`) are set as per-Deployment env on the manifests so
+they win over `.env` defaults and resolve to cluster DNS (`postgres.
+clownify.svc.cluster.local`, etc.).
 
 For empty (data-only) migrations:
-`docker compose run --rm --no-deps api alembic revision -m "name"`.
+`kubectl exec -n clownify deploy/api -- alembic revision -m "name"`
+(then `kubectl cp` the new file out, like `make migration` does).
 
 ## Gotchas worth knowing
 
-**Workers don't hot-reload.** `ingest-worker` and `parser-worker` are
-long-running Python processes (not uvicorn `--reload` like the API). After
-editing anything under `app/` that the workers touch (parser, analysis,
-persistence, ingest), `docker compose restart parser-worker ingest-worker`
-or the next parse runs against stale code. Symptoms: rows get re-written
-but the new column data is JSON null instead of populated.
+**Workers don't hot-reload in-process.** `ingest-worker` and
+`parser-worker` are long-running Python processes (not uvicorn `--reload`
+like the api). Tilt's `restart_container()` on `backend/app` sync is what
+picks them up — but only because Tilt restarts the Pod, not because the
+process supports reload. If Tilt isn't running (e.g. you just
+`kubectl apply`d the manifests directly), the workers run against
+whatever code is baked into the image. Symptom: rows get re-written but
+the new column data is JSON null instead of populated. Re-run
+`tilt up`, or `kubectl rollout restart deploy/parser-worker deploy/ingest-worker -n clownify`.
+
+**UDP ports require cluster-recreate.** k3d only honors port mappings
+declared at `k3d cluster create` time. The only UDP port we pre-map is
+27015 (forward-looking for the cs2-server in `add-inhouse-league`). If a
+future change needs another UDP port, you must
+`make clean && make cluster` to recreate the cluster with the new
+mapping; you cannot add the mapping in-place. TCP ports go through Tilt
+`port_forwards` and don't have this constraint.
+
+**Postgres data lives in a PVC; only `make clean` wipes it.** `make down`
+(`tilt down`) deletes Pods but leaves the `postgres-data-pvc` and
+`seaweedfs-data-pvc` intact, so subsequent `make up` boots against the
+same data. `make clean` deletes the k3d cluster entirely, which deletes
+the PVCs along with it — that is the only path that loses dev data. Run
+`make seed` after a `make clean` cycle.
 
 **Team-identity scores vs side scores.** `matches.final_score_t` and
 `final_score_ct` are *T-side* and *CT-side* totals — sums of all rounds

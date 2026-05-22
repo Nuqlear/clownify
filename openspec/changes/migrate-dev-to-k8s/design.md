@@ -239,11 +239,10 @@ The post-migration `Makefile` is a thin shell over `tilt`, `kubectl`, and `k3d`.
 ## Migration Plan
 
 1. **Land manifests + Tiltfile + Makefile rewrite in one PR.** Bundling avoids a half-migrated state where some developers are on compose and others on k8s.
-2. **Move `docker-compose.yml` to `legacy/docker-compose.yml` for one release cycle** so escape-hatch users can fall back if something breaks. After one release, delete it.
+2. **Delete `docker-compose.yml` outright.** No `legacy/` shim, no parallel-stack maintenance burden. If k3d/Tilt is broken on a developer's machine, the rollback path is `git revert <migration-commit>` — git already preserves the old compose stack in history without us double-maintaining it.
 3. **Update CLAUDE.md** with the new dev workflow (k3d / Tilt / kubectl). Replace compose mentions with k8s equivalents. Keep the gotchas section but add k8s-specific ones (`make cluster` before `make up` on first run; UDP requires cluster-recreate; PVC lifecycle).
 4. **Update root README** with prereqs (`k3d`, `kubectl`, `tilt`), install one-liners per OS, and the new boot sequence.
 5. **No data migration.** Developers run `make clean` (which now deletes the cluster), `make cluster`, `make up`, and reseed from `make seed`.
-6. **Rollback strategy.** During the legacy-keep period, developers can `cp legacy/docker-compose.yml docker-compose.yml && docker compose up` if Tilt-on-k3d is broken on their machine. The two stacks don't share state (different volumes / cluster), but the codebase doesn't care.
 
 ## Open Questions
 
