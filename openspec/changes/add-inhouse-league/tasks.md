@@ -1,0 +1,139 @@
+> Depends on the `migrate-dev-to-k8s` change landing first. The k8s namespace, the api ServiceAccount, the postgres / api / parser-worker / ingest-worker / gc-bridge / frontend Deployments, and the dev Tiltfile must all exist before this change starts.
+
+## 1. Schema and models
+
+- [ ] 1.1 Add `matches.source` enum column (`premier` | `inhouse`), NOT NULL, default `premier`; backfill existing rows to `premier`
+- [ ] 1.2 Create `inhouse_seasons` table (id, name, started_at, ended_at nullable, created_by_steam_id); add a partial unique index enforcing at most one row with `ended_at IS NULL`
+- [ ] 1.3 Create `inhouse_lobbies` table (id, season_id FK, status enum `pending`/`live`/`complete`/`cancelled`, map, team_a_name, team_a_player_ids[], team_b_name, team_b_player_ids[], created_by_steam_id, created_at, started_at, ended_at, match_id FK nullable, matchzy_matchid UNIQUE, server_password)
+- [ ] 1.4 Add partial unique index `inhouse_one_active_lobby ON inhouse_lobbies ((true)) WHERE status IN ('pending', 'live')`
+- [ ] 1.5 Create `player_inhouse_rating` table with composite PK `(season_id, player_steam_id)`, columns: rating int default 1000, games_played int default 0, updated_at
+- [ ] 1.6 Create `inhouse_rating_history` table (id, season_id FK, player_steam_id, match_id FK, rating_before, rating_after, delta, created_at) with UNIQUE(match_id, player_steam_id)
+- [ ] 1.7 Add SQLAlchemy models under `app/models/`: `inhouse_season.py`, `inhouse_lobby.py`, `player_inhouse_rating.py`, `inhouse_rating_history.py`; wire into `app/models/__init__.py` and `base.py`
+- [ ] 1.8 Generate the Alembic revision, review autogen output (indexes, enum types, both partial unique indexes), apply
+
+## 2. Backend settings and inhouse package skeleton
+
+- [ ] 2.1 Add settings to `app/settings.py`: `CS2_NAMESPACE`, `CS2_DEPLOYMENT_NAME` (default `cs2-server`), `CS2_RCON_SERVICE_HOST` (in-cluster Service DNS), `CS2_RCON_PORT`, `CS2_RCON_PASSWORD`, `CS2_PUBLIC_HOST`, `CS2_GAME_PORT` (default 27015), `CS2_START_TIMEOUT_SECONDS` (default 90), `MATCHZY_WEBHOOK_SECRET`, `MATCHZY_CONFIG_AUTH_SECRET`, `MATCHZY_CONFIG_AUTH_TTL_SECONDS` (default 900), `INHOUSE_ELO_K_FACTOR` (default 32), `INHOUSE_ELO_BASE_RATING` (default 1000), `INHOUSE_MAP_POOL` (list of map names)
+- [ ] 2.2 Add `Settings.is_inhouse_runnable` property: true iff RCON password, webhook secret, config-auth secret, public host, and Deployment name are all set
+- [ ] 2.3 Create `app/inhouse/__init__.py` package
+- [ ] 2.4 Add `kubernetes` Python package to `backend/requirements.txt` (or `pyproject.toml` deps); pin major version aligned with the cluster k8s minor (see migrate-dev-to-k8s for the pinned version)
+- [ ] 2.5 Implement `app/inhouse/server_lifecycle.py`: `start_and_wait_healthy(timeout)`, `stop()`, `status()` using the kubernetes Python client with in-cluster config; loads from `/var/run/secrets/kubernetes.io/serviceaccount/`; patches `deployments/{name}/scale` on `apps/v1`; polls `deployment.status.ready_replicas` then RCON-port-accepts then matchzy `status` RCON; both start and stop idempotent
+- [ ] 2.6 Implement `app/inhouse/rcon.py`: source RCON client (login, exec, close) over stdlib `socket`; tested against a fake RCON server in unit tests
+- [ ] 2.7 Implement `app/inhouse/balance.py`: exhaustive 5-vs-5 partition over ten SteamIDs minimizing |sum(A) - sum(B)|, deterministic tie-break by lowest SteamID in team A
+- [ ] 2.8 Implement `app/inhouse/rating.py`: ELO computation with score-margin bonus per design D8; pure functions, fully unit-tested
+- [ ] 2.9 Implement `app/inhouse/matchzy_config.py`: builds the matchzy JSON match config (matchid, both teams' SteamID-to-name maps, single-map maplist, webhook URLs with HMAC signature for events + demo upload) from an `inhouse_lobbies` row + active season metadata
+- [ ] 2.10 Implement `app/inhouse/webhook_auth.py`: HMAC-SHA256 verification helper used by the two matchzy webhook endpoints; rejects missing/malformed/stale signatures
+- [ ] 2.11 Implement `app/inhouse/config_token.py`: per-lobby HMAC token generation + validation for the `matchzy_loadmatch_url` config endpoint; signed over `(lobby_id, expiry)` with `MATCHZY_CONFIG_AUTH_SECRET`
+
+## 3. Backend services: seasons + lobbies + ratings
+
+- [ ] 3.1 Implement `app/services/inhouse_season_service.py`: `list_seasons()`, `start_season(name, created_by)` (guard against any open season), `close_active_season()` (guard against no open season), `get_active_season()`
+- [ ] 3.2 Implement `app/services/inhouse_service.py`: `preview(player_ids, map)` (loads active season ratings, runs balance, returns split — no writes), `create_lobby(player_ids, map, created_by)` (requires active season; partial-unique-index lock; insert inhouse_lobbies; lifecycle.start_and_wait_healthy; RCON `matchzy_loadmatch_url <signed-config-url>`; rollback to `cancelled` with `lifecycle.stop` on any failure), `cancel(lobby_id)` (RCON best-effort abandon; lifecycle.stop; row → cancelled), `on_match_event(payload)` (handle series_end: row → complete, lifecycle.stop), `on_demo_upload(matchzy_matchid, demo_bytes)` (write S3, insert matches row with source=inhouse + season_id from the linked inhouse_lobbies; lifecycle.stop)
+- [ ] 3.3 Implement `app/services/rating_service.py`: `apply_inhouse_rating(match_id)`: load match + linked inhouse_lobbies + per-round outcomes; resolve season from `inhouse_lobbies.season_id`; call `rating.compute_deltas`; insert ten `inhouse_rating_history` rows + upsert ten `player_inhouse_rating` rows for `(season_id, steam_id)` in one transaction; rely on UNIQUE(match_id, player_steam_id) for idempotency
+
+## 4. Backend API surface
+
+- [ ] 4.1 Add admin season routes: `GET /api/admin/inhouse/seasons`, `POST /api/admin/inhouse/seasons` (start), `POST /api/admin/inhouse/seasons/active/close`
+- [ ] 4.2 Add admin lobby routes: `POST /api/admin/inhouse/lobbies/preview`, `POST /api/admin/inhouse/lobbies`, `POST /api/admin/inhouse/lobbies/{id}/cancel`
+- [ ] 4.3 Add public inhouse routes: `GET /api/inhouse/lobbies`, `GET /api/inhouse/lobbies/{id}` (with redaction of `server_password` per the connect-info requirement), `GET /api/inhouse/seasons` (public read-only list), `GET /api/inhouse/maps` (current map pool)
+- [ ] 4.4 Add rating-history route: `GET /api/players/{steam_id}/rating-history?season_id=&since=&until=` (default season = active)
+- [ ] 4.5 Add matchzy config-fetch route: `GET /api/inhouse/lobbies/{id}/matchzy-config?token=<hmac>` returning the matchzy JSON; HMAC-token validated against `MATCHZY_CONFIG_AUTH_SECRET`
+- [ ] 4.6 Add matchzy webhook routes: `POST /api/inhouse/webhooks/match-event`, `POST /api/inhouse/webhooks/demo` (multipart; large body limit raised); both HMAC-authenticated
+- [ ] 4.7 Add `GET /api/inhouse/status` exposing `is_inhouse_runnable`, current cs2-server Pod state, current active season, and current in-flight lobby id (used by the frontend to gate UI affordances)
+- [ ] 4.8 Add Pydantic schemas under `app/schemas/inhouse.py` (CreateSeasonRequest, SeasonResponse, CreateLobbyRequest, PreviewResponse, LobbyDetail, MatchzyEventPayload, RatingHistoryItem, etc.)
+- [ ] 4.9 Add `source` query parameter to every list endpoint that should respect it: leaderboard, player profile, matches list, highlights endpoints; default to `all`
+
+## 5. Feed refactor to polymorphic envelope
+
+- [ ] 5.1 Refactor `app/api/feed.py` to return `{items: [...], next_cursor}` where each item is `{id, type, occurred_at, payload}` (D12 in design.md)
+- [ ] 5.2 Implement `app/services/feed.py`: per-type query helpers `_premier_feed_items(...)` and `_inhouse_feed_items(...)`; merge by `occurred_at`; keyset cursor on `(occurred_at DESC, id)`
+- [ ] 5.3 Build the `premier_match` payload from the existing match-card data (keep field shape stable so the new frontend `PremierMatchCard` renders today's content)
+- [ ] 5.4 Build the `inhouse_match` payload: season name, map, team_a_name, team_a_roster (with per-player K/D, ADR, rating, badges if parsed), team_b_name, team_b_roster, final scores (or status string for non-complete), top 2 highlights by significance + total highlight count
+- [ ] 5.5 Add `source` filter on `/api/feed`: prunes which per-type helper runs
+
+## 6. Parser-worker rating hook
+
+- [ ] 6.1 Wire post-parse rating update into parser-worker: after a successful parse where `matches.source = "inhouse"`, call `rating_service.apply_inhouse_rating(match_id)`; log+continue on failure (do not roll back parse output)
+- [ ] 6.2 Allow parser-worker to skip the `m_iCompetitiveRankType` peek when `matches.source = "inhouse"`
+
+## 7. cs2-server image and Kubernetes manifests
+
+- [ ] 7.1 Create `cs2-server/Dockerfile` extending `joedwards32/cs2:<pinned-tag>` to install MetaMod, CounterStrikeSharp, and the matchzy plugin from upstream release artifacts (versions pinned)
+- [ ] 7.2 Add `cs2-server/entrypoint.sh` that exports the RCON password, sets `sv_setsteamaccount`, and starts the dedicated server with matchzy autoload disabled
+- [ ] 7.3 Create `dev/k8s/inhouse/` directory with kustomize-based manifests:
+  - `namespace.yaml` — `clownify-inhouse` namespace
+  - `deployment.yaml` — cs2-server Deployment with `replicas: 0`, single container referencing the image from 7.1, mounts the install PVC, env vars from a Secret
+  - `pvc.yaml` — PersistentVolumeClaim sized ~50Gi for the CS2 install
+  - `service-rcon.yaml` — ClusterIP Service on TCP RCON port
+  - `service-game.yaml` — LoadBalancer Service on UDP 27015 (default; with NodePort/hostPort variants in commented annotations)
+  - `serviceaccount.yaml` — `clownify-api` ServiceAccount (the same one created by migrate-dev-to-k8s; this manifest only references it)
+  - `rbac.yaml` — Role granting `patch deployments/scale`, `get/list/watch deployments,pods` in the `clownify-inhouse` namespace; RoleBinding to `clownify-api` ServiceAccount
+- [ ] 7.4 Wire the cs2-server image build into the project's Tiltfile (added in migrate-dev-to-k8s) so `tilt up` builds it lazily when first referenced
+- [ ] 7.5 Add `make inhouse-image` (or document `tilt build cs2-server`) so the cs2-server image can be pre-built to avoid pulling 5+ GB on cold first lobby creation
+- [ ] 7.6 Document in `cs2-server/README.md`: image tag, plugin versions, how to upgrade matchzy, how to test RCON access (`kubectl exec` into a debug pod or `kubectl port-forward`)
+- [ ] 7.7 Document in the root README: "Running the inhouse league" — k3d port flag for UDP 27015, namespace, env vars, security note about the namespace-scoped Role
+
+## 8. Frontend: global source filter
+
+- [ ] 8.1 Create `frontend/src/hooks/useSourceFilter.js`: reads `?source=` query param, falls back to localStorage, then to `all`; exposes `(source, setSource)`; keeps URL + storage in sync
+- [ ] 8.2 Create `frontend/src/components/SourceFilter.jsx`: pill row with `All` / `Premier` / `Inhouse` buttons; uses the hook
+- [ ] 8.3 Mount the `SourceFilter` in the layout topbar so it appears on every route except `/login`
+- [ ] 8.4 Update existing API hooks (`useFeed`, `useLeaderboard`, `usePlayerProfile`, `useMatches`, `useHighlights`) to pass `source` from the hook into the request query string
+
+## 9. Frontend: polymorphic feed
+
+- [ ] 9.1 Create `frontend/src/components/feed/FeedItemRegistry.js`: object mapping `type` discriminator → card component; export an `UnknownItemCard` fallback
+- [ ] 9.2 Refactor `Feed.jsx` to read `{items, next_cursor}`, dispatch each item through the registry, key by `item.id`, paginate via cursor
+- [ ] 9.3 Move the existing match-card render into `frontend/src/components/feed/PremierMatchCard.jsx`; register under `premier_match` in the registry
+- [ ] 9.4 Create `frontend/src/components/feed/InhouseMatchCard.jsx`: team-vs-team layout with both rosters, score, map, season name, top-2 highlights, "+N more"; register under `inhouse_match`
+- [ ] 9.5 Friend filter behavior: when any friend is selected in the topbar, the feed includes items whose roster contains every selected friend; unknown / no-roster item types are excluded
+
+## 10. Frontend: admin pages (seasons, create lobby, lobby detail)
+
+- [ ] 10.1 Add route `/admin/inhouse/seasons` rendering `frontend/src/pages/AdminInhouse/Seasons.jsx`: season list + "Start new season" + "Close active season" (with confirmation dialog)
+- [ ] 10.2 Add route `/admin/inhouse/lobbies/new` rendering `pages/AdminInhouse/CreateLobby.jsx`: active-season banner (with link to `/admin/inhouse/seasons` when none active), ten-cap `PlayerMultiSelect` (friends only), map dropdown sourced from `/api/inhouse/maps`, Preview button, Launch button
+- [ ] 10.3 Add route `/admin/inhouse/lobbies/:id` rendering `pages/AdminInhouse/LobbyDetail.jsx`: status, season name, both teams, connect string (gated by `is_selected || is_admin`), cs2-server Pod state badge (absent / scaling / pending / running / terminating), Cancel button (admin-only), parsed-result link once `match_id` is set
+- [ ] 10.4 Add an "Inhouse" section in the Admin page (and/or topbar admin menu) with links to "Seasons" and "New lobby"; disable the "New lobby" entry-point with a tooltip when `/api/inhouse/status` reports `is_inhouse_runnable = false` or no active season
+
+## 11. Frontend: match detail source-aware header
+
+- [ ] 11.1 Extract today's match detail header into `frontend/src/components/match/PremierMatchHeader.jsx` (no behavior change, just an extract)
+- [ ] 11.2 Create `frontend/src/components/match/InhouseMatchHeader.jsx`: team A on left, team B on right, both rosters at equal weight (no friend-perspective reordering), season name + "Inhouse" badge instead of Premier rank / share-code
+- [ ] 11.3 Create `MatchHeader.jsx` shell that branches on `match.source` and dispatches; update the match detail page to use the shell
+- [ ] 11.4 Update the `useMatch` hook / response type to include `source` and `season_name` (for inhouse) so the header has what it needs
+
+## 12. Frontend: rating UI
+
+- [ ] 12.1 Add an "Inhouse rating" card to `frontend/src/pages/PlayerProfile.jsx`: season picker (default active), current rating, rank-among-friends in that season, games-played, rating-over-time line chart from `/api/players/:steam_id/rating-history?season_id=...`; visible only when source is `inhouse` or `all`
+- [ ] 12.2 Add a sortable "Rating" column to `frontend/src/pages/Leaderboard.jsx` plus a season picker (visible only when source includes inhouse); default rank-metric becomes Rating when source is `inhouse`
+- [ ] 12.3 Empty-state polish: when source=inhouse and no inhouse matches exist, every list page shows a friendly empty-state ("no inhouse matches yet — admins can create one from /admin/inhouse/lobbies/new") rather than a blank feed
+
+## 13. Tests
+
+- [ ] 13.1 Unit-test `app/inhouse/balance.py`: exhaustiveness, determinism, default-rating handling for missing rows, all-equal-ratings tie-break
+- [ ] 13.2 Unit-test `app/inhouse/rating.py`: expected-score symmetry, K-factor scaling, score-margin clamping at ±0.25, sum of team deltas is zero
+- [ ] 13.3 Unit-test `app/inhouse/rcon.py` against an in-process fake RCON server (login, command, response, malformed response)
+- [ ] 13.4 Unit-test `app/inhouse/webhook_auth.py` and `config_token.py`: valid signature, missing header, wrong digest, stale timestamp, expired config token
+- [ ] 13.5 Unit-test `app/inhouse/server_lifecycle.py` with a mocked kubernetes client: start when replicas=0 → patch called, start when replicas=1 → no-op, stop when replicas=1 → patch called, stop when replicas=0 → no-op, healthy poll succeeds on second tick, healthy poll times out
+- [ ] 13.6 Integration-test (against a real or kind-based k8s) the RBAC: api ServiceAccount can patch `deployments/scale`; parser-worker ServiceAccount cannot
+- [ ] 13.7 Integration-test `inhouse_season_service`: cannot start when one is open, cannot close when none open, listing returns ordered seasons
+- [ ] 13.8 Integration-test `inhouse_service.create_lobby`: end-to-end with mocked lifecycle + mocked matchzy config endpoint; verify partial-unique-index lock returns 409 on a second create; verify no-active-season returns 409
+- [ ] 13.9 Integration-test the matchzy config endpoint: valid HMAC token → 200 with config JSON; invalid/expired token → 401
+- [ ] 13.10 Integration-test the webhook endpoints with a real FastAPI client: bad signature → 401, valid `series_end` flips status and calls lifecycle.stop, valid demo upload creates a `matches` row + links `inhouse_lobbies.match_id` + calls lifecycle.stop
+- [ ] 13.11 Integration-test `rating_service.apply_inhouse_rating`: first call writes ten history rows scoped to the lobby's season; second call on same match is a no-op (idempotency); rating row keyed by `(season_id, player_steam_id)`; ratings stored are integers within ±K of base
+- [ ] 13.12 Integration-test "lobby created in season X, season X closed, parser catches up": rating still writes to season X rows, not to currently-active season Y rows
+- [ ] 13.13 Integration-test the feed endpoint shape: mixed Premier and Inhouse items interleaved by `occurred_at`, `source=premier` returns only `premier_match` items, `source=inhouse` returns only `inhouse_match` items, friend filter excludes items lacking required rosters
+- [ ] 13.14 Integration-test the source filter on every list endpoint: `source=all` matches the union; `source=premier` excludes inhouse rows; `source=inhouse` excludes premier rows
+- [ ] 13.15 Frontend component test for `SourceFilter`: clicking each pill updates URL + storage; reloading respects URL > storage > default
+- [ ] 13.16 Frontend smoke tests: admin create/lobby pages (ten-player cap, Preview disabled until season + ten + map, Launch navigates to lobby, Cancel hides connect string); seasons page (start disabled when active, close requires confirmation)
+- [ ] 13.17 Frontend snapshot test: feed renders `PremierMatchCard` and `InhouseMatchCard` correctly side-by-side and `UnknownItemCard` for a hypothetical `ai_analysis` item
+
+## 14. Documentation and cleanup
+
+- [ ] 14.1 Update `CLAUDE.md` with: the inhouse-league gotchas (idempotent rating updates, season scoping, source filter, on-demand cs2-server via k8s Deployment scaling, `matchzy_loadmatch_url` config delivery, single-concurrency via partial unique index, no inhouse_server table, no gc-bridge involvement, parser-worker rating step requires worker restart on edits), the polymorphic feed item-type registry pattern, the source-aware match-detail header convention
+- [ ] 14.2 Update root `README.md` with the inhouse league section (env vars, image build, k3d UDP port flag, namespace + RBAC note, season-management UX)
+- [ ] 14.3 Add `.env.example` entries for every new env var with comments
+- [ ] 14.4 Add a brief `cs2-server/README.md` documenting the image tag, plugin versions, how to upgrade matchzy
+- [ ] 14.5 Document the k8s manifests in `dev/k8s/inhouse/README.md`: which Service types work in which environments (LoadBalancer / NodePort / hostPort), how to inspect Pod logs (`kubectl logs -n clownify-inhouse`), how to verify RBAC (`kubectl auth can-i patch deployments/scale -n clownify-inhouse --as=system:serviceaccount:clownify:clownify-api`)
+- [ ] 14.6 Run `make check` (ruff + mypy + pytest + gc-bridge tests) and fix any issues before opening the PR
+- [ ] 14.7 Run `openspec validate add-inhouse-league` and resolve any spec validation errors
