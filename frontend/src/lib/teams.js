@@ -14,18 +14,18 @@ const HALFTIME_AFTER = 12; // rounds 1..12 are first half (Premier MR12)
 const OT_HALF_LENGTH = 3;  // first OT half = rounds 25..27, second = 28..30, etc.
 
 // True if at round R the team that started on T is currently on CT (sides
-// have flipped at least once). The flip happens between R12 and R13, then
-// every 3 rounds during OT. R is 1-indexed.
+// have flipped at least once). The flip happens between R12 and R13 (halftime),
+// then between R27 and R28 (after the first 3 OT rounds), then every 3 OT
+// rounds. CS2 Premier OT: teams DO NOT swap at the start of OT — they
+// continue on the side they ended regulation on. R is 1-indexed.
 export function teamTIsOnCtAt(round) {
-  if (round <= HALFTIME_AFTER) return false;             // first half
-  if (round <= HALFTIME_AFTER * 2) return true;          // second half
-  // Overtime: each OT half is 3 rounds. After regulation (24 rounds) the
-  // first OT half puts team T back on T (no flip), then flip every 3 rounds.
+  if (round <= HALFTIME_AFTER) return false;             // first half: team-T on T
+  if (round <= HALFTIME_AFTER * 2) return true;          // second half: team-T on CT
   const otRound = round - HALFTIME_AFTER * 2;            // 1, 2, 3, 4, …
   const otHalf = Math.ceil(otRound / OT_HALF_LENGTH);    // 1 = first OT half
-  // OT half 1: team-T on T (matches "no flip" — same as first half).
-  // OT half 2: team-T on CT. And so on.
-  return otHalf % 2 === 0;
+  // OT half 1 (R25-27): team-T stays on CT (continues from end of regulation).
+  // OT half 2 (R28-30): swap → team-T on T. And so on, alternating.
+  return otHalf % 2 === 1;
 }
 
 // Round numbers at which the sides switch (Premier MR12). idx 0 of the

@@ -10,8 +10,10 @@ side-swap rules:
 
   * Regulation halves are 12 rounds (MR12). Sides swap once at halftime
     (after round 12).
-  * Overtime halves are 3 rounds each, starting at round 25. Sides swap
-    every 3 rounds for the duration of OT.
+  * Overtime halves are 3 rounds each, starting at round 25. Teams DO
+    NOT swap at the start of OT — they continue on the side they ended
+    regulation on. Sides swap after every 3 OT rounds (R27→R28,
+    R30→R31, …).
 
 Both Python helpers and matching SQL expression builders live here so
 analysis, services, and persistence all share one source of truth.
@@ -68,8 +70,10 @@ def is_round_flipped(round_number: int) -> bool:
     """True if the round is played with sides flipped relative to ``side_start``.
 
     Regulation: R1-12 not flipped, R13-24 flipped.
-    Overtime (R25+): swap every 3 rounds. OT half 1 (R25-27) NOT flipped;
-    OT half 2 (R28-30) flipped; OT half 3 (R31-33) not flipped; etc.
+    Overtime (R25+): no swap at OT start — teams continue on the side they
+    ended regulation on. Swap every 3 OT rounds. So OT half 1 (R25-27) is
+    flipped (same as R24); OT half 2 (R28-30) is NOT flipped; OT half 3
+    (R31-33) flipped; etc.
     """
     if round_number <= HALFTIME_AFTER_ROUND:
         return False
@@ -77,7 +81,7 @@ def is_round_flipped(round_number: int) -> bool:
         return True
     ot_round = round_number - HALFTIME_AFTER_ROUND * 2
     ot_half = (ot_round + OT_HALF_LENGTH - 1) // OT_HALF_LENGTH
-    return ot_half % 2 == 0
+    return ot_half % 2 == 1
 
 
 def player_side_in_round(side_start: Any, round_number: int) -> Side | None:
@@ -94,15 +98,15 @@ def player_side_in_round(side_start: Any, round_number: int) -> Side | None:
 def is_round_flipped_sql(round_number_col: _SQLExpr) -> ColumnElement[bool]:
     """SQL boolean: same semantics as ``is_round_flipped`` for an in-query column.
 
-    OT branch uses ceil-div of ``ot_round`` by ``OT_HALF_LENGTH``; even OT
-    halves are flipped.
+    OT branch uses ceil-div of ``ot_round`` by ``OT_HALF_LENGTH``; odd OT
+    halves are flipped (no swap at OT start, swap after every 3 OT rounds).
     """
     ot_round = round_number_col - HALFTIME_AFTER_ROUND * 2
     ot_half = (ot_round + OT_HALF_LENGTH - 1) / OT_HALF_LENGTH
     return case(
         (round_number_col <= HALFTIME_AFTER_ROUND, False),
         (round_number_col <= HALFTIME_AFTER_ROUND * 2, True),
-        else_=(ot_half % 2 == 0),
+        else_=(ot_half % 2 == 1),
     )
 
 
