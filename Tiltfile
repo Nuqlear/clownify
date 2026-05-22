@@ -35,18 +35,20 @@ if not os.path.exists('.env'):
 # ---------------------------------------------------------------------------
 local_resource(
     'clownify-env-secret',
-    cmd=(
-        'kubectl create secret generic clownify-env '
-        '--namespace clownify '
-        '--from-env-file=.env '
-        '--dry-run=client -o yaml '
-        '| kubectl apply -f -'
-    ),
+    cmd='kubectl create secret generic clownify-env --namespace clownify --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -',
     deps=['.env'],
     labels=['config'],
     auto_init=True,
     allow_parallel=True,
 )
+
+# ---------------------------------------------------------------------------
+# Tilt extensions
+# ---------------------------------------------------------------------------
+# `restart_container()` is deprecated for k8s resources. `restart_process`
+# wraps the container's entrypoint with a supervisor that re-execs the
+# process on Tilt sync — same UX, supported approach.
+load('ext://restart_process', 'docker_build_with_restart')
 
 # ---------------------------------------------------------------------------
 # Image builds. Three images:
@@ -72,14 +74,16 @@ docker_build(
     ],
 )
 
-docker_build(
+# gc-bridge has only one Deployment that uses this image, so the
+# restart_process wrapper (which bakes an entrypoint into the image) is a
+# clean fit. Node's `node-globaloffensive` and `steam-user` keep in-memory
+# session state, so we can't hot-swap modules — full process re-exec.
+docker_build_with_restart(
     'clownify-gc-bridge',
     context='./gc-bridge',
+    entrypoint=['node', 'src/server.js'],
     live_update=[
         sync('./gc-bridge/src', '/app/src'),
-        # Node's `node-globaloffensive` and `steam-user` keep in-memory
-        # session state, so we can't hot-swap modules — full restart.
-        restart_container(),
     ],
 )
 

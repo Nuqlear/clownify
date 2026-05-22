@@ -36,6 +36,8 @@ k3d wraps k3s (a lightweight upstream-compatible Kubernetes distribution) in doc
 - A built-in load balancer (klipper-lb / servicelb) that accepts UDP, important for the future cs2-server exposure on UDP 27015.
 - Local-path-provisioner for PVCs (no manual storage class setup).
 
+**Kubeconfig handling.** `scripts/cluster-up.sh` passes `--kubeconfig-switch-context=false` so that `make cluster` doesn't silently retarget the developer's active kubectl context. The new `k3d-clownify` entry is still merged into `~/.kube/config` (the default `--kubeconfig-update-default=true` is unchanged), so ad-hoc `kubectl --context=k3d-clownify ...` works. The Makefile pins `kubectl --context=k3d-clownify` on every kubectl invocation, and wraps each `tilt` invocation with `KUBECONFIG="$(k3d kubeconfig write clownify)"` (a per-cluster file with the right current-context baked in) so `tilt up` doesn't depend on — or mutate — the user's main kubeconfig either.
+
 **Alternatives considered:**
 
 - **kind**: closer to "vanilla k8s", slightly heavier on cold boot. The k3s↔upstream difference doesn't show up at our scale.
@@ -171,9 +173,11 @@ docker_build(
 )
 ```
 
-For api the uvicorn `--reload` flag picks up changes once the file is synced. For parser/ingest workers (same image), Tilt's `restart_container()` triggers a fresh start since the worker loop doesn't auto-reload.
+For api the uvicorn `--reload` flag picks up changes once the file is synced.
 
-For gc-bridge, Tilt syncs `gc-bridge/src` and restart-containers — matching today's bind-mount + manual-restart UX.
+For parser/ingest workers (same `clownify-py` image, different `command:` overrides on each Deployment), there is no automatic restart on sync. The `restart_process` extension would bake a single entrypoint into the image, which conflicts with our four different per-workload commands; `restart_container()` would have worked but is deprecated for k8s resources. The developer triggers a rollout explicitly when they want fresh worker code — via the Tilt UI button or `kubectl rollout restart deploy/parser-worker deploy/ingest-worker`. The trade-off is intentional: shared-image build cost stays low, the deprecation warning stays away, and the workers' "don't auto-reload" gotcha is documented (same gotcha as compose).
+
+For gc-bridge, Tilt uses the `restart_process` extension (`docker_build_with_restart` with `entrypoint=['node', 'src/server.js']`). On `gc-bridge/src` sync, the supervisor re-execs the process inside the container — matching today's bind-mount + manual-restart UX without restarting the whole Pod.
 
 For frontend, Tilt syncs `frontend/src`; vite HMR handles the rest.
 

@@ -203,15 +203,18 @@ For empty (data-only) migrations:
 
 ## Gotchas worth knowing
 
-**Workers don't hot-reload in-process.** `ingest-worker` and
-`parser-worker` are long-running Python processes (not uvicorn `--reload`
-like the api). Tilt's `restart_container()` on `backend/app` sync is what
-picks them up — but only because Tilt restarts the Pod, not because the
-process supports reload. If Tilt isn't running (e.g. you just
-`kubectl apply`d the manifests directly), the workers run against
-whatever code is baked into the image. Symptom: rows get re-written but
-the new column data is JSON null instead of populated. Re-run
-`tilt up`, or `kubectl rollout restart deploy/parser-worker deploy/ingest-worker -n clownify`.
+**Workers don't hot-reload.** `ingest-worker` and `parser-worker` are
+long-running Python processes (no uvicorn `--reload` like the api), and
+they share the `clownify-py` image with api/migrate — which means we
+can't bake a per-process restart supervisor (`restart_process`) into the
+image without conflicting with the other workloads' `command:`
+overrides. Tilt's sync ships your edited file into all four Pods, but
+only api's uvicorn picks it up. For workers: trigger the rollout
+explicitly via `tilt trigger parser-worker` / `tilt trigger ingest-worker`
+in the Tilt UI, or `kubectl --context=k3d-clownify rollout restart
+deploy/parser-worker deploy/ingest-worker -n clownify` from the shell.
+Symptom of forgetting: rows get re-written but the new column data is
+JSON null instead of populated.
 
 **UDP ports require cluster-recreate.** k3d only honors port mappings
 declared at `k3d cluster create` time. The only UDP port we pre-map is
@@ -220,6 +223,16 @@ future change needs another UDP port, you must
 `make clean && make cluster` to recreate the cluster with the new
 mapping; you cannot add the mapping in-place. TCP ports go through Tilt
 `port_forwards` and don't have this constraint.
+
+**`make cluster` does NOT touch your active kubectl context.** k3d's
+auto-switch is suppressed via `--kubeconfig-switch-context=false` in
+`scripts/cluster-up.sh`; the context entry is still merged into
+`~/.kube/config` as `k3d-clownify`, but ad-hoc `kubectl` (outside the
+Make targets) keeps targeting whatever you were on before. To query the
+dev cluster directly, use `kubectl --context=k3d-clownify ...`. The
+Makefile pins `kubectl --context=k3d-clownify` and feeds tilt a localized
+`KUBECONFIG` (via `k3d kubeconfig write`), so Make targets work
+regardless of the user's active context.
 
 **Postgres data lives in a PVC; only `make clean` wipes it.** `make down`
 (`tilt down`) deletes Pods but leaves the `postgres-data-pvc` and

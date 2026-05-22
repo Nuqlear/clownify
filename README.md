@@ -89,6 +89,22 @@ make clean           # confirms, then deletes the k3d cluster + all PVCs
 make cluster-delete  # same as `make clean` minus the confirmation prompt
 ```
 
+### Ad-hoc kubectl
+
+`make cluster` deliberately does NOT change your active kubectl context.
+The new cluster is merged into `~/.kube/config` as `k3d-clownify`, but
+nothing about your current shell's kubectl target changes. To poke at
+the dev cluster outside of `make`:
+
+```bash
+kubectl --context=k3d-clownify -n clownify get pods
+# or, to switch the shell:
+kubectl config use-context k3d-clownify
+```
+
+Every `make ...` target pins the right context internally, so they keep
+working regardless of what your active context is.
+
 ### `SECRET_KEY`
 
 ```bash

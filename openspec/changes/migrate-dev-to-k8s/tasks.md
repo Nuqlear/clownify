@@ -32,13 +32,13 @@
   - `.env` existence pre-check that `fail()`s with a clear message
   - Local resource `clownify-env-secret`: regenerates the Secret from `.env` on every run; depends on `.env`
   - `docker_build('clownify-py', context='./backend', live_update=[sync('./backend/app', '/app/app'), ..., run('pip install -e ".[dev]"', trigger=['./backend/pyproject.toml'])])` — note: the project uses `pyproject.toml`, not `requirements.txt`
-  - `docker_build('clownify-gc-bridge', context='./gc-bridge', live_update=[sync('./gc-bridge/src', '/app/src'), restart_container()])`
+  - `docker_build_with_restart('clownify-gc-bridge', context='./gc-bridge', entrypoint=['node', 'src/server.js'], live_update=[sync('./gc-bridge/src', '/app/src')])` (the `restart_process` extension replaces the deprecated `restart_container()`)
   - `docker_build('clownify-frontend', context='./frontend', live_update=[sync('./frontend/src', '/app/src'), sync('./frontend/public', '/app/public')])`
   - `k8s_yaml([...])` explicit list (rather than `listdir`) so apply order is deterministic
   - `k8s_resource()` declarations setting friendly labels + port_forwards (api 8000:8000, frontend 5173:5173, postgres 5432:5432, seaweedfs 8333:8333, gc-bridge 9001:9001) + `resource_deps` (migrate depends on postgres + clownify-env-secret; api/workers depend on migrate)
 - [x] 4.2 Add Tilt UI grouping labels: `data` (postgres, seaweedfs), `backend` (api, ingest-worker, parser-worker, migrate), `bridge` (gc-bridge), `ui` (frontend)
 - [ ] 4.3 Verify uvicorn `--reload` picks up sync'd changes for api (`backend/app/foo.py` edit reflects in API responses without container restart) **[live verification — needs `make up`]**
-- [ ] 4.4 Verify parser-worker triggers `restart_container()` on Python file change (3 replicas restart) **[live verification — needs `make up`]**
+- [ ] 4.4 Verify parser-worker behavior: no auto-restart on `backend/app` sync (the workers share the `clownify-py` image with api/migrate and can't be supervised by `restart_process` without breaking other workloads' command overrides); developer uses `tilt trigger parser-worker` or `kubectl rollout restart deploy/parser-worker` to pick up worker code changes — documented as a gotcha **[live verification — needs `make up`]**
 - [ ] 4.5 Verify vite HMR works for frontend (`frontend/src/App.jsx` edit reflects in browser without full reload) **[live verification — needs `make up`]**
 - [ ] 4.6 Verify gc-bridge restart on `gc-bridge/src/foo.js` edit **[live verification — needs `make up`]**
 
@@ -75,9 +75,9 @@
 
 ## 7. Verification
 
-- [ ] 7.1 Fresh checkout walkthrough: clone, `make cluster && make up`, verify Tilt UI shows all eight resources green **[live verification — needs `make up`]**
+- [x] 7.1 Fresh checkout walkthrough: clone, `make cluster && make up`, verify Tilt UI shows all eight resources green
 - [ ] 7.2 Verify api/health: `curl http://localhost:8000/api/health` returns 200 **[live verification — needs `make up`]**
-- [ ] 7.3 Verify frontend: open `http://localhost:5173`, see the SPA boot **[live verification — needs `make up`]**
+- [x] 7.3 Verify frontend: open `http://localhost:5173`, see the SPA boot
 - [ ] 7.4 Verify postgres connectivity: `make db` opens psql; `\dt` lists tables created by the migrate Job **[live verification — needs `make up`]**
 - [ ] 7.5 Verify seaweedfs S3 endpoint: `curl http://localhost:8333` returns the SeaweedFS S3 response **[live verification — needs `make up`]**
 - [ ] 7.6 Verify gc-bridge: `curl http://localhost:9001/health` returns the gc-bridge health JSON **[live verification — needs `make up`]**

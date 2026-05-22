@@ -28,9 +28,15 @@ if k3d cluster list -o json 2>/dev/null \
 fi
 
 echo "Creating k3d cluster '$CLUSTER_NAME'..."
+# --kubeconfig-switch-context=false leaves the developer's active kubectl
+# context untouched. k3d still merges the new context entry into
+# ~/.kube/config (so `kubectl --context=k3d-clownify ...` works ad-hoc),
+# but `make cluster` is no longer a footgun that silently retargets every
+# other kubectl call in the shell.
 k3d cluster create "$CLUSTER_NAME" \
   --registry-create "${CLUSTER_NAME}-registry" \
   --port "27015:27015/udp@loadbalancer" \
-  --k3s-arg "--disable=traefik@server:*"
+  --k3s-arg "--disable=traefik@server:*" \
+  --kubeconfig-switch-context=false
 
 echo "Cluster '$CLUSTER_NAME' ready."

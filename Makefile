@@ -1,8 +1,17 @@
-KUBECTL    := kubectl
-KCTX_NS    := -n clownify
-TILT       := tilt
 K3D        := k3d
 CLUSTER    := clownify
+# Pin kubectl to the k3d-clownify context so every Make target is robust
+# against the developer's active kubectl context being something else
+# entirely (and against `make cluster` no longer switching it; see
+# scripts/cluster-up.sh's --kubeconfig-switch-context=false).
+KUBECTL    := kubectl --context=k3d-$(CLUSTER)
+KCTX_NS    := -n clownify
+TILT       := tilt
+# Tilt has no --context flag; instead we point it at a per-cluster
+# kubeconfig file written by `k3d kubeconfig write`, whose current-context
+# is already k3d-clownify. The user's ~/.kube/config is never read for
+# tilt invocations, so their active context stays untouched.
+TILT_KUBECONFIG = KUBECONFIG="$$($(K3D) kubeconfig write $(CLUSTER))"
 
 # Current Premier rotation. Update when Valve rotates maps. Frontend renders
 # `<img src="/maps/<match.map>.png">`, so the filename must match `matches.map`.
@@ -25,7 +34,7 @@ clean:  ## Stop the stack AND wipe the cluster (deletes PVCs + registry)
 	@printf "This deletes the '$(CLUSTER)' k3d cluster and ALL data (postgres, seaweedfs PVCs).\n"
 	@printf "Type 'yes' to confirm: "; \
 	read CONFIRM && [ "$$CONFIRM" = "yes" ] || (echo "aborted"; exit 1)
-	-$(TILT) down --delete-namespaces
+	-$(TILT_KUBECONFIG) $(TILT) down --delete-namespaces
 	-$(K3D) cluster delete $(CLUSTER)
 
 cluster:  ## Create the local k3d cluster (idempotent)
@@ -38,7 +47,7 @@ db:  ## Open psql against the dev database
 	$(KUBECTL) exec -it $(KCTX_NS) deploy/postgres -- psql -U clownify -d clownify
 
 down:  ## Stop the stack (cluster + PVCs preserved)
-	$(TILT) down
+	$(TILT_KUBECONFIG) $(TILT) down
 
 logs:  ## Tail logs: `make logs` (all) or `make logs s=api` (one service)
 ifdef s
@@ -56,7 +65,7 @@ maps:  ## Download official radar PNGs + map-data.json into frontend/public/maps
 	$(KUBECTL) cp clownify/$$POD:/root/.awpy/maps/map-data.json frontend/public/maps/map-data.json
 
 migrate:  ## Re-run the migrate Job (alembic upgrade head)
-	$(TILT) trigger migrate
+	$(TILT_KUBECONFIG) $(TILT) trigger migrate
 
 migration:  ## Autogenerate a new migration: make migration name=add_xyz
 ifndef name
@@ -80,4 +89,4 @@ seed:  ## Seed admin creds + friends from $(CFG) and wake ingest (FLAGS=--no-wak
 
 up:  ## Start the stack (creates cluster if absent, then `tilt up`)
 	@scripts/cluster-up.sh
-	$(TILT) up
+	$(TILT_KUBECONFIG) $(TILT) up
