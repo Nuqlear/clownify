@@ -1,6 +1,6 @@
 ## 1. Prereqs and cluster bootstrap
 
-- [ ] 1.1 Add prerequisite-tool checks: produce `scripts/check-dev-prereqs.sh` that verifies `k3d` ≥ 5.6, `kubectl` ≥ 1.28, `tilt` ≥ 0.33, and `docker` are installed; print install hints per OS
+- [ ] 1.1 Add prerequisite-tool checks: produce `scripts/check-dev-prereqs.sh` that verifies `k3d` ≥ 5.6, `kubectl` ≥ 1.28, `tilt` ≥ 0.33, `docker`, and `jq` (used by `cluster-up.sh`) are installed; print install hints per OS
 - [ ] 1.2 Write `scripts/cluster-up.sh` that runs `k3d cluster list -o json | jq -e '.[] | select(.name=="clownify")'` and only creates the cluster if absent; the create command uses `--registry-create clownify-registry --port "27015:27015/udp@loadbalancer" --k3s-arg "--disable=traefik@server:*"`
 - [ ] 1.3 Add `make cluster` and `make cluster-delete` Makefile targets wrapping the scripts above
 

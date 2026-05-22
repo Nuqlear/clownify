@@ -18,7 +18,7 @@ The system SHALL maintain an `inhouse_seasons` table holding one row per season 
 
 ### Requirement: Admin manages seasons
 
-An admin SHALL be able to: (a) list all seasons (active + closed) ordered by `started_at` descending; (b) start a new season by name (rejected if one is already active); (c) close the active season (no-op if none is active). Closing a season SHALL NOT mutate any existing rating row; it only marks the season terminated.
+An admin SHALL be able to: (a) list all seasons (active + closed) ordered by `started_at` descending; (b) start a new season by name (rejected if one is already active); (c) close the active season (rejected with HTTP 409 if no season is active). Closing a season SHALL NOT mutate any existing rating row; it only marks the season terminated.
 
 #### Scenario: Start a new season after closing the previous
 - **WHEN** the active season is closed and the admin posts a new-season request with name "Spring 2026"
@@ -65,8 +65,8 @@ For every inhouse lobby, the backend SHALL partition the ten selected players in
 - **THEN** the balancer treats their rating as 1000 (the season's base rating) for the purposes of the split, even if the same friend has a rating row in a closed prior season
 
 #### Scenario: Deterministic tie-break
-- **WHEN** two distinct partitions yield identical |sum(A) - sum(B)| values
-- **THEN** the backend selects the partition whose team A contains the player with the lowest SteamID, producing the same teams on repeated requests for the same input
+- **WHEN** two or more distinct partitions yield identical |sum(A) - sum(B)| values
+- **THEN** the backend totally orders candidate partitions by the lexicographically smaller ascending-SteamID list of team A, then ascending-SteamID list of team B, and selects the first; this produces the same teams on repeated requests for the same input
 
 #### Scenario: Preview endpoint does not scale up the server
 - **WHEN** the admin posts a preview request with ten player ids and a map under an active season
@@ -87,6 +87,18 @@ The database SHALL enforce that at most one `inhouse_lobbies` row has `status IN
 #### Scenario: New lobby after the previous one terminates
 - **WHEN** the previous inhouse lobby has reached `complete` or `cancelled`
 - **THEN** a new creation request proceeds normally (subject to active-season and other guards)
+
+### Requirement: Lobby status transitions from pending to live on matchzy series_start
+
+When matchzy posts a `series_start` (or first per-round event indicating the match has begun) to the match-event webhook endpoint, the backend SHALL transition the matching `inhouse_lobbies.status` from `pending` to `live` and set `started_at = now()`. If the lobby is already `live`, `complete`, or `cancelled`, the event SHALL be acknowledged with HTTP 200 and no row mutation.
+
+#### Scenario: Series-start flips pending to live
+- **WHEN** matchzy posts a `series_start` event referencing a lobby currently in `pending` status
+- **THEN** the row's `status` becomes `live`, `started_at` is set to `now()`, and the response is HTTP 200
+
+#### Scenario: Series-start on a non-pending lobby is a no-op
+- **WHEN** matchzy posts a `series_start` event referencing a lobby in `live`, `complete`, or `cancelled` status
+- **THEN** the response is HTTP 200 and no row is altered
 
 ### Requirement: On-demand cs2-server lifecycle via Kubernetes
 
@@ -116,12 +128,12 @@ The CS2 dedicated server SHALL be deployed as a Kubernetes Deployment with `repl
 - **WHEN** the Deployment scales but `readyReplicas` does not reach 1 within the configured timeout (default 90 seconds)
 - **THEN** the backend scales the Deployment back to 0, marks the lobby `cancelled`, and returns HTTP 504 identifying the timeout
 
-### Requirement: Kubernetes API access scoped to inhouse namespace
+### Requirement: Kubernetes API access scoped to the clownify namespace
 
-The api Pod's ServiceAccount SHALL have a Role granting `patch` on `deployments/scale` and `get`/`list`/`watch` on `deployments` and `pods` within the inhouse namespace only. The Role SHALL NOT grant cluster-wide privileges, write access to other resources, or node-level access. parser-worker, ingest-worker, gc-bridge, and frontend Pods SHALL run under different ServiceAccounts that do NOT have this Role bound.
+The api Pod's ServiceAccount (`clownify-api`, created by the prereq change in the `clownify` namespace) SHALL be granted a Role in the `clownify` namespace permitting `patch` on `deployments/scale` and `get`/`list`/`watch` on `deployments` and `pods`. The cs2-server Deployment SHALL live in the same `clownify` namespace, so no cross-namespace RoleBinding is needed. The Role SHALL NOT grant cluster-wide privileges, write access to other resources, or node-level access. parser-worker, ingest-worker, gc-bridge, and frontend Pods SHALL run under different ServiceAccounts that do NOT have this Role bound.
 
 #### Scenario: RBAC permits scaling only
-- **WHEN** the api Pod's lifecycle module patches `deployments/scale` for `cs2-server`
+- **WHEN** the api Pod's lifecycle module patches `deployments/scale` for `cs2-server` in the `clownify` namespace
 - **THEN** the operation succeeds; an analogous attempt to delete the Deployment or modify its spec (beyond `/scale`) fails with HTTP 403 from the k8s API
 
 #### Scenario: Other workloads cannot scale
@@ -178,11 +190,11 @@ The backend SHALL expose two endpoints — match-event and demo-upload — for m
 
 ### Requirement: Match-end event handling
 
-When matchzy POSTs a `series_end` (or equivalent terminal) event to the match-event endpoint, the backend SHALL flip the corresponding `inhouse_lobbies.status` to `complete`, set `ended_at = now()`, and scale the cs2-server Deployment to 0. Per-round events MAY be ignored in this change.
+When matchzy POSTs a `series_end` (or equivalent terminal) event to the match-event endpoint, the backend SHALL flip the corresponding `inhouse_lobbies.status` to `complete` and set `ended_at = now()`. The cs2-server Deployment SHALL NOT be scaled down on `series_end` alone — the server must remain running so matchzy can upload the demo. Scale-down happens once **both** the `series_end` event and the demo upload have been processed (see the demo-upload requirement). Per-round events MAY be ignored in this change.
 
-#### Scenario: Series-end flips status and scales down
+#### Scenario: Series-end flips status without scaling down
 - **WHEN** matchzy posts a `series_end` event referencing the active lobby's matchid
-- **THEN** `inhouse_lobbies.status` becomes `complete`, `ended_at` is set, and the cs2-server Deployment is scaled to 0
+- **THEN** `inhouse_lobbies.status` becomes `complete`, `ended_at` is set, and the cs2-server Deployment remains at `replicas: 1` so matchzy can upload the demo
 
 #### Scenario: Series-end for unknown matchid
 - **WHEN** matchzy posts an event whose matchid does not match any `inhouse_lobbies` row
@@ -190,11 +202,15 @@ When matchzy POSTs a `series_end` (or equivalent terminal) event to the match-ev
 
 ### Requirement: Demo upload handoff to the parse pipeline
 
-When matchzy POSTs a demo to the demo-upload endpoint (authenticated by HMAC), the backend SHALL store the demo in S3 under the same key shape as Premier demos, insert a `matches` row with `source = "inhouse"`, `download_status = "complete"`, `analysis_status = "pending"`, and link the `inhouse_lobbies.match_id` to the new row. The `matches.share_code` SHALL be NULL for inhouse rows. The existing parser-worker `parse` job SHALL then claim and parse the demo identically to Premier demos. After both `series_end` and demo upload have been processed, the cs2-server Deployment SHALL be scaled to 0 if it has not already been.
+When matchzy POSTs a demo to the demo-upload endpoint (authenticated by HMAC), the backend SHALL store the demo in S3 under the same bucket, auth, and retention as Premier demos using a source-prefixed object key (`demos/inhouse-<matchzy-matchid>.dem.bz2`), insert a `matches` row with `match_type = "inhouse"`, `download_status = "complete"`, `analysis_status = "pending"`, and link the `inhouse_lobbies.match_id` to the new row. The `matches.share_code` SHALL be NULL for inhouse rows. The existing parser-worker `parse` job SHALL then claim and parse the demo identically to Premier demos. Once both the `series_end` event and the demo upload have been processed for a given lobby, the backend SHALL scale the cs2-server Deployment back to 0. The scale-down SHALL be idempotent — duplicate completion events SHALL NOT trigger redundant scale operations.
 
-#### Scenario: Demo received and queued
-- **WHEN** matchzy uploads a demo for the active inhouse lobby
-- **THEN** the demo is written to S3, a new `matches` row exists with `source = "inhouse"` and `analysis_status = "pending"`, `inhouse_lobbies.match_id` references it, and the cs2-server Deployment is scaled to 0
+#### Scenario: Demo received and queued, server scales down
+- **WHEN** matchzy uploads a demo for an inhouse lobby that has already received its `series_end` event
+- **THEN** the demo is written to S3 at `demos/inhouse-<matchzy-matchid>.dem.bz2`, a new `matches` row exists with `match_type = "inhouse"` and `analysis_status = "pending"`, `inhouse_lobbies.match_id` references it, and the cs2-server Deployment is scaled to 0
+
+#### Scenario: Demo arrives before series_end (out-of-order)
+- **WHEN** matchzy uploads the demo before posting `series_end`
+- **THEN** the demo is stored and the `matches` row is created, but the cs2-server is NOT scaled down until `series_end` also arrives
 
 #### Scenario: Demo received for unknown matchid
 - **WHEN** matchzy uploads a demo whose matchid does not match any `inhouse_lobbies` row
@@ -202,7 +218,7 @@ When matchzy POSTs a demo to the demo-upload endpoint (authenticated by HMAC), t
 
 #### Scenario: Duplicate demo upload
 - **WHEN** matchzy uploads the same demo twice (retry after a network blip)
-- **THEN** the second upload is detected as a duplicate (same matchzy matchid → `inhouse_lobbies.match_id` already set) and the backend returns HTTP 200 without inserting a second `matches` row or overwriting the existing demo
+- **THEN** the second upload is detected as a duplicate (same matchzy matchid → `inhouse_lobbies.match_id` already set) and the backend returns HTTP 200 without inserting a second `matches` row or overwriting the existing demo; the scale-down does not run a second time
 
 ### Requirement: Per-player season-scoped inhouse ELO rating
 
@@ -222,7 +238,7 @@ The system SHALL maintain `player_inhouse_rating` rows keyed by `(season_id, pla
 
 ### Requirement: Post-parse rating update for inhouse matches
 
-After the parser-worker successfully writes per-round outcomes and per-player stats for a match where `matches.source = "inhouse"`, the backend SHALL compute and apply ELO deltas for the ten players in that match exactly once, within the season the lobby was created under. The update SHALL write one `inhouse_rating_history` row per player containing `season_id`, `rating_before`, `rating_after`, and `delta`, and SHALL update `player_inhouse_rating.(rating, games_played)` atomically.
+After the parser-worker successfully writes per-round outcomes and per-player stats for a match where `matches.match_type = "inhouse"`, the backend SHALL compute and apply ELO deltas for the ten players in that match exactly once, within the season the lobby was created under. The update SHALL write one `inhouse_rating_history` row per player containing `season_id`, `rating_before`, `rating_after`, and `delta`, and SHALL update `player_inhouse_rating.(rating, games_played)` atomically.
 
 #### Scenario: Rating update runs once on first parse
 - **WHEN** an inhouse match completes its first successful parse
@@ -233,7 +249,7 @@ After the parser-worker successfully writes per-round outcomes and per-player st
 - **THEN** the rating update writes history rows with `season_id = X` and updates `player_inhouse_rating` rows scoped to season X (not the currently-active season)
 
 #### Scenario: No rating update for Premier matches
-- **WHEN** a `matches` row with `source = "premier"` is parsed
+- **WHEN** a `matches` row with `match_type = "premier"` is parsed
 - **THEN** no `inhouse_rating_history` rows are written and no `player_inhouse_rating` row is altered
 
 ### Requirement: Idempotent rating updates on re-parse

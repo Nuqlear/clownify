@@ -141,7 +141,7 @@ Every workload gets its own ServiceAccount (`clownify-api`, `clownify-parser-wor
 
 Why per-workload (and not one shared `default` SA):
 
-- Future RBAC needs the granularity. `add-inhouse-league` grants the api SA `patch deployments/scale` in the `clownify-inhouse` namespace. Granting that to a shared SA would over-privilege parser-worker, gc-bridge, etc.
+- Future RBAC needs the granularity. `add-inhouse-league` grants the api SA `patch deployments/scale` in the `clownify` namespace. Granting that to a shared SA would over-privilege parser-worker, gc-bridge, etc.
 - It's free: ServiceAccount objects are tiny and unprivileged by default.
 
 The manifests define the ServiceAccounts inline in each service's YAML file; each Deployment references its SA via `spec.template.spec.serviceAccountName`.

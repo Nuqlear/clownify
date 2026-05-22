@@ -44,9 +44,9 @@ The repository SHALL organize Kubernetes manifests under `dev/k8s/` as a flat di
 - **WHEN** an engineer runs `kubectl apply -f dev/k8s/` against the `clownify` cluster
 - **THEN** every resource is created/updated; no kustomize build step is required
 
-#### Scenario: Manifests are dev-only
-- **WHEN** an engineer reads the Service definitions
-- **THEN** every Service uses `type: ClusterIP` (no LoadBalancer, no NodePort, no Ingress); host access is the Tilt port-forwards' responsibility
+#### Scenario: Core stack Services are ClusterIP
+- **WHEN** an engineer reads the Service definitions for the eight workloads delivered by this change (postgres, seaweedfs, api, ingest-worker, parser-worker, migrate, gc-bridge, frontend)
+- **THEN** every Service uses `type: ClusterIP` (no LoadBalancer, no NodePort, no Ingress); host access is the Tilt port-forwards' responsibility. Follow-on changes MAY introduce non-ClusterIP Services for workloads that cannot be exposed via `kubectl port-forward` (notably UDP), but SHALL document the carve-out in their own spec.
 
 ### Requirement: Shared Python image for api/migrate/workers
 
@@ -144,7 +144,7 @@ Postgres and seaweedfs data SHALL persist on PersistentVolumeClaims in the `clow
 
 ### Requirement: Makefile target names preserved
 
-The post-migration `Makefile` SHALL preserve the existing target names so developer muscle memory continues to work: `make up`, `make down`, `make clean`, `make logs`, `make migrate`, `make migration`, `make check`, `make db`, `make seed`, `make maps`. The implementations move from `docker compose` to `kubectl exec` / `tilt trigger` / `tilt up`, but the target names and their externally-observable behavior SHALL match the pre-migration semantics.
+The post-migration `Makefile` SHALL preserve the existing target names so developer muscle memory continues to work: `make up`, `make down`, `make clean`, `make logs`, `make migrate`, `make migration`, `make check`, `make db`, `make seed`, `make maps`. The implementations move from `docker compose` to `kubectl exec` / `tilt trigger` / `tilt up`, but the target names and their externally-observable behavior SHALL match the pre-migration semantics. Additive targets `make cluster` and `make cluster-delete` MAY be introduced to expose cluster lifecycle explicitly.
 
 #### Scenario: make logs
 - **WHEN** the developer runs `make logs s=api`

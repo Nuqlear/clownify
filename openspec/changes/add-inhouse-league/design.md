@@ -2,7 +2,7 @@
 
 Clownify today is a Premier-only pipeline: `ingest-worker` walks each friend's Steam share-code chain via the `gc-bridge` sidecar, the `parser-worker` parses every demo with awpy, and the React SPA presents feed / match detail / leaderboard / player profile views. There is no way to organize a 5v5 between a specific set of friends, no server hosting, no demo-receipt path that isn't initiated by the backend pulling from Valve's CDN, no per-friend competitive rating distinct from raw HLTV stats, no season concept, and the feed assumes every item is a Premier match shown from a friend's perspective.
 
-This change adds (1) an on-demand self-hosted CS2 dedicated server running as a Kubernetes Deployment that scales 0↔1 on demand, (2) an admin lobby-creation flow gated by a season, (3) a matchzy-driven runtime, (4) an HMAC-authenticated demo intake path, (5) a season-scoped ELO rating system layered on top of the existing parse pipeline, (6) a polymorphic feed that interleaves Premier and Inhouse items and is forward-compatible with future item types, (7) a source-aware match-detail header that uses a team-vs-team layout for inhouse matches instead of the friend-perspective layout, and (8) a global "source" filter so users can scope every list view to Premier, Inhouse, or both.
+This change adds (1) an on-demand self-hosted CS2 dedicated server running as a Kubernetes Deployment that scales 0↔1 on demand, (2) an admin lobby-creation flow gated by a season, (3) a matchzy-driven runtime, (4) an HMAC-authenticated demo intake path, (5) a season-scoped ELO rating system layered on top of the existing parse pipeline, (6) a polymorphic feed that interleaves Premier and Inhouse items and is forward-compatible with future item types, (7) a match-type-aware match-detail header that uses a team-vs-team layout for inhouse matches instead of the friend-perspective layout, and (8) a global "match type" filter so users can scope every list view to Premier, Inhouse, or both.
 
 The change **depends on a separate prerequisite change `migrate-dev-to-k8s`** that moves the existing six services from docker-compose to Kubernetes manifests with k3d + Tilt for the dev loop. With that prereq in place, `add-inhouse-league` is k8s-native end-to-end: no compose code path, no Docker SDK, no docker socket, no dev/prod drift.
 
@@ -12,11 +12,11 @@ The change **depends on a separate prerequisite change `migrate-dev-to-k8s`** th
 
 - Admin creates an inhouse lobby by picking ten friends and a map; teams are auto-balanced by ELO scoped to the active season.
 - A self-hosted CS2 server (Kubernetes Deployment with matchzy installed) is scaled to 1 replica on demand at lobby-creation time and scaled back to 0 after the match terminates. Idle clusters consume no CS2 Pod.
-- The inhouse demo flows through the existing `parser-worker` parse path with **no special-casing** in the parse code itself — the only branch is a post-parse rating-update step gated on `matches.source = "inhouse"`.
+- The inhouse demo flows through the existing `parser-worker` parse path with **no special-casing** in the parse code itself — the only branch is a post-parse rating-update step gated on `matches.match_type = "inhouse"`.
 - Per-friend ELO rating is persisted per season with per-match history; updates are idempotent on re-parse.
 - Admin can start and close seasons; closing a season ends rating updates for it; starting a new season resets ratings to base (1000) without disturbing past-season history.
 - The feed endpoint returns a heterogeneous list of typed items (`premier_match`, `inhouse_match`, …) ordered by event time, with a frontend card registry keyed by `type` so future item types land without touching the existing renderers.
-- The match-detail page branches on `matches.source`: Premier keeps friend-perspective layout, Inhouse renders team-vs-team in the order recorded on `inhouse_lobbies`.
+- The match-detail page branches on `matches.match_type`: Premier keeps friend-perspective layout, Inhouse renders team-vs-team in the order recorded on `inhouse_lobbies`.
 - Every list view (feed, leaderboard, profile, matches list, highlights) responds to a global `source = all | premier | inhouse` filter, with `all` as the default.
 - Same code paths in dev and prod. The api Pod's lifecycle module talks to the k8s API identically against k3d (dev) and the prod cluster.
 
@@ -57,12 +57,12 @@ The Pod template:
 
 `app/inhouse/server_lifecycle.py` is the **only** module that talks to the k8s API. It uses the official `kubernetes` Python client with in-cluster config (mounted ServiceAccount token at `/var/run/secrets/kubernetes.io/serviceaccount`).
 
-The api Pod runs under a dedicated `clownify-api` ServiceAccount with a `Role` binding granting:
+The api Pod runs under the `clownify-api` ServiceAccount (created in the `clownify` namespace by the prereq change). The cs2-server Deployment lives in the same `clownify` namespace. This change adds a `Role` (in `clownify`) bound to `clownify-api` granting:
 
 - `apps/v1`: `get`, `list`, `watch`, `patch` on `deployments` (specifically the `/scale` subresource for `patch`)
 - `core/v1`: `get`, `list`, `watch` on `pods`
 
-…all scoped to the inhouse namespace (`clownify-inhouse` by default). No cluster-wide permissions. parser-worker, ingest-worker, gc-bridge, and frontend Pods use different ServiceAccounts without this Role bound.
+No cross-namespace RoleBinding is needed. No cluster-wide permissions. parser-worker, ingest-worker, gc-bridge, and frontend Pods use different ServiceAccounts in the same namespace without this Role bound.
 
 Lifecycle module API:
 
@@ -108,7 +108,7 @@ Lifecycle:
 
 1. Backend scales the cs2-server Deployment to 1; waits for Ready.
 2. Backend opens an RCON connection to the cs2-server ClusterIP Service.
-3. Backend issues `matchzy_loadmatch_url https://api.clownify.svc/api/inhouse/lobbies/{id}/matchzy-config?token=<hmac>`.
+3. Backend issues `matchzy_loadmatch_url http://api.clownify.svc.cluster.local:8000/api/inhouse/lobbies/{id}/matchzy-config?token=<hmac>` (plain HTTP — traffic stays inside the cluster network; no TLS plumbing in scope).
 4. matchzy (running in the cs2-server Pod) GETs that URL from inside the cluster.
 5. api validates the HMAC, renders the JSON config from the live `inhouse_lobbies` row, returns 200.
 6. matchzy loads the match.
@@ -123,7 +123,9 @@ The per-lobby HMAC token is signed over `(lobby_id, expiry)` with `MATCHZY_CONFI
 
 ### D5. Webhook authentication: HMAC-SHA256 + timestamp window
 
-Both webhook endpoints (`POST /api/inhouse/webhooks/match-event` and `POST /api/inhouse/webhooks/demo`) authenticate via HMAC-SHA256 over the raw request body, signed with `MATCHZY_WEBHOOK_SECRET`. Signature arrives in `X-Matchzy-Signature`; `X-Matchzy-Timestamp` gates replay (reject if older than 5 minutes). Reject without state change on missing/malformed/stale/bad-signature requests.
+Both webhook endpoints (`POST /api/inhouse/webhooks/match-event` and `POST /api/inhouse/webhooks/demo`) authenticate via HMAC-SHA256 over the canonical string `"<timestamp>.<raw-request-body>"`, signed with `MATCHZY_WEBHOOK_SECRET`. The signature arrives in header `X-Matchzy-Signature: sha256=<hex>`; the timestamp arrives in header `X-Matchzy-Timestamp: <unix-seconds>`. Reject (HTTP 401, no state change) when any of the following are true: signature header missing or malformed; timestamp header missing or older than 5 minutes; computed HMAC does not match.
+
+Note: matchzy upstream may not natively emit these exact header names or this canonical string. If the upstream signing format differs, the cs2-server image ships a small adapter (or matchzy is configured per its docs) to produce this contract. Document the exact mapping in `cs2-server/README.md` so matchzy upgrades preserve the signing format.
 
 Note: `MATCHZY_WEBHOOK_SECRET` (events + demo) and `MATCHZY_CONFIG_AUTH_SECRET` (config fetch) are deliberately separate keys so a compromise of one doesn't escalate.
 
@@ -140,7 +142,7 @@ Closing a season is a single UPDATE setting `ended_at = now()` on the active row
 
 ### D7. Auto-balance algorithm: brute-force exhaustive partition
 
-For ten players there are `C(10,5) / 2 = 126` distinct A-vs-B partitions. Enumerating all 126, computing |sum(A) - sum(B)|, and picking the minimum is trivial. Tie-break: pick the partition whose team A contains the lowest SteamID — this makes the algorithm deterministic and testable.
+For ten players there are `C(10,5) / 2 = 126` distinct A-vs-B partitions. Enumerating all 126, computing |sum(A) - sum(B)|, and picking the minimum is trivial. Tie-break: total-order candidate partitions by the lexicographically smaller ascending-SteamID list of team A, then ascending-SteamID list of team B — this makes the algorithm fully deterministic (a "lowest SteamID in team A" rule alone could leave two valid partitions).
 
 ### D8. Rating: ELO with score-margin scaling
 
@@ -153,15 +155,15 @@ actual_A = win_indicator + bounded_margin_bonus
 delta_A = K * (actual_A - expected_A)
 ```
 
-`win_indicator` is `1.0` if A won, `0.0` if A lost, `0.5` if tied. `bounded_margin_bonus` is `clamp(0, (score_A - score_B) / 13, 0.25)` for wins (negative of that for losses), capped at ±0.25. Each player gets the team delta. Per-player carry of personal performance is out of scope.
+`win_indicator` is `1.0` if A won, `0.0` if A lost, `0.5` if tied. `bounded_margin_bonus` is `clamp(0, (score_A - score_B) / 13, 0.25)` for wins (negative of that for losses), capped at ±0.25. This means `actual_A` can exceed the conventional `[0, 1]` ELO range (up to `1.25` on a 13-0 win, down to `-0.25` on a 0-13 loss). This is intentional — the score margin rewards/punishes blowouts beyond what vanilla ELO would allow. The sum `actual_A + actual_B` always equals 1.0 so team deltas remain zero-sum. Each player gets the team delta. Per-player carry of personal performance is out of scope.
 
 ### D9. Idempotent rating updates
 
 `inhouse_rating_history` has `UNIQUE (match_id, player_steam_id)`. The rating-update step uses `INSERT ... ON CONFLICT DO NOTHING` inside a transaction that also updates `player_inhouse_rating`. If any row already exists for this match the whole transaction is a no-op. Protects against admin re-parse, parser-worker retry, and accidental duplicate enqueue.
 
-### D10. matches.source column instead of a separate join table
+### D10. Extend match_type enum, no new column
 
-`matches.source` is NOT NULL enum (`premier` / `inhouse`, default `premier`). All downstream reads (feed, leaderboard, profile, match detail) key off `matches`; the source filter is a single additional predicate. `inhouse_lobbies` remains as the sidecar entity holding pre-match state and team identity, linked via `inhouse_lobbies.match_id` once the demo arrives.
+The existing `matches.match_type` enum (`premier` / `competitive` / `wingman`) gains one new value: `inhouse`. We considered a separate `matches.source` column (`premier` / `inhouse`) but rejected it as redundant: an inhouse demo has no Valve ranked mode (`m_iCompetitiveRankType` is unset), and a Valve-ingested demo always has one — so one column carries both pieces of information without conflation. The parser sets `match_type` to whichever value applies; downstream reads (feed, leaderboard, profile, match detail) filter on `match_type` with a single additional predicate. `inhouse_lobbies` remains as the sidecar entity holding pre-match state and team identity, linked via `inhouse_lobbies.match_id` once the demo arrives.
 
 ### D11. Single concurrency via partial unique index — no `inhouse_server` table
 
@@ -210,13 +212,15 @@ Implementation: two header components — `PremierMatchHeader.jsx`, `InhouseMatc
 
 `InhouseMatchCard` shows team A and team B side by side, both 5-player rosters, final score, map, season name, date, up to two highlight teasers. No friend-perspective slicing. Friend filtering operates on inclusion (card appears if every selected friend is in either roster).
 
-### D15. Match completion signal: matchzy webhook only, no fallback timer in this change
+### D15. Match completion + scale-down: AND of series_end and demo upload
 
-Trust the matchzy `series_end` webhook. A periodic sweep that times out pending/live rows older than 2h is deferred. If the webhook never arrives, the admin can manually cancel from the lobby page — that scales the Deployment to 0.
+The cs2-server is **not** scaled down on `series_end` alone — matchzy uploads the demo after series_end, so the server must remain running until that POST completes. Scale-down fires when **both** events have been processed for a given lobby, in either order. We track this with two boolean columns on `inhouse_lobbies` (`series_end_received_at`, `demo_uploaded_at`); whichever event arrives second performs the scale-down inside the same transaction that records its timestamp, with a guard to ensure idempotency (don't re-scale on a duplicate event).
 
-### D16. Demo storage uses the same key shape as Premier
+Trust the matchzy webhooks. A periodic sweep that times out pending/live rows older than 2h is deferred. If a webhook never arrives, the admin can manually cancel from the lobby page — that scales the Deployment to 0 unconditionally.
 
-Premier demos live in S3 under `demos/<matchid>.dem.bz2`. Inhouse demos use `demos/inhouse-<matchzy-matchid>.dem.bz2` — same bucket, same auth, same retention. Parsing reads the demo by `matches.demo_key` regardless of source.
+### D16. Demo storage uses the same bucket but a source-prefixed key
+
+Premier demos live in S3 at `demos/<matchid>.dem.bz2`. Inhouse demos use `demos/inhouse-<matchzy-matchid>.dem.bz2` — **same bucket, same auth, same retention**, only the key prefix differs to keep premier/inhouse demos separately searchable. Parsing reads the demo by `matches.demo_key` regardless of source — the parser doesn't care about the key shape, only the URL.
 
 ### D17. UDP 27015 exposure
 
@@ -251,7 +255,7 @@ CS2 needs UDP 27015 reachable for friends to connect. In k8s:
 
 **[R11] Source filter UI on empty inhouse data** → selecting `inhouse` with no matches yet shows a blank page. Mitigation: explicit empty-state ("no inhouse matches yet — admins can create one from /admin/inhouse/lobbies/new").
 
-**[R12] Premier path regression** → only Premier-touching changes are (a) the new `matches.source` column with a default, (b) the polymorphic feed envelope (which still surfaces every Premier match as a `premier_match` item with the same payload), and (c) the post-parse rating step gated on `source = "inhouse"`. Integration tests cover both paths.
+**[R12] Premier path regression** → only Premier-touching changes are (a) the `match_type` enum extension (no rewriting of existing rows), (b) the polymorphic feed envelope (which still surfaces every Premier match as a `premier_match` item with the same payload), and (c) the post-parse rating step gated on `match_type = "inhouse"`. Integration tests cover both paths.
 
 **[R13] Polymorphic feed regression on frontend** → existing Premier card behavior must be preserved when extracted. Mitigation: `PremierMatchCard` is a carve-out of today's render logic, not a rewrite; visual/interaction tests pin it.
 
@@ -261,22 +265,22 @@ CS2 needs UDP 27015 reachable for friends to connect. In k8s:
 
 1. **Prereq change `migrate-dev-to-k8s` lands first.** This change does not start until k3d + Tilt is the dev workflow and the prod cluster mirrors the same Service / Deployment shapes.
 2. **Schema migration** (one Alembic revision):
-   - Add `matches.source` enum (`premier`, `inhouse`), NOT NULL, default `premier`. Backfill all existing rows to `premier`.
+   - Extend the existing `matches.match_type` enum to include `inhouse` (no new column; existing rows keep their Valve-mode values).
    - Create `inhouse_seasons`, `inhouse_lobbies`, `player_inhouse_rating`, `inhouse_rating_history` tables.
    - `player_inhouse_rating` PK is `(season_id, player_steam_id)`.
    - Add `UNIQUE INDEX inhouse_one_active_lobby ON inhouse_lobbies ((true)) WHERE status IN ('pending', 'live')`.
    - Add `UNIQUE (match_id, player_steam_id)` on `inhouse_rating_history`.
    - Add partial unique index `UNIQUE (true) WHERE ended_at IS NULL` on `inhouse_seasons` to enforce single active season.
-3. **K8s manifests for the cs2-server** live in `dev/k8s/inhouse/`: Deployment, PVC, ClusterIP Service for RCON, LoadBalancer/NodePort Service for UDP 27015, ServiceAccount, Role, RoleBinding.
+3. **K8s manifest for the cs2-server** is a single flat file `dev/k8s/cs2-server.yaml` (matching the prereq's flat-no-kustomize layout): Deployment (replicas: 0), PVC for the install, ClusterIP Service for RCON, LoadBalancer Service for UDP 27015 (the one carve-out documented in the prereq spec), Role + RoleBinding granting the prereq's `clownify-api` ServiceAccount the scale permission within the `clownify` namespace. All resources in the existing `clownify` namespace — no new namespace.
 4. **Backend code** lands behind a `Settings.is_inhouse_runnable` gate (true iff `CS2_RCON_PASSWORD` + `MATCHZY_WEBHOOK_SECRET` + `CS2_PUBLIC_HOST` are set AND the in-cluster ServiceAccount token is mountable). When missing, the UI's "New inhouse lobby" affordance is disabled with a tooltip.
 5. **Feed refactor** is internal: the existing `/api/feed` endpoint's response shape changes from a flat list of match objects to the typed-items envelope. Frontend updates in the same change. No external API consumers to version against.
 6. **No data migration of stats**. Inhouse ratings only exist within a season; the first season starts with everyone at 1000.
-7. **Rollback**: drop the four new tables and `matches.source` column; revert the feed endpoint; remove the k8s manifests. Premier path is untouched.
+7. **Rollback**: drop the four new tables; revert the feed endpoint; remove the k8s manifest. The `match_type` enum still carries the `inhouse` value (Postgres can't easily drop an enum value once added), but no inhouse rows exist, so nothing references it. Premier path is untouched.
 
 ## Open Questions
 
 - **Map pool source of truth**: `INHOUSE_MAP_POOL` env list for now (`de_mirage`, `de_inferno`, `de_anubis`, `de_nuke`, `de_ancient`, `de_dust2`, `de_overpass`). A config table is overkill for a 10-person league.
-- **UDP Service type in prod**: LoadBalancer vs NodePort vs hostPort. Decision punted to deployment time; the manifests in `dev/k8s/inhouse/` ship LoadBalancer as the default with NodePort/hostPort variants documented.
+- **UDP Service type in prod**: prod manifests live in the separate prod-manifests repo. The dev manifest in `dev/k8s/cs2-server.yaml` uses LoadBalancer because k3d's klipper-lb routes the pre-mapped UDP 27015 host port to it.
 - **Connect-info recipient list**: should non-selected friends see the connect string after the lobby starts (so a sub can fill in)? Hidden from non-selected players for now; easy to relax later.
 - **Rating display precision**: integer-only for display (round half to even); deltas signed (`+12` / `-7`). Settled.
 - **Cold-start expected latency**: 30s typical, 90s default timeout. Real numbers will inform whether we tune.
