@@ -192,7 +192,7 @@ const LOBBY_STATUS_TONE = {
 };
 
 function LobbiesPanel() {
-  const lobbies = useInhouseLobbies();
+  const lobbies = useInhouseLobbies({ limit: 10 });
   const items = lobbies.data?.items ?? [];
 
   return (

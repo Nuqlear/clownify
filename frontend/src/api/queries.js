@@ -366,10 +366,10 @@ export function useInhouseMaps() {
   });
 }
 
-export function useInhouseLobbies({ season_id } = {}) {
+export function useInhouseLobbies({ season_id, limit } = {}) {
   return useQuery({
-    queryKey: ["inhouse-lobbies", { season_id }],
-    queryFn: () => api.get("/api/inhouse/lobbies", { season_id }),
+    queryKey: ["inhouse-lobbies", { season_id, limit }],
+    queryFn: () => api.get("/api/inhouse/lobbies", { season_id, limit }),
     staleTime: 5_000,
     refetchInterval: 10_000,
   });

@@ -1,34 +1,26 @@
-"""HMAC-SHA256 verification for matchzy → backend webhooks.
+"""Static-token verification for matchzy → backend webhooks.
 
-Design D5. Canonical string:
+matchzy 0.8.15 does not sign request bodies. The only auth contract it
+exposes for outbound webhooks is a single static HTTP header KV pair,
+configured via cvars (separate for events vs demo upload):
 
-    f"{timestamp}.{raw_request_body_bytes}"
+    matchzy_remote_log_header_key   / matchzy_remote_log_header_value
+    matchzy_demo_upload_header_key  / matchzy_demo_upload_header_value
 
-Headers:
-
-    X-Matchzy-Signature: sha256=<hex digest>
-    X-Matchzy-Timestamp: <unix seconds>
-
-Reject conditions:
-
-* Either header missing / malformed.
-* Timestamp older than ``MAX_AGE_SECONDS`` (replay protection).
-* Computed HMAC ≠ header value (constant-time compare).
-
-Note: matchzy upstream may not emit these exact headers natively. The
-cs2-server image ships a small adapter (or matchzy is configured per
-its docs) to produce this contract — see ``cs2-server/README.md``.
+We funnel both event and demo webhooks through the same header name
+(``X-Matchzy-Auth``) carrying the shared ``MATCHZY_WEBHOOK_SECRET``;
+the matchzy-config endpoint sets the four cvars for the inbound
+lobby. The handler does a constant-time compare against the same env
+secret. The api Service is cluster-internal only, so a static token
+behind a k8s Secret matches what the original HMAC design tried to
+achieve.
 """
 
 from __future__ import annotations
 
-import hashlib
 import hmac
-import time
 
-MAX_AGE_SECONDS = 300
-SIGNATURE_HEADER = "X-Matchzy-Signature"
-TIMESTAMP_HEADER = "X-Matchzy-Timestamp"
+AUTH_HEADER = "X-Matchzy-Auth"
 
 
 class WebhookAuthError(Exception):
@@ -37,48 +29,25 @@ class WebhookAuthError(Exception):
 
 def verify(
     *,
-    body: bytes,
-    signature_header: str | None,
-    timestamp_header: str | None,
+    provided_token: str | None,
     secret: str,
-    now_unix: int | None = None,
-    max_age_seconds: int = MAX_AGE_SECONDS,
 ) -> None:
     """Raise ``WebhookAuthError`` on any auth failure, otherwise return None.
 
-    ``now_unix`` is parameterised for tests; production should pass
-    ``None`` so the function reads ``time.time()`` directly.
+    ``provided_token`` is the value of the ``X-Matchzy-Auth`` header on
+    the inbound request. Both sides must be non-empty; comparison is
+    constant-time.
     """
     if not secret:
         raise WebhookAuthError("webhook secret is not configured")
-    if not signature_header or not timestamp_header:
-        raise WebhookAuthError("missing signature or timestamp header")
-
-    try:
-        ts = int(timestamp_header)
-    except ValueError as e:
-        raise WebhookAuthError("malformed timestamp header") from e
-
-    now = now_unix if now_unix is not None else int(time.time())
-    if abs(now - ts) > max_age_seconds:
-        raise WebhookAuthError("timestamp outside allowed window")
-
-    if not signature_header.startswith("sha256="):
-        raise WebhookAuthError("malformed signature header")
-    provided_hex = signature_header[len("sha256=") :].strip()
-    if not provided_hex:
-        raise WebhookAuthError("empty signature")
-
-    canonical = f"{ts}.".encode("utf-8") + body
-    expected = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, provided_hex):
-        raise WebhookAuthError("signature mismatch")
+    if not provided_token:
+        raise WebhookAuthError("missing auth header")
+    if not hmac.compare_digest(provided_token, secret):
+        raise WebhookAuthError("token mismatch")
 
 
 __all__ = [
     "WebhookAuthError",
     "verify",
-    "SIGNATURE_HEADER",
-    "TIMESTAMP_HEADER",
-    "MAX_AGE_SECONDS",
+    "AUTH_HEADER",
 ]

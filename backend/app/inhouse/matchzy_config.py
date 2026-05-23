@@ -23,6 +23,8 @@ def build_matchzy_config(
     player_display_names: Mapping[int, str],
     event_webhook_url: str,
     demo_webhook_url: str,
+    webhook_secret: str,
+    webhook_auth_header: str,
 ) -> dict[str, Any]:
     """Return a matchzy match-config dict ready for ``json.dumps``.
 
@@ -30,8 +32,11 @@ def build_matchzy_config(
     name matchzy should show on the scoreboard. Missing names fall back
     to ``str(steam_id)`` so the config still validates.
 
-    The webhook URLs both point at the api Pod's matchzy webhook
-    endpoints; both endpoints authenticate via shared HMAC (design D5).
+    Both webhook URLs point at the api Pod's matchzy webhook endpoints.
+    Auth is a static token: matchzy 0.8.15 doesn't sign bodies, only
+    appends a single header KV per cvar pair. We funnel events and demo
+    upload through the same ``webhook_auth_header`` carrying
+    ``webhook_secret``; the api handler compares constant-time.
     """
     return {
         "matchid": matchzy_matchid,
@@ -41,19 +46,23 @@ def build_matchzy_config(
         "skip_veto": True,
         "players_per_team": 5,
         "min_players_to_ready": 1,
-        # Event webhook URL is a top-level JSON field in matchzy 0.8.15
-        # (MatchConfig.cs:[JsonPropertyName("remote_log_url")]). The cvar
-        # backing it is `matchzy_remote_log_url`; the older `matchzy_event_url`
-        # name doesn't exist in this release and shows up as "Unknown command"
-        # in cs2-server logs if used. matchzy POSTs every game event (incl.
-        # series_start / series_end) here with HMAC headers we verify in
-        # webhook_auth.verify().
-        "remote_log_url": event_webhook_url,
-        # Demo upload URL has no top-level JSON field; it's set via the
-        # `cvars` block which matchzy execs as console commands at config
-        # load. matchzy POSTs the .dem (multipart) here once recording stops.
+        # Both webhook URLs ride through the `cvars` block. matchzy 0.8.15's
+        # LoadMatchFromJSON (MatchManagement.cs) does NOT deserialize the JSON
+        # into MatchConfig directly — it constructs a fresh MatchConfig and
+        # calls GetOptionalMatchValues, which never inspects a top-level
+        # `remote_log_url` field. The only ingestion paths are the
+        # `matchzy_remote_log_url` / `matchzy_demo_upload_url` cvars (via
+        # console or this cvars block). A top-level `remote_log_url` is
+        # silently dropped — the symptom is matchzy boots a match but never
+        # POSTs `series_start` to remote_log_url, leaving the lobby stuck at
+        # status='pending' indefinitely.
         "cvars": {
+            "matchzy_remote_log_url": event_webhook_url,
+            "matchzy_remote_log_header_key": webhook_auth_header,
+            "matchzy_remote_log_header_value": webhook_secret,
             "matchzy_demo_upload_url": demo_webhook_url,
+            "matchzy_demo_upload_header_key": webhook_auth_header,
+            "matchzy_demo_upload_header_value": webhook_secret,
         },
         # Side assignment: matchzy defaults team1 → CT and team2 → T
         # (Utility.cs:464-465 + :729 in matchzy 0.8.15). We pack Team A's

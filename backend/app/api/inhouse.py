@@ -16,7 +16,7 @@ Endpoint families:
 * ``/api/inhouse/lobbies/{id}/matchzy-config`` — matchzy config fetch
                                    (HMAC-token-protected).
 * ``/api/inhouse/webhooks/match-event``, ``/demo`` — matchzy webhooks
-                                   (HMAC-signed-body-protected).
+                                   (static-token via X-Matchzy-Auth).
 * ``/api/players/{steam_id}/rating-history`` — per-player rating
                                    history line chart data.
 """
@@ -422,6 +422,8 @@ async def matchzy_config_fetch(
         player_display_names=names,
         event_webhook_url=event_url,
         demo_webhook_url=demo_url,
+        webhook_secret=settings.matchzy_webhook_secret,
+        webhook_auth_header=webhook_auth.AUTH_HEADER,
     )
     return JSONResponse(content=cfg)
 
@@ -431,13 +433,11 @@ async def matchzy_config_fetch(
 # ===========================================================================
 
 
-def _verify_matchzy_hmac(request: Request, body: bytes) -> None:
+def _verify_matchzy_token(request: Request) -> None:
     settings = get_settings()
     try:
         webhook_auth.verify(
-            body=body,
-            signature_header=request.headers.get(webhook_auth.SIGNATURE_HEADER),
-            timestamp_header=request.headers.get(webhook_auth.TIMESTAMP_HEADER),
+            provided_token=request.headers.get(webhook_auth.AUTH_HEADER),
             secret=settings.matchzy_webhook_secret,
         )
     except webhook_auth.WebhookAuthError as e:
@@ -449,8 +449,8 @@ async def matchzy_event_webhook(
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> PlainTextResponse:
+    _verify_matchzy_token(request)
     body = await request.body()
-    _verify_matchzy_hmac(request, body)
 
     try:
         payload = json.loads(body.decode("utf-8"))
@@ -461,8 +461,16 @@ async def matchzy_event_webhook(
         ) from e
 
     event = payload.get("event")
-    matchid = payload.get("matchid")
-    if not isinstance(event, str) or not isinstance(matchid, str):
+    matchid_raw = payload.get("matchid")
+    # matchzy 0.8.15 emits `matchid` as a JSON number when the configured
+    # matchid happens to look numeric (it round-trips through a C# long),
+    # and as a string otherwise. Normalise to string — the column is
+    # VARCHAR(64) and lobby creation stores whatever we configured.
+    if isinstance(matchid_raw, (int, str)):
+        matchid: str | None = str(matchid_raw)
+    else:
+        matchid = None
+    if not isinstance(event, str) or matchid is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="payload missing event/matchid",
@@ -488,18 +496,15 @@ async def matchzy_demo_webhook(
 ) -> PlainTextResponse:
     """matchzy POSTs a multipart body with the finished demo + matchid.
 
-    matchid is delivered as a form field by the upstream plugin. The
-    HMAC covers the raw multipart body so the signature includes both
-    the matchid and the file bytes. We delegate to ``inhouse_service``
-    for the DB write; the S3 write lives here because the route owns
-    the upload stream.
+    matchid is delivered as a form field by the upstream plugin. Auth
+    is the static ``X-Matchzy-Auth`` header (matchzy 0.8.15 cannot sign
+    bodies — multipart boundaries are randomised, and matchzy only
+    appends a single header KV per cvar pair). We delegate to
+    ``inhouse_service`` for the DB write; the S3 write lives here
+    because the route owns the upload stream.
     """
-    body = await request.body()
-    _verify_matchzy_hmac(request, body)
+    _verify_matchzy_token(request)
 
-    # Re-read the form to recover the matchid (FastAPI consumes the
-    # stream once for the multipart parse; the cached body bytes above
-    # don't help — we need the parsed form).
     form = await request.form()
     matchid_raw = form.get("matchid")
     matchid = matchid_raw if isinstance(matchid_raw, str) else None

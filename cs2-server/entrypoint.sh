@@ -82,6 +82,21 @@ tar -xzf /opt/cs2-plugins/metamod.tar.gz -C "${CSGO_DIR}/"
 unzip -qo /opt/cs2-plugins/cssharp.zip -d "${CSGO_DIR}/"
 unzip -qo /opt/cs2-plugins/matchzy.zip -d "${CSGO_DIR}/"
 
+# matchzy's warmup.cfg ships `bot_kick` as line 1. In CS2/Source 2,
+# `bot_kick` (no arg) kicks the SourceTV (GOTV) bot along with AI bots,
+# because SourceTV registers as a "bot" client. matchzy re-execs
+# warmup.cfg around the knife→live transition, killing SourceTV. Without
+# a SourceTV slot, `tv_record` is a silent no-op (matchzy's
+# DemoManagement doesn't check tv_enable/SourceTV state) and the .dem
+# file is never written — matchzy's MatchEnd upload then fails with
+# `File not found`. `bot_quota 0` (already on line 2 of warmup.cfg) is
+# enough to keep AI bots out on its own.
+WARMUP_CFG="${CSGO_DIR}/cfg/MatchZy/warmup.cfg"
+if [[ -f "${WARMUP_CFG}" ]]; then
+    sed -i '/^bot_kick[[:space:]]*$/d' "${WARMUP_CFG}"
+    echo "cs2-server: stripped bot_kick from ${WARMUP_CFG} (SourceTV preservation)"
+fi
+
 # CSS expects a metaplugins.ini entry pointing at its api.
 mkdir -p "${CSGO_DIR}/addons/metamod"
 META_PLUGINS="${CSGO_DIR}/addons/metamod/metaplugins.ini"

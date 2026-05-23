@@ -502,7 +502,13 @@ async def on_series_end(
     if row.series_end_received_at is not None:
         return row  # duplicate delivery; idempotent
     row.series_end_received_at = _now()
-    if row.status == InhouseLobbyStatus.LIVE.value:
+    # Accept pending → complete too so a dropped series_start doesn't
+    # strand the lobby. matchzy emits both events; if we only catch the
+    # tail end, still flip to complete rather than leave it pending.
+    if row.status in (
+        InhouseLobbyStatus.LIVE.value,
+        InhouseLobbyStatus.PENDING.value,
+    ):
         row.status = InhouseLobbyStatus.COMPLETE.value
         row.ended_at = _now()
     should_scale_down = row.demo_uploaded_at is not None
