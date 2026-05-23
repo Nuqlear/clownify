@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.highlight import HighlightCandidate
 from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyStatus
+from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.match_status import AnalysisStatus
@@ -166,9 +167,15 @@ def _premier_matches_query(
     limit: int,
 ) -> Select:
     """Page of `matches` rows, ordered newest-first, with AND-friend filter."""
+    # Inhouse matches live in the same ``matches`` table but surface via
+    # ``_inhouse_feed_items``; without this filter every parsed inhouse
+    # match would emit a duplicate ``premier_match`` item alongside its
+    # ``inhouse_match`` one. NULL-safe so legacy rows without a
+    # ``match_type`` stamp still appear in the premier feed.
     stmt = (
         select(Match)
         .where(Match.analysis_status == AnalysisStatus.COMPLETE)
+        .where(Match.match_type.is_distinct_from("inhouse"))
         .order_by(desc(Match.played_at), desc(Match.steam_match_id))
         .limit(limit)
     )
@@ -238,11 +245,24 @@ async def _premier_feed_items(
     by_match_friends = await _friend_rows_for_matches(db, match_ids)
     by_match_highlights, by_match_highlight_total = await _highlights_for_matches(db, match_ids)
     by_match_team_scores = await _team_scores_for_matches(db, match_ids)
+    highlight_actor_ids = {
+        int(h.player_steam_id)
+        for hs in by_match_highlights.values()
+        for h in hs[:2]
+    }
+    players_by_id: dict[int, Player] = {}
+    if highlight_actor_ids:
+        for p in (
+            (await db.execute(select(Player).where(Player.steam_id.in_(highlight_actor_ids))))
+            .scalars()
+            .all()
+        ):
+            players_by_id[p.steam_id] = p
 
     items: list[FeedItem] = []
     for m in matches:
         friend_rows = by_match_friends.get(m.steam_match_id, [])
-        teasers = _build_teasers(by_match_highlights.get(m.steam_match_id, []))
+        teasers = _build_teasers(by_match_highlights.get(m.steam_match_id, []), players_by_id)
         team_t, team_ct = by_match_team_scores.get(m.steam_match_id, (None, None))
         payload = PremierMatchPayload(
             match_id=str(m.steam_match_id),
@@ -376,8 +396,36 @@ async def _inhouse_feed_items(
             db, linked_match_ids
         )
 
-    # Team scores from match_players for linked matches.
+    # Inhouse rating deltas + rating-going-in applied to each player by
+    # each linked match. Null when the rating step hasn't run
+    # (parser_worker writes history rows after the parse-commit; until
+    # then ``rating_delta`` stays None and the UI omits the chip, and the
+    # displayed ``rating`` falls back to the player's current value).
+    rating_deltas_by_pair: dict[tuple[int, int], int] = {}
+    rating_before_by_pair: dict[tuple[int, int], int] = {}
+    if linked_match_ids:
+        for mid, sid, before, delta in (
+            await db.execute(
+                select(
+                    InhouseRatingHistory.match_id,
+                    InhouseRatingHistory.player_steam_id,
+                    InhouseRatingHistory.rating_before,
+                    InhouseRatingHistory.delta,
+                ).where(InhouseRatingHistory.match_id.in_(linked_match_ids))
+            )
+        ).all():
+            rating_deltas_by_pair[(int(mid), int(sid))] = int(delta)
+            rating_before_by_pair[(int(mid), int(sid))] = int(before)
+
+    # Team scores from match_players for linked matches. We also pull
+    # the per-match side totals so we can derive a team's score when
+    # zero of its rostered players appear in match_players (solo test,
+    # full no-show) — the round-accounting invariant
+    # ``team_a_score + team_b_score == final_score_t + final_score_ct``
+    # holds across halftime swap because every round adds to exactly one
+    # team's identity total.
     team_scores_by_pair: dict[tuple[int, int], int] = {}
+    match_totals_by_id: dict[int, int] = {}
     if linked_match_ids:
         for mid, sid, ts in (
             await db.execute(
@@ -388,6 +436,15 @@ async def _inhouse_feed_items(
         ).all():
             if ts is not None:
                 team_scores_by_pair[(int(mid), int(sid))] = int(ts)
+        for mid, ft, fct in (
+            await db.execute(
+                select(
+                    Match.steam_match_id, Match.final_score_t, Match.final_score_ct
+                ).where(Match.steam_match_id.in_(linked_match_ids))
+            )
+        ).all():
+            if ft is not None and fct is not None:
+                match_totals_by_id[int(mid)] = int(ft) + int(fct)
 
     # Pre-match roster preview (IHR / PR / matches / winrate). Always loaded
     # so pending + live cards have rich rosters before the demo lands; the
@@ -438,13 +495,30 @@ async def _inhouse_feed_items(
             top = (
                 top_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
             )
+            delta = (
+                rating_deltas_by_pair.get((match_id_int, sid))
+                if match_id_int is not None
+                else None
+            )
+            # For complete lobbies use the rating the player had GOING INTO
+            # this match (history.rating_before). The `rating_delta` chip
+            # carries the post-match swing separately. Pending/live lobbies
+            # have no history row yet, so the current season rating is the
+            # right "rating at match time" — the match hasn't moved it.
+            rating_at_match: int | None = (
+                rating_before_by_pair.get((match_id_int, sid))
+                if match_id_int is not None
+                else None
+            )
+            if rating_at_match is None:
+                rating_at_match = season_ratings.get(sid)
             mcount, wrate = inhouse_stats.get(sid, (0, None))
             return InhouseMatchPlayer(
                 steam_id=str(sid),
                 display_name=p.display_name if p else None,
                 alias=p.alias if p else None,
                 avatar_url=p.avatar_url if p else None,
-                rating=season_ratings.get(sid),
+                rating=rating_at_match,
                 premier_rating=premier_ranks.get(sid),
                 inhouse_matches_count=mcount,
                 inhouse_winrate=wrate,
@@ -453,6 +527,7 @@ async def _inhouse_feed_items(
                 adr=stats.adr if stats else None,
                 rating_hltv=stats.rating_hltv if stats else None,
                 top_highlight_type=top,
+                rating_delta=delta,
             )
 
         team_a = [_to_player(sid) for sid in lobby.team_a_player_ids]
@@ -471,9 +546,15 @@ async def _inhouse_feed_items(
                 if score is not None:
                     team_b_score = score
                     break
+            total = match_totals_by_id.get(match_id_int)
+            if total is not None:
+                if team_a_score is None and team_b_score is not None:
+                    team_a_score = max(0, total - team_b_score)
+                elif team_b_score is None and team_a_score is not None:
+                    team_b_score = max(0, total - team_a_score)
 
         teasers = (
-            _build_teasers(by_match_highlights.get(match_id_int, []))
+            _build_teasers(by_match_highlights.get(match_id_int, []), players_by_id)
             if match_id_int is not None
             else []
         )
@@ -554,6 +635,7 @@ async def _friend_rows_for_matches(
             Player.avatar_url,
             MatchPlayer.side_start,
             MatchPlayer.premier_rank_before,
+            MatchPlayer.premier_rank_after,
             MatchPlayerStats.kills,
             MatchPlayerStats.deaths,
             MatchPlayerStats.assists,
@@ -577,6 +659,11 @@ async def _friend_rows_for_matches(
 
     out: dict[int, list[FeedFriendRow]] = defaultdict(list)
     for r in rows:
+        delta = (
+            r.premier_rank_after - r.premier_rank_before
+            if r.premier_rank_after is not None and r.premier_rank_before is not None
+            else None
+        )
         out[int(r.match_id)].append(
             FeedFriendRow(
                 steam_id=str(r.steam_id),
@@ -591,6 +678,8 @@ async def _friend_rows_for_matches(
                 rating_hltv=r.rating_hltv,
                 kast_percent=r.kast_percent,
                 premier_rank_before=r.premier_rank_before,
+                premier_rank_after=r.premier_rank_after,
+                premier_rank_delta=delta,
                 top_highlight_type=top_by_friend.get((int(r.match_id), int(r.steam_id))),
             )
         )
@@ -647,15 +736,22 @@ async def _highlights_for_matches(
     return by_match, counts
 
 
-def _build_teasers(highlights: Iterable[HighlightCandidate]) -> list[FeedHighlightTeaser]:
+def _build_teasers(
+    highlights: Iterable[HighlightCandidate],
+    players_by_id: dict[int, Player] | None = None,
+) -> list[FeedHighlightTeaser]:
     teasers: list[FeedHighlightTeaser] = []
+    lookup = players_by_id or {}
     for h in list(highlights)[:2]:
+        p = lookup.get(int(h.player_steam_id))
         teasers.append(
             FeedHighlightTeaser(
                 id=h.id,
                 round_number=h.round_number,
                 type=h.type,
                 player_steam_id=str(h.player_steam_id),
+                player_display_name=p.display_name if p else None,
+                player_alias=p.alias if p else None,
                 tick_start=h.tick_start,
                 tick_end=h.tick_end,
                 description=h.description,

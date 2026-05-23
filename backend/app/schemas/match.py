@@ -27,6 +27,11 @@ class MatchPlayerStatsRead(BaseModel):
     team_score: int | None
     premier_rank_before: int | None
     premier_rank_after: int | None
+    # Inhouse rating snapshot — null for non-inhouse matches and for any
+    # inhouse match whose rating_service step hasn't written history.
+    inhouse_rating_before: int | None = None
+    inhouse_rating_after: int | None = None
+    inhouse_rating_delta: int | None = None
 
     # Counting
     kills: int | None

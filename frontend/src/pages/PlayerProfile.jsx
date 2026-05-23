@@ -15,7 +15,7 @@ import { useBadgeTypeLookup, useHighlightTypeLookup } from "../api/queries.js";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Button } from "../components/ui/Button.jsx";
-import { CsRatingBadge, InhouseRatingBadge } from "../components/ui/CsRatingBadge.jsx";
+import { CsRatingBadge, InhouseRatingBadge, RatingDelta } from "../components/ui/CsRatingBadge.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { MapIcon } from "../components/ui/MapIcon.jsx";
 import { Chip } from "../components/ui/Chip.jsx";
@@ -558,7 +558,7 @@ function CompactMatchRow({ row: m }) {
       to={`/match/${m.match_id}`}
       style={{
         display: "grid",
-        gridTemplateColumns: "60px 1fr 110px 80px 100px 90px 16px",
+        gridTemplateColumns: "60px 1fr 110px 80px 120px 90px 16px",
         alignItems: "center",
         gap: 14,
         padding: "10px 18px",
@@ -608,10 +608,11 @@ function CompactMatchRow({ row: m }) {
         {m.won === true ? "win" : m.won === false ? "loss" : "draw"}{" "}
         {m.team_score ?? "—"}–{m.opponent_score ?? "—"}
       </Chip>
-      <CsRatingBadge
-        rating={m.premier_rank_before}
-        title="Premier Rating entering this match"
-      />
+      {m.match_type === "inhouse" ? (
+        <InhouseRatingCell row={m} />
+      ) : (
+        <PremierRatingCell row={m} />
+      )}
       <span
         style={{
           fontFamily: "var(--font-mono)",
@@ -637,6 +638,49 @@ function CompactMatchRow({ row: m }) {
       </span>
       <Icon name="chevronR" size={12} style={{ color: "var(--fg-3)" }} />
     </Link>
+  );
+}
+
+function InhouseRatingCell({ row }) {
+  return (
+    <div
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        fontFamily: "var(--font-mono)",
+        fontSize: 11,
+        fontVariantNumeric: "tabular-nums",
+      }}
+      title="Inhouse rating after this match (Δ from before)"
+    >
+      <InhouseRatingBadge rating={row.inhouse_rating_after} />
+      <RatingDelta delta={row.inhouse_rating_delta} />
+    </div>
+  );
+}
+
+function PremierRatingCell({ row }) {
+  const after = row.premier_rank_after ?? row.premier_rank_before;
+  return (
+    <div
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        fontFamily: "var(--font-mono)",
+        fontSize: 11,
+        fontVariantNumeric: "tabular-nums",
+      }}
+      title={
+        row.premier_rank_after != null
+          ? "Premier Rating after this match (Δ from before)"
+          : "Premier Rating entering this match"
+      }
+    >
+      <CsRatingBadge rating={after} />
+      <RatingDelta delta={row.premier_rank_delta} />
+    </div>
   );
 }
 

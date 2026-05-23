@@ -74,6 +74,9 @@ class LobbyPlayerRef(BaseModel):
     premier_rating: int | None  # latest Premier rank_after across all Premier matches
     inhouse_matches_count: int  # lifetime count of inhouse matches the player has played
     inhouse_winrate: float | None  # lifetime inhouse winrate (0..100), null if no decided matches
+    # IHR delta from THIS lobby's match (null for pending/live or before
+    # rating_service has written the history row).
+    rating_delta: int | None = None
 
 
 class LobbyDetail(BaseModel):

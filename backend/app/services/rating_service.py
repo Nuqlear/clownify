@@ -91,6 +91,7 @@ async def apply_inhouse_rating(
         match_id=match_id,
         team_a_ids=team_a_ids,
         team_b_ids=team_b_ids,
+        total_rounds=match.final_score_t + match.final_score_ct,
     )
     if team_scores is None:
         raise RatingApplyError(
@@ -162,11 +163,18 @@ async def _team_identity_scores(
     match_id: int,
     team_a_ids: list[int],
     team_b_ids: list[int],
+    total_rounds: int,
 ) -> tuple[int, int] | None:
     """Return (team_a_score, team_b_score) read off match_players.team_score.
 
     Every player on a team carries the same ``team_score`` value (the
     in-game scoreboard total). MAX guards against a single rogue NULL.
+
+    When one team has zero match_players rows — solo-test demos, full
+    no-shows — derive that side from ``total_rounds`` using the
+    round-accounting invariant ``team_a + team_b == total_rounds``,
+    which holds across halftime swap because every round adds to
+    exactly one team's identity total.
     """
     stmt = select(MatchPlayer.steam_id, MatchPlayer.team_score).where(
         MatchPlayer.match_id == match_id
@@ -178,8 +186,14 @@ async def _team_identity_scores(
 
     a_scores = [by_player[s] for s in team_a_ids if s in by_player]
     b_scores = [by_player[s] for s in team_b_ids if s in by_player]
-    if not a_scores or not b_scores:
+    if not a_scores and not b_scores:
         return None
+    if not a_scores:
+        b = max(b_scores)
+        return max(0, total_rounds - b), b
+    if not b_scores:
+        a = max(a_scores)
+        return a, max(0, total_rounds - a)
     return max(a_scores), max(b_scores)
 
 

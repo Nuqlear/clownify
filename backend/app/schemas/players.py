@@ -95,9 +95,19 @@ class RecentMatchRow(BaseModel):
     assists: int | None
     adr: float | None
     rating_hltv: float | None
-    # Premier CS Rating the player had entering this match (null for non-Premier
-    # matches and for any match parsed before rating extraction landed).
+    # Premier CS Rating the player had entering / leaving this match (null
+    # for non-Premier matches and for any match parsed before rating
+    # extraction landed). ``premier_rank_after`` is the predicted post-match
+    # value resolved against the player's actual win/loss/tie outcome — see
+    # ``app.analysis.persistence.premier.resolve_premier_rating``.
     premier_rank_before: int | None
+    premier_rank_after: int | None = None
+    premier_rank_delta: int | None = None
+    # Inhouse rating snapshot for this row (null for non-inhouse matches and
+    # for any inhouse match whose rating_service step hasn't written history).
+    inhouse_rating_before: int | None = None
+    inhouse_rating_after: int | None = None
+    inhouse_rating_delta: int | None = None
     # Registered friends who were on the player's team. Excludes the profile
     # player themselves. Empty when the player solo-queued.
     friends: list[RecentMatchTeammate] = []

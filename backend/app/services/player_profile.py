@@ -52,6 +52,7 @@ from app.schemas.players import (
     TrendPoint,
 )
 from app.models.inhouse_lobby import InhouseLobby
+from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.services._sqlx import (
     inhouse_season_filter,
     inhouse_season_join_needed,
@@ -478,11 +479,15 @@ async def _player_recent_matches(
             MatchPlayer.side_start,
             MatchPlayer.team_score,
             MatchPlayer.premier_rank_before,
+            MatchPlayer.premier_rank_after,
             MatchPlayerStats.kills,
             MatchPlayerStats.deaths,
             MatchPlayerStats.assists,
             MatchPlayerStats.adr,
             MatchPlayerStats.rating_hltv,
+            InhouseRatingHistory.rating_before.label("ihr_before"),
+            InhouseRatingHistory.rating_after.label("ihr_after"),
+            InhouseRatingHistory.delta.label("ihr_delta"),
         )
         .select_from(MatchPlayer)
         .join(Match, Match.steam_match_id == MatchPlayer.match_id)
@@ -490,6 +495,11 @@ async def _player_recent_matches(
             MatchPlayerStats,
             (MatchPlayerStats.match_id == MatchPlayer.match_id)
             & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
+        )
+        .outerjoin(
+            InhouseRatingHistory,
+            (InhouseRatingHistory.match_id == MatchPlayer.match_id)
+            & (InhouseRatingHistory.player_steam_id == MatchPlayer.steam_id),
         )
         .where(MatchPlayer.steam_id == steam_id)
         .order_by(Match.played_at.desc())
@@ -551,6 +561,11 @@ async def _player_recent_matches(
                 won = False
             else:
                 won = None  # tie
+        pr_delta = (
+            r.premier_rank_after - r.premier_rank_before
+            if r.premier_rank_after is not None and r.premier_rank_before is not None
+            else None
+        )
         out.append(
             RecentMatchRow(
                 match_id=str(r.steam_match_id),
@@ -567,6 +582,11 @@ async def _player_recent_matches(
                 adr=r.adr,
                 rating_hltv=r.rating_hltv,
                 premier_rank_before=r.premier_rank_before,
+                premier_rank_after=r.premier_rank_after,
+                premier_rank_delta=pr_delta,
+                inhouse_rating_before=r.ihr_before,
+                inhouse_rating_after=r.ihr_after,
+                inhouse_rating_delta=r.ihr_delta,
                 friends=friends_by_match.get(r.steam_match_id, []),
             )
         )

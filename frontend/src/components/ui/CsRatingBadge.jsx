@@ -159,3 +159,25 @@ export function InhouseRatingBadge({
     />
   );
 }
+
+// Signed inhouse rating delta — green/red based on direction. ``—`` for
+// missing deltas (pending/live lobbies, or matches whose rating_service
+// step hasn't written history yet).
+export function RatingDelta({ delta, title }) {
+  if (delta == null) {
+    return (
+      <span style={{ color: "var(--fg-3)" }} title={title}>
+        —
+      </span>
+    );
+  }
+  const color =
+    delta > 0 ? "var(--positive)" : delta < 0 ? "var(--negative)" : "var(--fg-2)";
+  const sign = delta > 0 ? "+" : "";
+  return (
+    <span style={{ color }} title={title}>
+      {sign}
+      {delta}
+    </span>
+  );
+}

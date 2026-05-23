@@ -113,8 +113,8 @@ export function LobbyDetail() {
       {cancelMut.error && <ErrorBox error={cancelMut.error} />}
       {deleteMut.error && <ErrorBox error={deleteMut.error} />}
 
-      <TeamCard label="Team A" players={data.team_a} sortParamKey="ta_sort" />
-      <TeamCard label="Team B" players={data.team_b} sortParamKey="tb_sort" />
+      <TeamCard label="Team 1" players={data.team_a} sortParamKey="ta_sort" />
+      <TeamCard label="Team 2" players={data.team_b} sortParamKey="tb_sort" />
 
       {data.match_id && (
         <div>

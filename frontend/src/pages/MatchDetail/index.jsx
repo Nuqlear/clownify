@@ -83,19 +83,33 @@ export function MatchDetail() {
         >
           <Icon name="arrowL" size={12} /> back to feed
         </Button>
-        {isAdmin && (
-          <AdminDeleteControl
-            confirmDelete={confirmDelete}
-            setConfirmDelete={setConfirmDelete}
-            onDelete={() =>
-              deleteMut.mutate(matchId, {
-                onSuccess: () => navigate("/"),
-              })
-            }
-            deletePending={deleteMut.isPending}
-            isInhouse={data.source === "inhouse"}
-          />
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {data.download_status === "complete" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              as="a"
+              href={`/api/match/${matchId}/demo`}
+              download
+              title="download .dem.bz2"
+            >
+              <Icon name="arrowDown" size={13} /> download demo
+            </Button>
+          )}
+          {isAdmin && (
+            <AdminDeleteControl
+              confirmDelete={confirmDelete}
+              setConfirmDelete={setConfirmDelete}
+              onDelete={() =>
+                deleteMut.mutate(matchId, {
+                  onSuccess: () => navigate("/"),
+                })
+              }
+              deletePending={deleteMut.isPending}
+              isInhouse={data.source === "inhouse"}
+            />
+          )}
+        </div>
       </div>
       {deleteMut.error && <ErrorBox error={deleteMut.error} />}
 

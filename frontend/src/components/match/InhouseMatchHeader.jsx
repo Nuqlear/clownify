@@ -53,7 +53,7 @@ export function InhouseMatchHeader({ match }) {
             flexWrap: "wrap",
           }}
         >
-          <Chip tone="positive">INHOUSE</Chip>
+          <Chip tone="positive">inhouse</Chip>
           {match.season_id != null && (
             <span style={{ color: "var(--fg-2)" }}>season {match.season_id}</span>
           )}
@@ -67,26 +67,9 @@ export function InhouseMatchHeader({ match }) {
               : ""}
             {match.rounds?.length ? ` · ${match.rounds.length} rounds` : ""}
           </span>
-          {match.inhouse_lobby_id && (
-            <Link
-              to={`/inhouse/lobbies/${match.inhouse_lobby_id}`}
-              style={{ color: "var(--accent)", marginLeft: "auto" }}
-            >
-              lobby #{match.inhouse_lobby_id} →
-            </Link>
-          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--fg-3)",
-            }}
-          >
-            Team A
-          </span>
           <ScoreNum value={teamAScore} color="var(--fg-1)" />
           <span
             style={{
@@ -99,28 +82,40 @@ export function InhouseMatchHeader({ match }) {
             -
           </span>
           <ScoreNum value={teamBScore} color="var(--fg-1)" />
-          <span
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              color: "var(--fg-3)",
-            }}
-          >
-            Team B
-          </span>
         </div>
       </div>
 
       <div
         style={{
-          display: "grid",
-          gridTemplateColumns: "auto auto",
-          gap: 16,
-          alignItems: "flex-start",
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+          alignItems: "flex-end",
         }}
       >
-        <RosterStack label="Team A" players={teamA} />
-        <RosterStack label="Team B" players={teamB} />
+        {match.inhouse_lobby_id && (
+          <Link
+            to={`/inhouse/lobbies/${match.inhouse_lobby_id}`}
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              color: "var(--accent)",
+            }}
+          >
+            lobby #{match.inhouse_lobby_id} →
+          </Link>
+        )}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "auto auto",
+            gap: 16,
+            alignItems: "flex-start",
+          }}
+        >
+          <RosterStack label="Team 1" players={teamA} />
+          <RosterStack label="Team 2" players={teamB} />
+        </div>
       </div>
     </div>
   );

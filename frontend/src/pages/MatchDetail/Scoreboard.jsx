@@ -8,11 +8,12 @@
 // a hover tooltip explaining the abbreviation.
 
 import { useMemo } from "react";
+import { useCurrentUser } from "../../api/queries.js";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
 import { Card } from "../../components/ui/Card.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
-import { CsRatingBadge } from "../../components/ui/CsRatingBadge.jsx";
+import { CsRatingBadge, InhouseRatingBadge, RatingDelta } from "../../components/ui/CsRatingBadge.jsx";
 import { fmtNumber } from "../../lib/format.js";
 import { computeTeamScores } from "../../lib/teams.js";
 import { codecs, useQueryState } from "../../lib/useQueryState.js";
@@ -22,17 +23,50 @@ import { SortHeader, useSort } from "./_sort.jsx";
 // renderer + the sort comparator. `valueOf` returns a sortable scalar;
 // `fmt` returns the display string. `width` (px) drives the <colgroup> +
 // table-layout:fixed so columns line up across the two per-team tables.
-const COLUMNS = [
-  { key: "player", label: "player", align: "left", width: null,
-    title: "click to sort by display name",
-    valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
-    fmt: (p) => <PlayerName player={p} side={p.side_start} /> },
+const PLAYER_COLUMN = {
+  key: "player", label: "player", align: "left", width: null,
+  title: "click to sort by display name",
+  valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
+  fmt: (p) => <PlayerName player={p} side={p.side_start} />,
+};
 
+const PREMIER_RATING_COLUMNS = [
   { key: "csr", label: "PR", align: "left", width: 90,
-    title: "Premier Rating entering the match",
-    valueOf: (p) => p.premier_rank_before ?? -1,
-    fmt: (p) => <CsRatingBadge rating={p.premier_rank_before} /> },
+    title: "Premier Rating leaving the match (before → after)",
+    valueOf: (p) => p.premier_rank_after ?? p.premier_rank_before ?? -1,
+    fmt: (p) => <CsRatingBadge rating={p.premier_rank_after ?? p.premier_rank_before} /> },
 
+  { key: "csr_delta", label: "Δ", align: "left", width: 52,
+    title: "PR change applied by this match",
+    valueOf: (p) => (
+      p.premier_rank_after != null && p.premier_rank_before != null
+        ? p.premier_rank_after - p.premier_rank_before
+        : -99999
+    ),
+    fmt: (p) => (
+      <RatingDelta
+        delta={
+          p.premier_rank_after != null && p.premier_rank_before != null
+            ? p.premier_rank_after - p.premier_rank_before
+            : null
+        }
+      />
+    ) },
+];
+
+const INHOUSE_RATING_COLUMNS = [
+  { key: "ihr", label: "IHR", align: "left", width: 90,
+    title: "Inhouse rating leaving the match (before → after)",
+    valueOf: (p) => p.inhouse_rating_after ?? p.inhouse_rating_before ?? -1,
+    fmt: (p) => <InhouseRatingBadge rating={p.inhouse_rating_after ?? p.inhouse_rating_before} /> },
+
+  { key: "ihr_delta", label: "Δ", align: "left", width: 52,
+    title: "IHR change applied by this match",
+    valueOf: (p) => p.inhouse_rating_delta ?? -99999,
+    fmt: (p) => <RatingDelta delta={p.inhouse_rating_delta} /> },
+];
+
+const STAT_COLUMNS = [
   { key: "kills", label: "K", title: "kills", width: 48,
     valueOf: (p) => p.kills ?? 0, fmt: (p) => p.kills ?? 0 },
   { key: "assists", label: "A", title: "assists", width: 48,
@@ -75,6 +109,11 @@ const COLUMNS = [
   { key: "flashes", label: "FL", title: "flashbangs thrown", width: 48,
     valueOf: (p) => p.flashes_thrown ?? 0, fmt: (p) => p.flashes_thrown ?? 0 },
 ];
+
+function columnsForSource(source) {
+  const rating = source === "inhouse" ? INHOUSE_RATING_COLUMNS : PREMIER_RATING_COLUMNS;
+  return [PLAYER_COLUMN, ...rating, ...STAT_COLUMNS];
+}
 
 function pct(n) {
   if (n == null) return "—";
@@ -122,6 +161,8 @@ function clutchSummary(p) {
 
 export function Scoreboard({ match }) {
   const [filterPlayers, setFilterPlayers] = useQueryState("sb_players", [], codecs.csv);
+  const me = useCurrentUser();
+  const mySteamId = me.data?.steam_id ?? null;
 
   const allPlayers = match.players ?? [];
 
@@ -145,6 +186,14 @@ export function Scoreboard({ match }) {
 
   const friendOnT  = tPlayers.some((p) => p.is_friend);
   const friendOnCT = ctPlayers.some((p) => p.is_friend);
+  // Friends on both teams → tiebreak by which side the signed-in viewer is
+  // on. Anonymous viewer (or viewer not in this match) → no "your squad"
+  // chip at all in that case.
+  const friendsOnBothTeams = friendOnT && friendOnCT;
+  const meOnT  = !!mySteamId && tPlayers.some((p)  => p.steam_id === mySteamId);
+  const meOnCT = !!mySteamId && ctPlayers.some((p) => p.steam_id === mySteamId);
+  const isYoursT  = friendsOnBothTeams ? meOnT  : friendOnT;
+  const isYoursCT = friendsOnBothTeams ? meOnCT : friendOnCT;
 
   if (!allPlayers.length) {
     return (
@@ -157,13 +206,14 @@ export function Scoreboard({ match }) {
   }
 
   const teams = computeTeamScores(match.rounds, allPlayers);
+  const columns = useMemo(() => columnsForSource(match.source), [match.source]);
 
   const teamBlocks = [];
   if (tPlayers.length > 0) {
     teamBlocks.push({
       key: "T", label: "team 1", startedAs: "T",
       accent: "var(--orange-400)",
-      score: teams.teamT.score, players: tPlayers, isYours: friendOnT,
+      score: teams.teamT.score, players: tPlayers, isYours: isYoursT,
       sortParamKey: "t_sort",
     });
   }
@@ -171,7 +221,7 @@ export function Scoreboard({ match }) {
     teamBlocks.push({
       key: "CT", label: "team 2", startedAs: "CT",
       accent: "var(--info)",
-      score: teams.teamCt.score, players: ctPlayers, isYours: friendOnCT && !friendOnT,
+      score: teams.teamCt.score, players: ctPlayers, isYours: isYoursCT,
       sortParamKey: "ct_sort",
     });
   }
@@ -215,6 +265,7 @@ export function Scoreboard({ match }) {
           players={t.players}
           isYours={t.isYours}
           sortParamKey={t.sortParamKey}
+          columns={columns}
         />
       ))}
       {unassigned.length > 0 && (
@@ -222,6 +273,7 @@ export function Scoreboard({ match }) {
           label="unassigned" startedAs=""
           accent="var(--fg-3)" score={null} players={unassigned}
           note="no side_start recorded — backfill by re-parsing this match"
+          columns={columns}
         />
       )}
       {visibleCount === 0 && (
@@ -235,9 +287,9 @@ export function Scoreboard({ match }) {
   );
 }
 
-function TeamCard({ label, startedAs, accent, score, players, note, isYours, sortParamKey }) {
+function TeamCard({ label, startedAs, accent, score, players, note, isYours, sortParamKey, columns }) {
   const sort = useSort({ key: "rating", direction: "desc", paramKey: sortParamKey });
-  const sortedPlayers = useMemo(() => sort.apply(players, COLUMNS), [players, sort.key, sort.direction]);
+  const sortedPlayers = useMemo(() => sort.apply(players, columns), [players, sort.key, sort.direction, columns]);
 
   return (
     <Card padded={false}>
@@ -304,13 +356,13 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
           }}
         >
           <colgroup>
-            {COLUMNS.map((c) => (
+            {columns.map((c) => (
               <col key={c.key} style={c.width ? { width: c.width } : undefined} />
             ))}
           </colgroup>
           <thead>
             <tr>
-              {COLUMNS.map((c) => (
+              {columns.map((c) => (
                 <SortHeader
                   key={c.key}
                   column={c}
@@ -326,10 +378,14 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
               const bb = last ? "none" : "1px solid var(--border)";
               return (
                 <tr key={p.steam_id}>
-                  {COLUMNS.map((c) => (
+                  {columns.map((c) => (
                     <td
                       key={c.key}
-                      style={c.align === "left" ? cell(bb) : cellMono(bb, c.cellColor ? c.cellColor(p) : "var(--fg-1)")}
+                      style={
+                        c.align === "left"
+                          ? cell(bb)
+                          : cellMono(bb, c.cellColor ? c.cellColor(p) : "var(--fg-1)")
+                      }
                     >
                       {c.fmt(p)}
                     </td>

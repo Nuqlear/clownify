@@ -29,6 +29,7 @@ from app.analysis.core.weapons import (
 )
 from app.models.event import Damage, Flash, Grenade, Inferno, Kill, Smoke
 from app.models.highlight import HighlightCandidate
+from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
@@ -92,8 +93,16 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     grenade_rows = await _fetch_grenades(db, match_id)
     highlight_rows = await _fetch_highlights(db, match_id)
     inhouse_lobby_id, season_id = await _fetch_inhouse_link(db, match_id)
+    ihr_by_steam_id = (
+        await _fetch_inhouse_rating_history(db, match_id)
+        if match.match_type == "inhouse"
+        else {}
+    )
 
-    players = [_player_row_to_schema(mp, p, stats) for mp, p, stats in player_joins]
+    players = [
+        _player_row_to_schema(mp, p, stats, ihr_by_steam_id.get(int(mp.steam_id)))
+        for mp, p, stats in player_joins
+    ]
     rounds = _build_rounds(rounds_orm)
     kills = _build_kills(kills_orm, damages)
     grenades = _build_grenades(grenade_rows, damages, flashes)
@@ -172,10 +181,31 @@ async def _fetch_player_joins(
     return [tuple(row) for row in (await db.execute(stmt)).all()]
 
 
+async def _fetch_inhouse_rating_history(
+    db: AsyncSession, match_id: int
+) -> dict[int, tuple[int, int, int]]:
+    """Return ``{steam_id: (before, after, delta)}`` for this inhouse match.
+
+    Empty when ``rating_service.apply_inhouse_rating`` hasn't written
+    history yet (parser-worker restart pending, solo-test pre-fix, etc.).
+    """
+    stmt = select(
+        InhouseRatingHistory.player_steam_id,
+        InhouseRatingHistory.rating_before,
+        InhouseRatingHistory.rating_after,
+        InhouseRatingHistory.delta,
+    ).where(InhouseRatingHistory.match_id == match_id)
+    return {
+        int(sid): (int(before), int(after), int(delta))
+        for sid, before, after, delta in (await db.execute(stmt)).all()
+    }
+
+
 def _player_row_to_schema(
     mp: MatchPlayer,
     player: Player,
     stats: MatchPlayerStats | None,
+    ihr: tuple[int, int, int] | None = None,
 ) -> MatchPlayerStatsRead:
     """Build the wide stat-row schema, gracefully handling missing parse output.
 
@@ -201,6 +231,9 @@ def _player_row_to_schema(
         "team_score": mp.team_score,
         "premier_rank_before": mp.premier_rank_before,
         "premier_rank_after": mp.premier_rank_after,
+        "inhouse_rating_before": ihr[0] if ihr else None,
+        "inhouse_rating_after": ihr[1] if ihr else None,
+        "inhouse_rating_delta": ihr[2] if ihr else None,
     }
     for field in MatchPlayerStatsRead.model_fields:
         if field in data:

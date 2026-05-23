@@ -100,8 +100,10 @@ def _to_player_refs(
     default_rating: int,
     premier_ranks: dict[int, int],
     inhouse_stats: dict[int, tuple[int, float | None]],
+    rating_deltas: dict[int, int] | None = None,
 ) -> list[LobbyPlayerRef]:
     out: list[LobbyPlayerRef] = []
+    deltas = rating_deltas or {}
     for sid in ids:
         p = players.get(sid)
         count, winrate = inhouse_stats.get(sid, (0, None))
@@ -115,6 +117,7 @@ def _to_player_refs(
                 premier_rating=premier_ranks.get(sid),
                 inhouse_matches_count=count,
                 inhouse_winrate=winrate,
+                rating_delta=deltas.get(sid),
             )
         )
     return out
@@ -656,6 +659,31 @@ async def _build_lobby_detail(
     premier_ranks = await inhouse_service.premier_ranks_by_id(db, steam_ids=all_ids)
     inhouse_stats = await inhouse_service.inhouse_player_stats_by_id(db, steam_ids=all_ids)
 
+    # Rating deltas + rating-going-in for THIS lobby's match, when
+    # present. Empty dicts are fine for pending/live lobbies and for the
+    # post-parse window before rating_service has run; the displayed
+    # rating then falls back to the player's current season value (which
+    # is the right "rating at match time" because the match hasn't moved
+    # it yet).
+    rating_deltas: dict[int, int] = {}
+    ratings_at_match: dict[int, int] = {}
+    if lobby.match_id is not None:
+        for sid, before, delta in (
+            await db.execute(
+                select(
+                    InhouseRatingHistory.player_steam_id,
+                    InhouseRatingHistory.rating_before,
+                    InhouseRatingHistory.delta,
+                ).where(InhouseRatingHistory.match_id == lobby.match_id)
+            )
+        ).all():
+            rating_deltas[int(sid)] = int(delta)
+            ratings_at_match[int(sid)] = int(before)
+    # Override the current-rating map with rating-going-in for any player
+    # who has a history row. Non-history players (pending/live, or a
+    # post-parse pre-rating-write window) keep the current value.
+    ratings = {**ratings, **ratings_at_match}
+
     is_selected = viewer_steam_id is not None and viewer_steam_id in all_ids
     can_see_connect = is_admin or is_selected
 
@@ -697,6 +725,7 @@ async def _build_lobby_detail(
             settings.inhouse_elo_base_rating,
             premier_ranks,
             inhouse_stats,
+            rating_deltas,
         ),
         team_b=_to_player_refs(
             list(lobby.team_b_player_ids),
@@ -705,6 +734,7 @@ async def _build_lobby_detail(
             settings.inhouse_elo_base_rating,
             premier_ranks,
             inhouse_stats,
+            rating_deltas,
         ),
         created_by_steam_id=str(lobby.created_by_steam_id),
         created_at=lobby.created_at,

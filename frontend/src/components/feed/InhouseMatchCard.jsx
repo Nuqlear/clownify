@@ -10,7 +10,7 @@ import { Card } from "../ui/Card.jsx";
 import { Chip } from "../ui/Chip.jsx";
 import { Icon } from "../ui/Icon.jsx";
 import { MapIcon } from "../ui/MapIcon.jsx";
-import { CsRatingBadge, InhouseRatingBadge } from "../ui/CsRatingBadge.jsx";
+import { InhouseRatingBadge, RatingDelta } from "../ui/CsRatingBadge.jsx";
 import { PlayerName } from "../PlayerName.jsx";
 import {
   highlightMeta,
@@ -43,6 +43,15 @@ export function InhouseMatchCard({ item }) {
   const types = useHighlightTypeLookup();
   const teasers = (p.highlights ?? []).slice(0, 2);
   const remaining = Math.max(0, (p.highlight_count ?? p.highlights?.length ?? 0) - teasers.length);
+
+  // Pick the column set ONCE per card so Team 1 + Team 2 always render
+  // the same columns. The per-team RosterTable used to choose its own,
+  // which made a solo-tested lobby show post-match columns on the
+  // team that played and pre-match columns on the empty side.
+  const anyHasResults = [...(p.team_a ?? []), ...(p.team_b ?? [])].some(
+    (pl) => pl.kills != null,
+  );
+  const columns = anyHasResults ? RESULT_COLUMNS : PREVIEW_COLUMNS;
 
   // Route gating: link to the lobby for live/cancelled (so selected
   // players can grab connect-string); link to the match detail page
@@ -86,7 +95,12 @@ export function InhouseMatchCard({ item }) {
           gap: 0,
         }}
       >
-        <RosterTable label="Team A" players={p.team_a} score={p.team_a_score} />
+        <RosterTable
+          label="Team 1"
+          players={p.team_a}
+          score={p.team_a_score}
+          columns={columns}
+        />
         <div
           aria-hidden
           style={{
@@ -101,7 +115,12 @@ export function InhouseMatchCard({ item }) {
         >
           vs
         </div>
-        <RosterTable label="Team B" players={p.team_b} score={p.team_b_score} />
+        <RosterTable
+          label="Team 2"
+          players={p.team_b}
+          score={p.team_b_score}
+          columns={columns}
+        />
       </div>
 
       {teasers.length > 0 && (
@@ -140,15 +159,14 @@ function MapTile({ map }) {
 // Markup matches the LobbyDetail page's table style (compact <table>
 // with tabular-nums cells) so the feed card visually rhymes with the
 // canonical roster view a click away.
-function RosterTable({ label, players, score }) {
-  const hasResults = players.some((p) => p.kills != null);
-  const columns = hasResults ? RESULT_COLUMNS : PREVIEW_COLUMNS;
+function RosterTable({ label, players, score, columns }) {
   return (
     <div style={{ padding: "0 14px", minWidth: 0 }}>
       <div
         style={{
           display: "flex",
           alignItems: "baseline",
+          justifyContent: "space-between",
           gap: 8,
           padding: "0 4px 6px",
         }}
@@ -243,13 +261,6 @@ const PREVIEW_COLUMNS = [
     fmt: (p) => <PlayerCell player={p} />,
   },
   {
-    key: "pr",
-    label: "PR",
-    width: 64,
-    title: "latest Premier rating",
-    fmt: (p) => <CsRatingBadge rating={p.premier_rating} />,
-  },
-  {
     key: "ihr",
     label: "IHR",
     width: 64,
@@ -281,9 +292,23 @@ const RESULT_COLUMNS = [
     fmt: (p) => <PlayerCell player={p} />,
   },
   {
+    key: "ihr",
+    label: "IHR",
+    width: 56,
+    title: "inhouse rating for the lobby's season",
+    fmt: (p) => <InhouseRatingBadge rating={p.rating} />,
+  },
+  {
+    key: "ihr_delta",
+    label: "Δ",
+    width: 44,
+    title: "IHR change applied by this match",
+    fmt: (p) => <RatingDelta delta={p.rating_delta} />,
+  },
+  {
     key: "kd",
     label: "K/D",
-    width: 60,
+    width: 54,
     title: "kills / deaths",
     fmt: (p) => (
       <>
@@ -296,18 +321,42 @@ const RESULT_COLUMNS = [
   {
     key: "adr",
     label: "ADR",
-    width: 52,
+    width: 44,
     title: "average damage per round",
     fmt: (p) => fmtNumber(p.adr, 0),
   },
   {
-    key: "rating",
-    label: "RTG",
-    width: 60,
-    title: "HLTV rating",
+    key: "rating_hltv",
+    label: "HLTV",
+    width: 50,
+    title: "HLTV 2.1 rating",
     fmt: (p) => <RatingCell player={p} />,
   },
+  {
+    key: "top",
+    label: "top",
+    width: 28,
+    title: "top highlight type",
+    fmt: (p) => <TopHighlightCell type={p.top_highlight_type} />,
+  },
 ];
+
+function TopHighlightCell({ type }) {
+  if (!type) return <span style={{ color: "var(--fg-3)" }}>—</span>;
+  return (
+    <span
+      title={prettyHighlightType(type)}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "var(--accent)",
+      }}
+    >
+      <Icon name="bolt" size={11} />
+    </span>
+  );
+}
 
 // Player cell reuses the shared PlayerName component (avatar + display
 // name + optional link), so every roster across the app renders this
@@ -377,6 +426,7 @@ function HighlightFooter({ teasers, remaining, types }) {
         {teasers.map((h) => {
           const tone = polarityTone(h.polarity);
           const meta = highlightMeta(types, h.type);
+          const who = h.player_display_name || h.player_alias || "";
           return (
             <div
               key={h.id ?? `${h.type}-${h.round_number}`}
@@ -386,7 +436,8 @@ function HighlightFooter({ teasers, remaining, types }) {
               <Icon name={tone.icon} size={13} style={{ color: tone.color }} />
               <span style={{ color: "var(--fg-1)" }}>{meta.label}</span>
               <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-2)" }}>
-                round {h.round_number}
+                {who}
+                {h.round_number != null ? `${who ? " · " : ""}round ${h.round_number}` : ""}
               </span>
             </div>
           );

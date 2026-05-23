@@ -56,6 +56,8 @@ class FeedFriendRow(BaseModel):
     kast_percent: float | None
 
     premier_rank_before: int | None
+    premier_rank_after: int | None = None
+    premier_rank_delta: int | None = None
     top_highlight_type: str | None
 
 
@@ -66,6 +68,8 @@ class FeedHighlightTeaser(BaseModel):
     round_number: int
     type: str
     player_steam_id: str
+    player_display_name: str | None = None
+    player_alias: str | None = None
     tick_start: int
     tick_end: int
     description: str | None
@@ -106,8 +110,11 @@ class InhouseMatchPlayer(BaseModel):
     display_name: str | None
     alias: str | None
     avatar_url: str | None
-    # Pre-match (roster preview)
-    rating: int | None = None  # IHR for the lobby's season
+    # Rating the player carried into THIS match (history.rating_before)
+    # for complete lobbies; current season IHR for pending/live (the
+    # match hasn't moved it yet). The `rating_delta` field below carries
+    # the post-match swing for complete lobbies.
+    rating: int | None = None
     premier_rating: int | None = None
     inhouse_matches_count: int | None = None
     inhouse_winrate: float | None = None
@@ -117,6 +124,10 @@ class InhouseMatchPlayer(BaseModel):
     adr: float | None
     rating_hltv: float | None
     top_highlight_type: str | None
+    # IHR change applied by THIS match — null until rating_service has
+    # written the inhouse_rating_history row. Surfaces the +/- delta on
+    # the feed/lobby cards so viewers see who climbed or tanked.
+    rating_delta: int | None = None
 
 
 class InhouseMatchPayload(BaseModel):
