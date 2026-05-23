@@ -28,6 +28,8 @@ from app.analysis.parsing.parsed_demo import ParsedDemo
 from app.db import async_session_maker
 from app.models.event import Kill
 from app.models.highlight import HighlightCandidate
+from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyStatus
+from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.player import Player
 from app.models.round import Round
@@ -273,3 +275,157 @@ async def test_pipeline_marks_failed_on_parse_error(clean_db, monkeypatch) -> No
         assert match.analysis_status == "failed"
         assert match.error_message is not None
         assert "simulated awpy crash" in match.error_message
+
+
+def _fake_parsed_demo_with_bots() -> ParsedDemo:
+    """Same shape as `_fake_parsed_demo` but with two bot steamids mixed in.
+
+    Bot 0 (canonical demoparser2 bot id) and 999 (synthetic) trade a couple
+    of kills with real players. The fixture asserts both that bot rows
+    survive in the kills table AND that they're filtered out of the
+    per-player aggregate tables.
+    """
+    kills = pl.DataFrame(
+        [
+            # Real player 1 gets a couple of kills.
+            {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "headshot": True, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            # Bot 0 kills real player 2 — bot as attacker.
+            {"round_num": 1, "tick": 110, "attacker_steamid": 0, "victim_steamid": 2, "victim_side": "T",  "weapon": "ak47", "headshot": False, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            # Real player 3 kills bot 999 — bot as victim.
+            {"round_num": 2, "tick": 200, "attacker_steamid": 3, "victim_steamid": 999, "victim_side": "CT", "weapon": "awp",  "headshot": True, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+        ],
+        schema_overrides={"assister_steamid": pl.Int64, "flash_assister_steamid": pl.Int64},
+    )
+    damages = pl.DataFrame(
+        [
+            {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21,  "weapon": "ak47", "dmg_health": 100, "attacker_side": "T"},
+            {"round_num": 1, "tick": 110, "attacker_steamid": 0, "victim_steamid": 2,   "weapon": "ak47", "dmg_health": 100, "attacker_side": "CT"},
+            {"round_num": 2, "tick": 200, "attacker_steamid": 3, "victim_steamid": 999, "weapon": "awp",  "dmg_health": 100, "attacker_side": "T"},
+        ]
+    )
+    rounds = pl.DataFrame(
+        [
+            {"round_num": 1, "winner": "T",  "round_end_reason": "elim", "start_tick":  10, "end_tick": 200, "tickrate": 64},
+            {"round_num": 2, "winner": "T",  "round_end_reason": "elim", "start_tick": 300, "end_tick": 500, "tickrate": 64},
+        ]
+    )
+    grenades = pl.DataFrame(
+        [
+            {"round_num": 1, "tick": 50, "thrower_steamid": 1, "grenade_type": "smoke"},
+        ]
+    )
+    return ParsedDemo(kills=kills, damages=damages, rounds=rounds, grenades=grenades)
+
+
+@pytest.mark.asyncio
+async def test_inhouse_filters_bots_from_aggregates_but_keeps_events(
+    clean_db, monkeypatch
+) -> None:
+    """Inhouse demo with bot steamids: aggregates roster-only, events keep bots.
+
+    Walks the same `process_match` path as the other tests but with
+    `match_type='inhouse'` and a linked `InhouseLobby` whose roster
+    omits the bot steamids. Asserts:
+
+      • match_player_stats and match_players contain ONLY roster members
+        (bots 0 / 999 absent), so the FK to players.steam_id stays clean.
+      • kills table keeps every event including the two bot ones,
+        so the kills-tab UI can still render bot-on-human and human-on-bot
+        kills in solo-test demos.
+    """
+    match_id = TEST_MATCH_ID_BASE + 4
+    monkeypatch.setattr(
+        parser_worker, "parse_demo", lambda path: _fake_parsed_demo_with_bots()
+    )
+
+    team_a = [1, 2, 3]
+    team_b = [21, 22]
+    roster = set(team_a + team_b)
+
+    async with async_session_maker() as db:
+        for sid in team_a + team_b:
+            db.add(Player(steam_id=sid, is_friend=True))
+        db.add(
+            Match(
+                steam_match_id=match_id,
+                map="de_anubis",
+                match_type="inhouse",
+                played_at=datetime.now(timezone.utc),
+                download_status="complete",
+                analysis_status="running",
+            )
+        )
+        await db.commit()
+
+    async with async_session_maker() as db:
+        season = InhouseSeason(
+            started_at=datetime.now(timezone.utc),
+            created_by_steam_id=team_a[0],
+        )
+        db.add(season)
+        await db.commit()
+        await db.refresh(season)
+
+    async with async_session_maker() as db:
+        lobby = InhouseLobby(
+            season_id=season.id,
+            status=InhouseLobbyStatus.LIVE.value,
+            map="de_anubis",
+            team_a_player_ids=team_a,
+            team_b_player_ids=team_b,
+            created_by_steam_id=team_a[0],
+            matchzy_matchid=f"test-{match_id}",
+            server_password="x",
+            match_id=match_id,
+        )
+        db.add(lobby)
+        await db.commit()
+
+    await parser_worker.process_match(match_id)
+
+    async with async_session_maker() as db:
+        match = await db.get(Match, match_id)
+        assert match is not None
+        assert match.analysis_status == "complete"
+
+        # match_player_stats: only roster members; bots 0 and 999 absent.
+        # Roster members who never appeared in any event correctly have no
+        # row — match_players is per-demo, not per-roster. The invariant is
+        # (a) results are a subset of the roster and (b) bots are filtered.
+        stat_steamids = set(
+            (
+                await db.execute(
+                    select(MatchPlayerStats.steam_id).where(
+                        MatchPlayerStats.match_id == match_id
+                    )
+                )
+            ).scalars().all()
+        )
+        assert stat_steamids <= roster, (
+            f"match_player_stats {stat_steamids} not a subset of roster {roster}"
+        )
+        assert 0 not in stat_steamids and 999 not in stat_steamids, (
+            f"bot steamids leaked into match_player_stats: {stat_steamids}"
+        )
+        # Sanity: the real players who DID appear in events made it through.
+        assert {1, 2, 3, 21} <= stat_steamids
+
+        # kills table: bot rows preserved (raw BigInteger columns, no FK).
+        all_kills = (
+            await db.execute(
+                select(Kill.killer_steam_id, Kill.victim_steam_id).where(
+                    Kill.match_id == match_id
+                )
+            )
+        ).all()
+        killers = {k for k, _ in all_kills}
+        victims = {v for _, v in all_kills}
+        assert 0 in killers, "bot 0 should still appear as a killer in kills table"
+        assert 999 in victims, "bot 999 should still appear as a victim in kills table"
+        assert len(all_kills) == 3
+
+        # And: no Player row was created for the bot steamids (filter runs
+        # before _ensure_player_rows_exist).
+        for bot_sid in (0, 999):
+            bot_player = await db.get(Player, bot_sid)
+            assert bot_player is None, f"bot {bot_sid} leaked a Player row"

@@ -204,7 +204,7 @@ function FriendRow({ friend, matchId, inlineHighlight }) {
       </div>
       <CsRatingBadge
         rating={friend.premier_rank_before}
-        title="Premier CS Rating entering this match"
+        title="Premier Rating entering this match"
       />
       <span
         style={{

@@ -258,7 +258,7 @@ function HeroRatings({ player: p }) {
       <CsRatingBadge
         rating={p.premier_rank_current}
         size="lg"
-        title="latest known Premier CS Rating — predicted post-match value of the most recent Premier match"
+        title="latest known Premier Rating — predicted post-match value of the most recent Premier match"
       />
       <HeroInhouseRating steamId={p.steam_id} />
     </div>
@@ -327,9 +327,8 @@ function AggregateStrip({ stats }) {
 
   const items = [
     {
-      label: "rating",
+      label: "hltv 2.1",
       value: fmtNumber(stats.rating_hltv, 2),
-      sub: "hltv 2.1",
       tone: tone(stats.rating_hltv, 1.2, 0.9),
     },
     { label: "adr", value: fmtNumber(stats.adr, 0), sub: "dmg / round" },
@@ -442,7 +441,7 @@ const MAP_BREAKDOWN_COLUMNS = [
   { key: "map", label: "map", align: "left", valueOf: (r) => r.map },
   { key: "matches_played", label: "played", align: "right", valueOf: (r) => r.matches_played ?? 0 },
   { key: "win_percent", label: "win %", align: "right", valueOf: (r) => r.win_percent },
-  { key: "rating_hltv", label: "rating", align: "right", valueOf: (r) => r.rating_hltv },
+  { key: "rating_hltv", label: "hltv", align: "right", valueOf: (r) => r.rating_hltv },
   { key: "adr", label: "adr", align: "right", valueOf: (r) => r.adr },
   { key: "headshot_percent", label: "hs %", align: "right", valueOf: (r) => r.headshot_percent },
   { key: "util_damage_per_round", label: "util/r", align: "right", title: "Utility damage per round", valueOf: (r) => r.util_damage_per_round },
@@ -611,7 +610,7 @@ function CompactMatchRow({ row: m }) {
       </Chip>
       <CsRatingBadge
         rating={m.premier_rank_before}
-        title="Premier CS Rating entering this match"
+        title="Premier Rating entering this match"
       />
       <span
         style={{
@@ -837,7 +836,7 @@ function SideSplitStrip({ split }) {
   const ct = split?.ct ?? null;
   const items = [
     { label: "win %", t: t ? fmtPercent(t.win_percent, 0) : "—", ct: ct ? fmtPercent(ct.win_percent, 0) : "—" },
-    { label: "rating", t: t ? fmtNumber(t.rating_hltv, 2) : "—", ct: ct ? fmtNumber(ct.rating_hltv, 2) : "—" },
+    { label: "hltv 2.1", t: t ? fmtNumber(t.rating_hltv, 2) : "—", ct: ct ? fmtNumber(ct.rating_hltv, 2) : "—" },
     { label: "adr", t: t ? fmtNumber(t.adr, 0) : "—", ct: ct ? fmtNumber(ct.adr, 0) : "—" },
     { label: "k/d", t: t ? fmtNumber(t.kd_ratio, 2) : "—", ct: ct ? fmtNumber(ct.kd_ratio, 2) : "—" },
     { label: "opening k", t: t ? String(t.opening_kills ?? 0) : "—", ct: ct ? String(ct.opening_kills ?? 0) : "—" },

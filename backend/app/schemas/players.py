@@ -293,6 +293,10 @@ class LeaderboardRow(BaseModel):
     # Lives outside the date window: we always show "current", not "current
     # within the selected window."
     premier_rank_current: int | None = None
+    # Current inhouse rating for the requested season (or active season when
+    # ?season_id is omitted). Null when the player has no rating row in the
+    # chosen season, or when no inhouse season exists.
+    inhouse_rating_current: int | None = None
 
 
 class LeaderboardResponse(BaseModel):

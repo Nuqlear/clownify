@@ -27,8 +27,8 @@ const COLUMNS = [
     valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
     fmt: (p) => <PlayerName player={p} side={p.side_start} /> },
 
-  { key: "csr", label: "CSR", align: "left",
-    title: "Premier CS Rating entering the match",
+  { key: "csr", label: "PR", align: "left",
+    title: "Premier Rating entering the match",
     valueOf: (p) => p.premier_rank_before ?? -1,
     fmt: (p) => <CsRatingBadge rating={p.premier_rank_before} /> },
 
@@ -48,7 +48,7 @@ const COLUMNS = [
     valueOf: (p) => p.kast_percent ?? -1, fmt: (p) => pct(p.kast_percent) },
   { key: "hs", label: "HS%", title: "% of kills that were headshots",
     valueOf: (p) => p.headshot_percent ?? -1, fmt: (p) => pct(p.headshot_percent) },
-  { key: "rating", label: "RTG", title: "HLTV 2.1 rating",
+  { key: "rating", label: "HLTV", title: "HLTV 2.1 rating",
     valueOf: (p) => p.rating_hltv ?? -1,
     fmt: (p) => fmtNumber(p.rating_hltv, 2),
     cellColor: (p) => ratingColor(p.rating_hltv) },

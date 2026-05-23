@@ -127,8 +127,8 @@ def test_multi_kill_excludes_teammate_kills() -> None:
         mvp_steam_ids_per_round={},
         opening_killer_per_round={},
         opening_victim_per_round={},
-        rosters={1: {1: "T", 2: "T", 21: "CT", 22: "CT", 23: "CT", 24: "CT"}},
-        round_winner_sides={1: "T"},
+        rosters={1: {1: Side.T, 2: Side.T, 21: Side.CT, 22: Side.CT, 23: Side.CT, 24: Side.CT}},
+        round_winner_sides={1: Side.T},
     )
     assert stats[1].multi_4k == 1
     assert stats[1].multi_5k == 0

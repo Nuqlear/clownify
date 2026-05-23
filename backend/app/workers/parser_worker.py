@@ -66,6 +66,7 @@ from app.analysis.highlights.weights import (
 from app.db import async_session_maker
 from app.ingest import gc_bridge
 from app.ingest.downloader import DownloadError, download_demo
+from app.models.inhouse_lobby import InhouseLobby
 from app.models.match import Match
 from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.player import Player
@@ -324,7 +325,7 @@ async def process_match(match_id: int) -> None:
     if (
         settings.ingest_premier_only
         and match_type is not None
-        and match_type != "premier"
+        and match_type not in ("premier", "inhouse")
     ):
         log.info(
             "parser: match=%s rejected by INGEST_PREMIER_ONLY (match_type=%s); "
@@ -427,6 +428,22 @@ async def process_match(match_id: int) -> None:
         # friend's perspective.
         side_per_player = starting_sides(parsed)
 
+        # Inhouse matches scope per-player aggregates to the lobby roster so
+        # bot-filled solo-test demos (and any stray spectator that slipped
+        # past matchzy) don't poison match_players / match_player_stats with
+        # synthetic steamids that have no Player row. Event tables stay
+        # untouched — bot kills/damages still render on the kills tab.
+        roster: set[int] | None = None
+        if match_type == "inhouse":
+            async with async_session_maker() as db:
+                lobby = (
+                    await db.execute(
+                        select(InhouseLobby).where(InhouseLobby.match_id == match_id)
+                    )
+                ).scalar_one_or_none()
+            if lobby is not None:
+                roster = set(lobby.team_a_player_ids) | set(lobby.team_b_player_ids)
+
         # Single-commit lifecycle: persist + analysis_status flip ride one TX
         # so a crash between them is impossible. persist_match does NOT touch
         # Steam HTTP — it returns the stale SteamID list, which we refresh in
@@ -443,6 +460,7 @@ async def process_match(match_id: int) -> None:
                 highlights=highlights,
                 side_per_player=side_per_player,
                 premier_ratings=premier_ratings,
+                roster=roster,
             )
             match_row = await db.get(Match, match_id)
             if match_row is not None:

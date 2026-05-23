@@ -14,7 +14,7 @@ import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { FriendFilter } from "../components/FriendFilter.jsx";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
-import { CsRatingBadge } from "../components/ui/CsRatingBadge.jsx";
+import { CsRatingBadge, InhouseRatingBadge } from "../components/ui/CsRatingBadge.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { ErrorBox, Loading } from "../components/Loading.jsx";
 import { aliasTag, displayName, fmtNumber, fmtRelativeTime } from "../lib/format.js";
@@ -24,11 +24,13 @@ const COLUMNS = [
   { key: "rank",         label: "#",          width: 36,  align: "left",  sortable: false },
   { key: "player",       label: "player",     width: null, align: "left",  sortable: true,
     title: "display name (click to sort A→Z)" },
-  { key: "premier_rank_current", label: "CSR", width: 80, align: "left", sortable: true,
-    title: "current Premier CS Rating — latest known value (all-time, ignores window filter)" },
+  { key: "premier_rank_current", label: "PR", width: 80, align: "left", sortable: true,
+    title: "current Premier Rating — latest known value (all-time, ignores window filter)" },
+  { key: "inhouse_rating_current", label: "IHR", width: 80, align: "left", sortable: true,
+    title: "current inhouse rating for the season selected in the topbar (or the active season)" },
   { key: "matches",      label: "matches",    width: 80,  align: "right", sortable: true,
     title: "matches played in the selected window" },
-  { key: "rating_hltv",  label: "rating",     width: 80,  align: "right", sortable: true,
+  { key: "rating_hltv",  label: "hltv",       width: 80,  align: "right", sortable: true,
     title: "HLTV 2.1 rating averaged per match",
     fmt: (v) => fmtNumber(v, 2) },
   { key: "kd_ratio",     label: "k/d",        width: 70,  align: "right", sortable: true,
@@ -105,7 +107,9 @@ export function Players() {
   // already carries the strip stats per row.
   const [source] = useMatchTypeFilter();
   const [seasonId] = useSeasonFilter();
-  const seasonArg = source === "premier" ? undefined : seasonId ?? undefined;
+  // Always forward the topbar season — backend ignores it for row filtering
+  // when source=premier (no inhouse rows in play), but the IHR column needs
+  // it to look up the season-scoped rating regardless of source.
   const q = useLeaderboard({
     metric: "rating_hltv",
     since,
@@ -114,7 +118,7 @@ export function Players() {
     min_matches: minMatches,
     friends,
     match_type: source,
-    season_id: seasonArg,
+    season_id: seasonId ?? undefined,
   });
 
   const rows = q.data?.rows ?? [];
@@ -317,6 +321,9 @@ function Row({ row, rank }) {
       </td>
       <td style={cell({ align: "left" })}>
         <CsRatingBadge rating={row.premier_rank_current} />
+      </td>
+      <td style={cell({ align: "left" })}>
+        <InhouseRatingBadge rating={row.inhouse_rating_current} />
       </td>
       <td style={cellMono()}>{row.matches_played ?? "—"}</td>
       <td style={cellMono({ color: ratingColor(row.rating_hltv) })}>

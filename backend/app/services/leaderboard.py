@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
+from app.models.player_inhouse_rating import PlayerInhouseRating
 from app.models.stats import MatchPlayerStats
 from app.schemas.players import (
     LeaderboardMetric,
@@ -28,6 +29,7 @@ from app.schemas.players import (
     LeaderboardRow,
 )
 from app.models.inhouse_lobby import InhouseLobby
+from app.services.inhouse_season_service import get_active_season
 from app.services._sqlx import (
     clutches_att_sum,
     clutches_won_sum,
@@ -188,7 +190,9 @@ async def get_leaderboard(
         .order_by(desc("metric_value").nulls_last())
     )
     rows = (await db.execute(stmt)).all()
-    premier_ranks = await _premier_ranks_current(db, [int(r.steam_id) for r in rows])
+    steam_ids = [int(r.steam_id) for r in rows]
+    premier_ranks = await _premier_ranks_current(db, steam_ids)
+    inhouse_ratings = await _inhouse_ratings_current(db, steam_ids, season_id)
     leaderboard_rows = [
         LeaderboardRow(
             rank=i + 1,
@@ -211,6 +215,7 @@ async def get_leaderboard(
             win_percent=float(r.win_percent) if r.win_percent is not None else None,
             last_match_played_at=r.last_match_played_at,
             premier_rank_current=premier_ranks.get(int(r.steam_id)),
+            inhouse_rating_current=inhouse_ratings.get(int(r.steam_id)),
         )
         for i, r in enumerate(rows)
     ]
@@ -258,6 +263,36 @@ async def _premier_ranks_current(
     for row in (await db.execute(stmt)).all():
         out[int(row.steam_id)] = int(row.premier_rank_after)
     return out
+
+
+async def _inhouse_ratings_current(
+    db: AsyncSession,
+    steam_ids: list[int],
+    season_id: int | None,
+) -> dict[int, int]:
+    """Current inhouse rating per player for ``season_id`` (or the active season).
+
+    Returns ``{}`` when there are no inhouse seasons, when no season can be
+    resolved, or when no rating rows exist for the requested players. The
+    season fallback mirrors the topbar default — the players page passes a
+    season_id explicitly when one is selected; we fill in the active season
+    when it isn't.
+    """
+    if not steam_ids:
+        return {}
+    resolved_season_id = season_id
+    if resolved_season_id is None:
+        active = await get_active_season(db)
+        if active is None:
+            return {}
+        resolved_season_id = active.id
+    stmt = select(
+        PlayerInhouseRating.player_steam_id, PlayerInhouseRating.rating
+    ).where(
+        PlayerInhouseRating.season_id == resolved_season_id,
+        PlayerInhouseRating.player_steam_id.in_(steam_ids),
+    )
+    return {int(r.player_steam_id): int(r.rating) for r in (await db.execute(stmt)).all()}
 
 
 __all__ = ["get_leaderboard"]

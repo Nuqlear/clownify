@@ -98,6 +98,7 @@ async def persist_match(
     highlights: list[HighlightCandidateDetected] | None = None,
     side_per_player: dict[int, str] | None = None,
     premier_ratings: dict[int, PremierRatingProbe] | None = None,
+    roster: set[int] | None = None,
 ) -> list[int]:
     """Idempotently persist all parsed data for one match.
 
@@ -105,11 +106,23 @@ async def persist_match(
     status flip can ride the same commit and the row never sits in a state
     where data is written but ``analysis_status`` still says ``running``.
 
+    When ``roster`` is provided (inhouse matches), per-player aggregate
+    tables (match_players, match_player_stats, and the Player rows backing
+    them) are filtered to roster members only. Non-roster steamids that
+    appear in the demo — bots in solo testing, the rare spectator who
+    slipped past matchzy — still land in the event tables (kills, damages,
+    grenades, etc.) since those columns are plain BigInteger with no FK.
+    Premier matches pass ``roster=None`` and keep the existing behavior.
+
     Returns the list of SteamIDs whose Steam profile data is stale. The
     caller is expected to invoke :func:`refresh_player_profiles` with
     that list AFTER the transaction commits so the (potentially slow)
     Steam Web API call cannot hold parse-time locks.
     """
+    if roster is not None:
+        counting_stats = {sid: s for sid, s in counting_stats.items() if sid in roster}
+        if side_per_player:
+            side_per_player = {sid: side for sid, side in side_per_player.items() if sid in roster}
     await _delete_prior(db, match_id)
     # Backfill columns the GC didn't give us at ingest time. The CS2 GC no
     # longer surfaces the map name in match-info responses (roundstatsall[0].

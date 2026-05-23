@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import logging
 import secrets
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
@@ -152,6 +151,15 @@ async def create_lobby(
     ratings = await _load_ratings_for_active_season(db, season, player_ids)
     team_a, team_b = balance_teams(player_ids, ratings, default_rating=default_rating)
 
+    # matchzy parses the config's matchid into a C# `long` (MatchConfig.cs
+    # `public long MatchId`); a non-numeric value triggers
+    # "matchid should be an integer!" and matchzy rejects the whole config —
+    # the server stays on its boot map and players aren't team-locked. So
+    # the value must be a numeric string. 53 bits keeps it round-trippable
+    # through any JSON parser (incl. JS Number), the column has UNIQUE on
+    # matchzy_matchid so a collision (~1e-13 at 1k matches) would surface
+    # as a retryable IntegrityError rather than silent corruption.
+    matchid = secrets.randbits(53)
     row = InhouseLobby(
         season_id=season.id,
         status=InhouseLobbyStatus.PENDING.value,
@@ -160,7 +168,7 @@ async def create_lobby(
         team_b_player_ids=team_b,
         created_by_steam_id=created_by_steam_id,
         created_at=_now(),
-        matchzy_matchid=f"{season.id}-{uuid.uuid4().hex[:12]}",
+        matchzy_matchid=str(matchid),
         server_password=secrets.token_urlsafe(8),
         launch_status=InhouseLobbyLaunchStatus.QUEUED.value,
     )

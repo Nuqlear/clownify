@@ -129,7 +129,7 @@ function BadgeShell({ value, color, size, title, flip = false, label = null }) {
   );
 }
 
-export function CsRatingBadge({ rating, size = "sm", title = "Premier CS Rating" }) {
+export function CsRatingBadge({ rating, size = "sm", title = "Premier Rating" }) {
   const empty = rating == null;
   return (
     <BadgeShell
