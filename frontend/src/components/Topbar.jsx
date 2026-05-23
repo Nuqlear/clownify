@@ -13,6 +13,8 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Icon } from "./ui/Icon.jsx";
 import { Avatar } from "./ui/Avatar.jsx";
 import { Button } from "./ui/Button.jsx";
+import { MatchTypeFilter } from "./MatchTypeFilter.jsx";
+import { SeasonFilter } from "./SeasonFilter.jsx";
 import { useCurrentUser, useLogout, usePlayers } from "../api/queries.js";
 import { aliasTag, displayName } from "../lib/format.js";
 
@@ -47,6 +49,8 @@ export function Topbar() {
     >
       <Crumbs crumbs={crumbs} />
       <SearchInput />
+      <MatchTypeFilter />
+      <SeasonFilter />
 
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
         {isAdmin && (

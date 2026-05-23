@@ -62,14 +62,29 @@ export function useUpdateMyCredentials() {
 }
 
 // ---------- Feed ----------
+//
+// The feed is a polymorphic typed-item stream (design D12):
+//
+//   { items: [{id, type, occurred_at, payload}], next_cursor }
+//
+// `source` ("all" | "premier" | "inhouse") comes from the topbar
+// match-type filter via `useMatchTypeFilter` — pass it through.
 
-export function useFeed({ friends, limit, since, until }) {
+export function useFeed({ friends, limit, since, until, source, season_id }) {
   return useInfiniteQuery({
-    queryKey: ["feed", { friends, limit, since, until }],
+    queryKey: ["feed", { friends, limit, since, until, source, season_id }],
     queryFn: ({ pageParam }) =>
-      api.get("/api/feed", { friends, limit, since, until, before: pageParam }),
+      api.get("/api/feed", {
+        friends,
+        limit,
+        since,
+        until,
+        source,
+        season_id,
+        cursor: pageParam,
+      }),
     initialPageParam: undefined,
-    getNextPageParam: (lastPage) => lastPage?.next_before ?? undefined,
+    getNextPageParam: (lastPage) => lastPage?.next_cursor ?? undefined,
     // Match analysis can complete in the background (parser-worker re-parses,
     // admin retriggers, ingest catches a new match). Keep the cache short so
     // navigating back into the feed surfaces the latest numbers within a few
@@ -124,10 +139,10 @@ export function usePlayers() {
   });
 }
 
-export function usePlayerProfile(steamId, { since, until } = {}) {
+export function usePlayerProfile(steamId, { since, until, match_type } = {}) {
   return useQuery({
-    queryKey: ["player", steamId, { since, until }],
-    queryFn: () => api.get(`/api/players/${steamId}`, { since, until }),
+    queryKey: ["player", steamId, { since, until, match_type }],
+    queryFn: () => api.get(`/api/players/${steamId}`, { since, until, match_type }),
     enabled: !!steamId,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
@@ -140,9 +155,9 @@ export function usePlayerProfile(steamId, { since, until } = {}) {
 
 // ---------- Leaderboard ----------
 
-export function useLeaderboard({ metric, since, until, map, min_matches, friends }) {
+export function useLeaderboard({ metric, since, until, map, min_matches, friends, match_type, season_id }) {
   return useQuery({
-    queryKey: ["leaderboard", { metric, since, until, map, min_matches, friends }],
+    queryKey: ["leaderboard", { metric, since, until, map, min_matches, friends, match_type, season_id }],
     queryFn: () =>
       api.get("/api/leaderboard", {
         metric,
@@ -151,6 +166,8 @@ export function useLeaderboard({ metric, since, until, map, min_matches, friends
         map,
         min_matches,
         friends: friends && friends.length ? friends.join(",") : undefined,
+        match_type,
+        season_id,
       }),
     staleTime: 30_000,
     placeholderData: (prev) => prev,
@@ -316,4 +333,122 @@ export function useBadgeTypeLookup() {
     (data?.types ?? []).forEach((t) => map.set(t.key, t));
     return map;
   }, [data]);
+}
+
+// ---------- Inhouse league ----------
+// All inhouse endpoints share a 5s staleTime — lobby state mutates
+// quickly during a live match, but doesn't change often once a series
+// completes.
+
+export function useInhouseStatus() {
+  return useQuery({
+    queryKey: ["inhouse-status"],
+    queryFn: () => api.get("/api/inhouse/status"),
+    staleTime: 5_000,
+    refetchInterval: 10_000,
+  });
+}
+
+export function useInhouseSeasons() {
+  return useQuery({
+    queryKey: ["inhouse-seasons"],
+    queryFn: () => api.get("/api/inhouse/seasons"),
+    staleTime: 60_000,
+  });
+}
+
+export function useInhouseMaps() {
+  return useQuery({
+    queryKey: ["inhouse-maps"],
+    queryFn: () => api.get("/api/inhouse/maps"),
+    staleTime: 60 * 60_000,
+  });
+}
+
+export function useInhouseLobbies({ season_id } = {}) {
+  return useQuery({
+    queryKey: ["inhouse-lobbies", { season_id }],
+    queryFn: () => api.get("/api/inhouse/lobbies", { season_id }),
+    staleTime: 5_000,
+    refetchInterval: 10_000,
+  });
+}
+
+export function useInhouseLobby(lobbyId) {
+  return useQuery({
+    queryKey: ["inhouse-lobby", lobbyId],
+    queryFn: () => api.get(`/api/inhouse/lobbies/${lobbyId}`),
+    enabled: !!lobbyId,
+    staleTime: 3_000,
+    // While the launch is in flight the UI is a live status board
+    // (worker progresses through scale-up → matchzy boot → loadmatch).
+    // Once launch is terminal we drop back to a relaxed poll just to
+    // pick up matchzy series-state webhook flips.
+    refetchInterval: (query) => {
+      const ls = query?.state?.data?.launch_status;
+      if (ls === "queued" || ls === "in_progress") return 2_500;
+      return 5_000;
+    },
+  });
+}
+
+export function usePlayerRatingHistory(steamId, { season_id, since, until } = {}) {
+  return useQuery({
+    queryKey: ["rating-history", steamId, { season_id, since, until }],
+    queryFn: () =>
+      api.get(`/api/players/${steamId}/rating-history`, { season_id, since, until }),
+    enabled: !!steamId,
+    staleTime: 30_000,
+  });
+}
+
+export function useStartInhouseSeason() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => api.post("/api/admin/inhouse/seasons", payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inhouse-seasons"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
+    },
+  });
+}
+
+export function useCloseActiveInhouseSeason() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post("/api/admin/inhouse/seasons/active/close"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inhouse-seasons"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
+    },
+  });
+}
+
+export function usePreviewInhouseLobby() {
+  return useMutation({
+    mutationFn: (payload) => api.post("/api/admin/inhouse/lobbies/preview", payload),
+  });
+}
+
+export function useCreateInhouseLobby() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) => api.post("/api/admin/inhouse/lobbies", payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-lobbies"] });
+    },
+  });
+}
+
+export function useCancelInhouseLobby() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lobbyId) => api.post(`/api/admin/inhouse/lobbies/${lobbyId}/cancel`),
+    onSuccess: (_, lobbyId) => {
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-lobbies"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-lobby", lobbyId] });
+    },
+  });
 }

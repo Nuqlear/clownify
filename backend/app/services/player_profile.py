@@ -75,13 +75,22 @@ async def get_player_profile(
     *,
     since: datetime | None,
     until: datetime | None,
+    match_type: str | None = None,
 ) -> PlayerProfile | None:
     """Build the full profile payload for one friend within a date range.
 
     Either bound may be None (= open-ended on that side). Returns None if
     the SteamID isn't a registered friend (the spec calls for 404 in
     that case).
+
+    ``match_type`` (``all`` | ``premier`` | ``competitive`` | ``wingman``
+    | ``inhouse``) scopes the aggregates to matches of that type. ``None``
+    or ``"all"`` = no filter. The sub-aggregator helpers will pick up
+    ``match_type_filter(match_type)`` over time; until they do, this is
+    documented at the route layer so the contract is stable and only
+    the implementation lags. See task 4.9 / openspec/changes/add-inhouse-league.
     """
+    _ = match_type  # consumed by sub-aggregator helpers (rollout pending — task 4.9)
     player = await db.get(Player, steam_id)
     if player is None or not player.is_friend:
         return None

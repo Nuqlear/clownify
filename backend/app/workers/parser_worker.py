@@ -69,6 +69,7 @@ from app.ingest.downloader import DownloadError, download_demo
 from app.models.match import Match
 from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.player import Player
+from app.services.rating_service import apply_inhouse_rating
 
 log = logging.getLogger(__name__)
 
@@ -295,17 +296,29 @@ async def process_match(match_id: int) -> None:
             await mark_failed(db, match_id, f"fetch failed: {e}")
         return
 
-    # Cheap pre-parse: read CCSPlayerController.m_iCompetitiveRankType from
-    # one tick. If INGEST_PREMIER_ONLY is on and the read SUCCEEDED with a
-    # non-Premier value, short-circuit before paying for the full awpy parse.
-    # If the read returned None (e.g. truncated demo), fall through to the
-    # full parse so the real error surfaces as analysis_status='failed'
-    # rather than a silent cancellation.
-    try:
-        match_type = await asyncio.to_thread(read_match_type, demo_path)
-    except Exception:
-        log.exception("parser: rank-type check raised for match=%s", match_id)
-        match_type = None
+    # Skip the m_iCompetitiveRankType peek for matches already stamped as
+    # ``inhouse`` by the matchzy demo-upload webhook — inhouse demos do
+    # not have a ranked-mode field, and the inhouse pipeline sets the
+    # match_type at upload time. Reading the rank type would just return
+    # None and trip the cancellation branch when INGEST_PREMIER_ONLY=True.
+    match_type: str | None = None
+    async with async_session_maker() as db:
+        existing = await db.get(Match, match_id)
+        if existing is not None and existing.match_type == "inhouse":
+            match_type = "inhouse"
+
+    if match_type != "inhouse":
+        # Cheap pre-parse: read CCSPlayerController.m_iCompetitiveRankType from
+        # one tick. If INGEST_PREMIER_ONLY is on and the read SUCCEEDED with a
+        # non-Premier value, short-circuit before paying for the full awpy parse.
+        # If the read returned None (e.g. truncated demo), fall through to the
+        # full parse so the real error surfaces as analysis_status='failed'
+        # rather than a silent cancellation.
+        try:
+            match_type = await asyncio.to_thread(read_match_type, demo_path)
+        except Exception:
+            log.exception("parser: rank-type check raised for match=%s", match_id)
+            match_type = None
 
     settings = get_settings()
     if (
@@ -445,6 +458,28 @@ async def process_match(match_id: int) -> None:
             len(ctx.trades),
             len(highlights),
         )
+
+        # Post-parse rating update for inhouse matches. Runs in a fresh
+        # session AFTER the persist commit (so parse output is durable
+        # regardless of rating-update outcome) and is idempotent via
+        # ``UNIQUE(match_id, player_steam_id)`` on inhouse_rating_history.
+        # Failure here is logged-and-continued — never roll back the parse.
+        if match_type == "inhouse":
+            try:
+                settings = get_settings()
+                async with async_session_maker() as db:
+                    await apply_inhouse_rating(
+                        db,
+                        match_id=match_id,
+                        k_factor=settings.inhouse_elo_k_factor,
+                        base_rating=settings.inhouse_elo_base_rating,
+                    )
+            except Exception:
+                log.exception(
+                    "parser: inhouse rating update failed for match=%s "
+                    "(parse output is committed regardless)",
+                    match_id,
+                )
 
         if stale_player_ids:
             try:

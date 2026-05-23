@@ -20,9 +20,17 @@ from app.models.event import (
     Smoke,
 )
 from app.models.highlight import HighlightCandidate
+from app.models.inhouse_lobby import (
+    InhouseLobby,
+    InhouseLobbyLaunchStatus,
+    InhouseLobbyStatus,
+)
+from app.models.inhouse_rating_history import InhouseRatingHistory
+from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
+from app.models.player_inhouse_rating import PlayerInhouseRating
 from app.models.poll_log import PollLog
 from app.models.round import Round
 from app.models.session import Session as UserSession
@@ -38,12 +46,18 @@ __all__ = [
     "Grenade",
     "HighlightCandidate",
     "Inferno",
+    "InhouseLobby",
+    "InhouseLobbyLaunchStatus",
+    "InhouseLobbyStatus",
+    "InhouseRatingHistory",
+    "InhouseSeason",
     "Kill",
     "Match",
     "MatchPlayer",
     "MatchPlayerStats",
     "Player",
     "PlayerCredentials",
+    "PlayerInhouseRating",
     "PollLog",
     "Round",
     "Shot",

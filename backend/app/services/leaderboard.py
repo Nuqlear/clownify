@@ -27,10 +27,14 @@ from app.schemas.players import (
     LeaderboardResponse,
     LeaderboardRow,
 )
+from app.models.inhouse_lobby import InhouseLobby
 from app.services._sqlx import (
     clutches_att_sum,
     clutches_won_sum,
+    inhouse_season_filter,
+    inhouse_season_join_needed,
     losses_sum_expr,
+    match_type_filter,
     match_window_filter,
     multi_kill_rounds_sum,
     normalise_map_filter,
@@ -118,12 +122,16 @@ async def get_leaderboard(
     map_filter: list[str] | str | None,
     min_matches: int,
     friend_ids: list[int] | None = None,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> LeaderboardResponse:
     metric_expr = _leaderboard_metric_expr(metric)
     win = win_expr()
 
     conditions: list[ColumnElement[bool]] = [Player.is_friend.is_(True)]
     conditions.extend(match_window_filter(since, until))
+    conditions.extend(match_type_filter(match_type))
+    conditions.extend(inhouse_season_filter(season_id, match_type))
     accepted_maps = normalise_map_filter(map_filter)
     if accepted_maps:
         conditions.append(func.lower(Match.map).in_(accepted_maps))
@@ -167,7 +175,13 @@ async def get_leaderboard(
             (MatchPlayerStats.match_id == MatchPlayer.match_id)
             & (MatchPlayerStats.steam_id == MatchPlayer.steam_id),
         )
-        .where(*conditions)
+    )
+    if inhouse_season_join_needed(season_id, match_type):
+        stmt = stmt.outerjoin(
+            InhouseLobby, InhouseLobby.match_id == Match.steam_match_id
+        )
+    stmt = (
+        stmt.where(*conditions)
         .group_by(Player.steam_id)
         .having(func.count(func.distinct(Match.steam_match_id)) >= min_matches)
         .order_by(desc("metric_value").nulls_last())

@@ -1,23 +1,46 @@
-"""Feed response shapes.
+"""Feed response shapes — polymorphic envelope (design D12).
 
 The feed surface is the project's most-hit endpoint — it loads on every
-front-door render. The card payload is intentionally denormalised so the
-frontend never has to round-trip for "what's the alias of the friend in
-this row" etc.
+front-door render. Items are now typed so future surfaces (inhouse
+matches, ai-analysis cards) can interleave with Premier matches by
+``occurred_at`` without each new card type needing its own list endpoint.
 
-SteamID64s are serialised as strings throughout (JavaScript's Number type
-can't safely hold a 64-bit int).
+Wire shape:
+
+    {
+      "items": [
+        {
+          "id":          "premier_match:7654321",
+          "type":        "premier_match",
+          "occurred_at": "2026-05-22T14:00:00Z",
+          "payload":     {... PremierMatchPayload ...}
+        },
+        {
+          "id":          "inhouse_match:42",
+          "type":        "inhouse_match",
+          "occurred_at": "2026-05-22T13:00:00Z",
+          "payload":     {... InhouseMatchPayload ...}
+        }
+      ],
+      "next_cursor": "MjAyNi0wNS0yMlQxMzowMDowMFp8aW5ob3VzZV9tYXRjaDo0Mg=="
+    }
+
+SteamID64s are strings throughout (JS Number can't safely hold 64-bit).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
 
+# ---------- payloads ----------
+
+
 class FeedFriendRow(BaseModel):
-    """One row inside a feed card — per-friend stats for that match."""
+    """One per-friend stat row inside a premier_match payload."""
 
     steam_id: str
     display_name: str | None
@@ -32,14 +55,7 @@ class FeedFriendRow(BaseModel):
     rating_hltv: float | None
     kast_percent: float | None
 
-    # Premier CS Rating the friend had entering this match (the value the
-    # demo broadcasts at start of round 1 — pre-match). Null for non-Premier
-    # matches and for any match parsed before rating extraction landed.
     premier_rank_before: int | None
-
-    # Highest-tier highlight type this friend produced in the match, used by
-    # the frontend to render an inline badge ("ACE", "1v3", etc.). None when
-    # the friend has no recorded highlights for this match.
     top_highlight_type: str | None
 
 
@@ -53,38 +69,95 @@ class FeedHighlightTeaser(BaseModel):
     tick_start: int
     tick_end: int
     description: str | None
-    polarity: str  # "positive" | "lowlight" | "neutral"
+    polarity: str
     significance_score: int
-    steam_deep_link: str | None  # None if the match has no archived demo
+    steam_deep_link: str | None
 
 
-class FeedCard(BaseModel):
-    """One match card."""
+class PremierMatchPayload(BaseModel):
+    """Existing premier match card content — kept stable so the new
+    frontend PremierMatchCard renders today's UX unchanged."""
 
     match_id: str
     map: str
     played_at: datetime
     duration_seconds: int | None
-    # Per-side totals (T-side wins, CT-side wins) — mixed across both halves.
-    # Kept for compatibility / debugging; UI should prefer team_score_t/_ct.
     final_score_t: int | None
     final_score_ct: int | None
-    # Team-identity scores (the "13-7" you see on the in-game scoreboard).
-    # Populated from match_players.team_score, which is the team-identity
-    # score a player belongs to (see persistence._compute_team_identity_scores).
-    # Null if the match hasn't been parsed since team-score persistence
-    # landed.
     team_score_t: int | None
     team_score_ct: int | None
 
     friends: list[FeedFriendRow]
     highlights: list[FeedHighlightTeaser]
-    highlight_count: int  # total in DB, not just the surfaced teasers
+    highlight_count: int
+
+
+class InhouseMatchPlayer(BaseModel):
+    """One roster row inside an inhouse_match payload."""
+
+    steam_id: str
+    display_name: str | None
+    alias: str | None
+    avatar_url: str | None
+    kills: int | None
+    deaths: int | None
+    adr: float | None
+    rating_hltv: float | None
+    top_highlight_type: str | None
+
+
+class InhouseMatchPayload(BaseModel):
+    """Equal-weight team-vs-team card (design D14)."""
+
+    lobby_id: int
+    match_id: str | None
+    map: str
+    season_id: int
+    status: str  # InhouseLobbyStatus value
+    played_at: datetime  # for live/cancelled: created_at; for complete: ended_at/played_at
+    team_a: list[InhouseMatchPlayer]
+    team_b: list[InhouseMatchPlayer]
+    team_a_score: int | None
+    team_b_score: int | None
+    highlights: list[FeedHighlightTeaser]
+    highlight_count: int
+
+
+# ---------- envelope ----------
+
+
+FeedItemType = Literal["premier_match", "inhouse_match"]
+
+
+class FeedItem(BaseModel):
+    id: str
+    type: FeedItemType
+    occurred_at: datetime
+    payload: PremierMatchPayload | InhouseMatchPayload
 
 
 class FeedResponse(BaseModel):
-    items: list[FeedCard]
-    next_before: datetime | None  # cursor for the next page; None = end of feed
+    items: list[FeedItem]
+    next_cursor: str | None
 
 
-__all__ = ["FeedResponse", "FeedCard", "FeedFriendRow", "FeedHighlightTeaser"]
+# ---------- legacy aliases (kept for any straggler imports) ----------
+
+# The old `FeedCard` shape is now `PremierMatchPayload`. Keeping the name
+# bound for one release lets internal call sites that still reference the
+# old name continue to type-check, while the wire shape moves to the
+# envelope.
+FeedCard = PremierMatchPayload
+
+
+__all__ = [
+    "FeedFriendRow",
+    "FeedHighlightTeaser",
+    "PremierMatchPayload",
+    "InhouseMatchPlayer",
+    "InhouseMatchPayload",
+    "FeedItem",
+    "FeedItemType",
+    "FeedResponse",
+    "FeedCard",  # alias
+]

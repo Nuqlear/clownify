@@ -14,8 +14,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, func
+from sqlalchemy import ColumnElement, case, func, or_
 
+from app.models.inhouse_lobby import InhouseLobby
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.stats import MatchPlayerStats
@@ -144,6 +145,61 @@ def player_match_filter(
     return [MatchPlayer.steam_id == steam_id, *match_window_filter(since, until)]
 
 
+# Match-type filter -------------------------------------------------------
+
+
+def match_type_filter(match_type: str | None) -> list[ColumnElement[bool]]:
+    """Return the WHERE list scoping queries to a single match_type, or [] for "all".
+
+    ``match_type=None`` and ``match_type="all"`` both mean "no filter".
+    The accepted values mirror the strings in ``matches.match_type``:
+    ``premier`` / ``competitive`` / ``wingman`` / ``inhouse``.
+    """
+    if not match_type or match_type == "all":
+        return []
+    return [Match.match_type == match_type]
+
+
+# Inhouse season filter ----------------------------------------------------
+
+
+def inhouse_season_join_needed(season_id: int | None, match_type: str | None) -> bool:
+    """Should the caller LEFT JOIN ``inhouse_lobbies`` for the season filter?
+
+    No when there's nothing to filter (``season_id`` is None) or the
+    scope can't include inhouse rows (``match_type='premier'``).
+    """
+    if season_id is None:
+        return False
+    if match_type == "premier":
+        return False
+    return True
+
+
+def inhouse_season_filter(
+    season_id: int | None, match_type: str | None
+) -> list[ColumnElement[bool]]:
+    """WHERE conditions constraining inhouse-typed matches to a single season.
+
+    Callers must have already joined ``InhouseLobby`` via
+    ``Match.steam_match_id == InhouseLobby.match_id`` (see
+    :func:`inhouse_season_join_needed`).
+
+    * ``season_id=None`` → ``[]`` (no constraint).
+    * ``match_type='premier'`` → ``[]`` (premier rows have no lobby join).
+    * ``match_type='inhouse'`` → strict equality on ``season_id``.
+    * ``match_type='all'`` or ``None`` → leave non-inhouse rows alone, only
+      constrain rows that actually came from an inhouse lobby. We compare
+      against ``Match.match_type`` rather than ``InhouseLobby.match_id IS
+      NOT NULL`` so the OR short-circuits cleanly on the primary table.
+    """
+    if season_id is None or match_type == "premier":
+        return []
+    if match_type == "inhouse":
+        return [InhouseLobby.season_id == season_id]
+    return [or_(Match.match_type != "inhouse", InhouseLobby.season_id == season_id)]
+
+
 # Map filter ---------------------------------------------------------------
 
 
@@ -198,8 +254,12 @@ def percent(numerator: int, denominator: int) -> float | None:
 
 
 __all__ = [
+    "clutches_att_sum",
     "clutches_won_sum",
+    "inhouse_season_filter",
+    "inhouse_season_join_needed",
     "losses_sum_expr",
+    "match_type_filter",
     "match_window_filter",
     "multi_kill_rounds_sum",
     "normalise_map_filter",

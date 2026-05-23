@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# cs2-server runtime entry.
+#
+# Replaces the base joedwards32/cs2 entry script because the plugin
+# install has to happen between SteamCMD (which downloads cs2 into
+# $STEAMAPPDIR at runtime) and srcds start. The base entry has no
+# pre-start hook, so we replicate its SteamCMD logic + add our plugin
+# patch on top.
+#
+# Required env (injected by Kubernetes from the clownify-env Secret):
+#   STEAM_GSLT        — Game Server Login Token (sv_setsteamaccount)
+#   CS2_RCON_PASSWORD — RCON password matched by the api Pod's RCON client
+#
+# Optional (defaults match the base image):
+#   CS2_PORT          — UDP game port (default 27015)
+#   CS2_MAXPLAYERS    — max concurrent players (default 10)
+#   CS2_STARTMAP      — boot map; matchzy overrides on loadmatch (default de_inferno)
+
+set -euo pipefail
+
+: "${CS2_RCON_PASSWORD:?cs2-server: CS2_RCON_PASSWORD env var is required}"
+: "${STEAM_GSLT:?cs2-server: STEAM_GSLT (Valve GSLT) is required}"
+
+# Base-image env (defaulted to match its defaults).
+STEAMAPPID="${STEAMAPPID:-730}"
+STEAMAPPDIR="${STEAMAPPDIR:-/home/steam/cs2-dedicated}"
+STEAMCMDDIR="${STEAMCMDDIR:-/home/steam/steamcmd}"
+STEAMAPPVALIDATE="${STEAMAPPVALIDATE:-0}"
+
+CS2_PORT="${CS2_PORT:-27015}"
+CS2_MAXPLAYERS="${CS2_MAXPLAYERS:-10}"
+CS2_STARTMAP="${CS2_STARTMAP:-de_inferno}"
+
+CSGO_DIR="${STEAMAPPDIR}/game/csgo"
+
+# --- Step 1: SteamCMD update ---------------------------------------------
+# Mirrors the base entry's retry loop. SteamCMD can flake on the first
+# attempt against SteamPipe CDN.
+mkdir -p "${STEAMAPPDIR}"
+
+if [[ "${STEAMAPPVALIDATE}" == "1" ]]; then
+    VALIDATE="validate"
+else
+    VALIDATE=""
+fi
+
+steamcmd_rc=1
+attempt=0
+while [[ ${steamcmd_rc} -ne 0 ]] && [[ ${attempt} -lt 3 ]]; do
+    ((attempt += 1))
+    if [[ ${attempt} -gt 1 ]]; then
+        echo "cs2-server: retrying SteamCMD, attempt ${attempt}"
+        rm -rf "${STEAMAPPDIR}/steamapps"
+    fi
+    bash "${STEAMCMDDIR}/steamcmd.sh" \
+        +force_install_dir "${STEAMAPPDIR}" \
+        +@bClientTryRequestManifestWithoutCode 1 \
+        +login anonymous \
+        +app_update "${STEAMAPPID}" ${VALIDATE} \
+        +quit
+    steamcmd_rc=$?
+done
+if [[ ${steamcmd_rc} -ne 0 ]]; then
+    echo "cs2-server: SteamCMD failed after 3 attempts"
+    exit "${steamcmd_rc}"
+fi
+
+# Match base image's steamclient.so symlink (CS2 server expects this
+# at ~/.steam/sdk64/steamclient.so).
+mkdir -p ~/.steam/sdk64
+ln -sfT "${STEAMCMDDIR}/linux64/steamclient.so" ~/.steam/sdk64/steamclient.so
+
+# --- Step 2: Plugin install (idempotent) ---------------------------------
+# All three archives extract starting from `addons/`, so unzip / untar
+# them straight into csgo/. Idempotent on second boot because the
+# archives just overwrite themselves with identical content — no
+# corruption risk.
+echo "cs2-server: applying MetaMod + CSS + matchzy plugins"
+mkdir -p "${CSGO_DIR}/addons"
+
+tar -xzf /opt/cs2-plugins/metamod.tar.gz -C "${CSGO_DIR}/"
+unzip -qo /opt/cs2-plugins/cssharp.zip -d "${CSGO_DIR}/"
+unzip -qo /opt/cs2-plugins/matchzy.zip -d "${CSGO_DIR}/"
+
+# CSS expects a metaplugins.ini entry pointing at its api.
+mkdir -p "${CSGO_DIR}/addons/metamod"
+META_PLUGINS="${CSGO_DIR}/addons/metamod/metaplugins.ini"
+touch "${META_PLUGINS}"
+if ! grep -q "addons/counterstrikesharp/api" "${META_PLUGINS}"; then
+    echo "addons/counterstrikesharp/api" >> "${META_PLUGINS}"
+fi
+
+# --- Step 3: gameinfo.gi patch -------------------------------------------
+# CS2/Source 2 dropped the VSP autoload path, so MetaMod won't load
+# unless gameinfo.gi has a `Game csgo/addons/metamod` line above the
+# default `Game csgo` line. Idempotent via the grep guard.
+GAMEINFO="${CSGO_DIR}/gameinfo.gi"
+if [[ -f "${GAMEINFO}" ]]; then
+    if ! grep -qE 'Game[[:space:]]+csgo/addons/metamod' "${GAMEINFO}"; then
+        echo "cs2-server: patching gameinfo.gi for MetaMod"
+        # Inserts the metamod Game line right above the default `Game csgo` line.
+        sed -i 's|^\([[:space:]]*\)Game[[:space:]]\+csgo[[:space:]]*$|\1Game\tcsgo/addons/metamod\n\1Game\tcsgo|' "${GAMEINFO}"
+    fi
+else
+    echo "cs2-server: WARNING gameinfo.gi missing at ${GAMEINFO} — SteamCMD install may have failed silently"
+    exit 1
+fi
+
+# --- Step 4: Start srcds --------------------------------------------------
+# We DELIBERATELY skip matchzy_loadmatch_* at boot — the api Pod
+# pushes the match config via RCON after scale-up. The server boots
+# idle on de_inferno (or whatever CS2_STARTMAP), then matchzy
+# reconfigures everything when the api RCONs `matchzy_loadmatch_url`.
+cd "${STEAMAPPDIR}/game"
+echo "cs2-server: starting CS2 dedicated server on UDP ${CS2_PORT}"
+exec ./cs2.sh -dedicated \
+    -port "${CS2_PORT}" \
+    -console \
+    -usercon \
+    -maxplayers "${CS2_MAXPLAYERS}" \
+    +map "${CS2_STARTMAP}" \
+    +rcon_password "${CS2_RCON_PASSWORD}" \
+    +sv_setsteamaccount "${STEAM_GSLT}" \
+    +sv_lan 0

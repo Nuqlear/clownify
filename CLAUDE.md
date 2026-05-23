@@ -12,7 +12,7 @@ dashboard.
 
 ## Architecture
 
-Eight workloads on a local k3d cluster, driven by Tilt. The four Python
+Nine workloads on a local k3d cluster, driven by Tilt. The four Python
 workloads share one image (`clownify-py`) and one codebase (`backend/`);
 they differ only in `command:` override on the Pod spec.
 
@@ -26,11 +26,14 @@ they differ only in `command:` override on the Pod spec.
 | seaweedfs     | Deployment + PVC    | S3-compatible blob store for demo archives. |
 | gc-bridge     | Deployment          | Node sidecar. The ONLY thing speaking the Steam GC protocol. `POST /match-info`, `GET /health`. |
 | frontend      | Deployment          | Vite + React SPA (dev server). |
+| cs2-server    | Deployment + PVC    | On-demand CS2 dedicated server (matchzy + CSS + MetaMod). `replicas: 0` at rest; api Pod scales 0↔1 per lobby. |
 
-All Services are `ClusterIP`; host access is via Tilt port-forwards. Every
-workload runs under a dedicated ServiceAccount (`clownify-<workload>`) —
-no Roles are bound yet, but the SAs are the RBAC scaffolding future work
-hangs permissions off of.
+All Services are `ClusterIP`, except `cs2-server-game` which is
+`LoadBalancer` on UDP 27015 (the one carve-out — friends connect over
+the public internet). Every workload runs under a dedicated
+ServiceAccount (`clownify-<workload>`); only `clownify-api` has a Role
+bound (`cs2-server-scaler` in the `clownify` namespace, grants `patch
+deployments/scale` + `get/list/watch deployments,pods`).
 
 **Three Python services, not one:** awpy parse is 5–15s CPU per match;
 in-process would freeze the API. Separate processes give the api hard
@@ -51,6 +54,10 @@ backend/app/
   api/           FastAPI routers, one file per route group
   auth/          Sign-in, sessions, crypto, dependencies
   ingest/        Steam Web API + gc-bridge client + downloader + poll loop
+  inhouse/       Pure modules for the inhouse league: ELO maths, team
+                 balance, RCON client, matchzy config builder, HMAC
+                 verifiers, k8s scale lifecycle (the ONLY module that
+                 talks to the k8s API server)
   models/        SQLAlchemy ORM (one file per model; base in base.py)
   schemas/       Pydantic request/response shapes
   services/      Cross-router business logic
@@ -73,6 +80,9 @@ dev/k8s/
   migrate.yaml           Job + ServiceAccount
   gc-bridge.yaml         Deployment + Service + ServiceAccount
   frontend.yaml          Deployment + Service + ServiceAccount
+  cs2-server.yaml        Deployment (replicas:0) + PVC + RCON Service +
+                         Game LoadBalancer + Role + RoleBinding +
+                         ServiceAccount (binds Role to clownify-api)
 Tiltfile                 image builds, live_update sync rules, port_forwards, resource_deps
 scripts/cluster-up.sh    idempotent k3d cluster create (UDP 27015 pre-mapped)
 scripts/check-dev-prereqs.sh   tool/version checks (used by `make prereqs`)
@@ -203,6 +213,18 @@ For empty (data-only) migrations:
 
 ## Gotchas worth knowing
 
+**`HTTP_PROXY` breaks `kubectl` against the local k3d cluster.** Some
+shell setups export `HTTP_PROXY` / `HTTPS_PROXY`, and the kubectl client
+forwards localhost API calls through them — k3d's server is local-only,
+so connections fail with `Unable to connect to the server: EOF`. The
+Makefile already strips the proxy vars for its targets. For ad-hoc
+commands, prefix:
+
+```
+HTTP_PROXY= HTTPS_PROXY= kubectl --context=k3d-clownify get pods -n clownify
+HTTP_PROXY= HTTPS_PROXY= kubectl --context=k3d-clownify exec -n clownify deploy/postgres -- psql -U clownify -d clownify -c "…"
+```
+
 **Workers don't hot-reload.** `ingest-worker` and `parser-worker` are
 long-running Python processes (no uvicorn `--reload` like the api), and
 they share the `clownify-py` image with api/migrate — which means we
@@ -310,6 +332,88 @@ three parser-worker replicas interleave downloads and parses naturally.
 `cancelled` is the terminal state for "rejected by `INGEST_PREMIER_ONLY`";
 `skipped` means "discovered during onboarding, never downloaded — admin
 can promote to `queued` to backfill."
+
+### Inhouse league
+
+**Single-concurrency invariant via partial unique index.** "At most one
+inhouse lobby in flight" is enforced by the DB, not application code —
+`CREATE UNIQUE INDEX inhouse_one_active_lobby ON inhouse_lobbies ((true))
+WHERE status IN ('pending', 'live')`. A second create races to
+`IntegrityError`, which `inhouse_service.create_lobby` maps to a 409
+`LobbyLockedError`. There is no `inhouse_server` DB row shadowing live
+state — server identity lives in env (`CS2_DEPLOYMENT_NAME`, etc.) and
+the live Pod state is read from the k8s API on demand. Same pattern
+applies to the active-season invariant on `inhouse_seasons`.
+
+**Rating writes are idempotent.** `inhouse_rating_history` has
+`UNIQUE(match_id, player_steam_id)`. `rating_service.apply_inhouse_rating`
+first checks for an existing row and returns early; the index is the
+safety net for races. Re-parses, parser-worker retries, and accidental
+duplicate enqueue all no-op cleanly. Premier matches never touch this
+rating.
+
+**Season scoping at the lobby, not the parser.** `inhouse_lobbies.season_id`
+is stamped at lobby creation. The rating-update step in parser-worker
+reads that column to decide which season to credit, NOT the currently-
+active season. A lobby created in season X but parsed after X closed
+still writes to season X — the audit trail stays consistent.
+
+**Match-type filter is a global topbar pill row.**
+`frontend/src/hooks/useMatchTypeFilter.js` is the source of truth:
+URL `?match_type=` > localStorage > "all". Every list view (feed,
+leaderboard, profile) reads it via `useMatchTypeFilter` and passes it
+into the corresponding API hook as `match_type` (or `source` for the
+feed, which is more bucketed). The backend filter helper lives at
+`app/services/_sqlx.py::match_type_filter`.
+
+**Polymorphic feed envelope.** `/api/feed` returns
+`{items: [{id, type, occurred_at, payload}], next_cursor}`. The
+frontend maps each item through `frontend/src/components/feed/FeedItemRegistry.js`
+to a card component keyed by `type`. New item types = one registry entry
++ one card. Unknown types render `UnknownItemCard` so a backend rollout
+doesn't blank the feed on older bundles. Backend-side, the per-type
+helpers (`_premier_feed_items`, `_inhouse_feed_items`) merge by
+`occurred_at` with a keyset cursor on `(occurred_at DESC, id)`.
+
+**Match-detail header is source-aware.** `MatchHeader.jsx` shell
+dispatches on `match.source`: Premier matches get
+`PremierMatchHeader` (friend-perspective, friend-team color), Inhouse
+matches get `InhouseMatchHeader` (Team A left, Team B right, both
+rosters at equal weight, season name + "INHOUSE" chip). The backend
+`MatchDetail` schema ships `source`, `match_type`, `inhouse_lobby_id`,
+and `season_name` for the inhouse header to render.
+
+**parser-worker rating step requires worker restart on edits.** The
+post-parse rating update (`rating_service.apply_inhouse_rating`) runs
+inside `parser_worker.py` which doesn't hot-reload (long-running
+process; see the "Workers don't hot-reload" gotcha above). After
+editing rating logic, `kubectl --context=k3d-clownify rollout restart
+deploy/parser-worker -n clownify` (or trigger the resource in Tilt) —
+otherwise re-parses execute the OLD rating code against new history
+rows.
+
+**On-demand cs2-server, k8s-native lifecycle, NO gc-bridge involvement.**
+The api Pod scales the `cs2-server` Deployment 0↔1 via the
+`kubernetes` Python client (in-cluster ServiceAccount token). The
+matchzy plugin replaces every Steam-GC concern for the inhouse path —
+share-code resolution, demo URL discovery, none of it applies because
+matchzy posts the demo to a webhook on the api Pod directly.
+gc-bridge is silent for the entire inhouse code path.
+
+**matchzy config delivery via HTTP, NOT shared volume.** The api Pod
+RCONs `matchzy_loadmatch_url http://api.clownify.svc.cluster.local:8000/api/inhouse/lobbies/{id}/matchzy-config?token=<hmac>`
+after scale-up. matchzy GETs that URL from inside the cluster network;
+the api renders the JSON config from the live `inhouse_lobbies` row at
+fetch time. No ReadWriteMany PVC required. The token is signed with
+`MATCHZY_CONFIG_AUTH_SECRET` (different key from the webhook secret —
+design D5 prevents privilege escalation if one leaks).
+
+**Cs2-server image is opt-in.** `tilt up` does NOT build it (the
+Tiltfile registers `cs2-server` with `auto_init=False` +
+`TRIGGER_MODE_MANUAL`). Run `make inhouse-image` to pre-build,
+otherwise the first lobby launch eats a multi-minute image-pull
+window. The Deployment still applies (with replicas: 0) on `tilt up`
+so the api Pod's k8s API calls don't 404.
 
 ### awpy schema drift
 

@@ -99,6 +99,19 @@ docker_build(
     ],
 )
 
+# cs2-server image — heavy (joedwards32/cs2 + matchzy plugin stack at
+# ~5GB compressed) and built lazily. The Deployment lives at replicas: 0
+# until the api Pod scales it up at lobby-creation time, so the image
+# isn't actually pulled until someone clicks "launch" in the admin UI.
+# Pre-build via `make inhouse-image` (or `tilt build cs2-server`) to
+# avoid a 5–10 minute first-lobby cold start.
+docker_build(
+    'clownify-cs2-server',
+    context='./cs2-server',
+    # No live_update — image is opaque (no source files to sync) and
+    # plugin upgrades happen via the ARGs in the Dockerfile.
+)
+
 # ---------------------------------------------------------------------------
 # Apply manifests. Tilt parses every YAML in dev/k8s/ and groups resources
 # by the workload kind it discovers (Deployment, Job, Service, etc.).
@@ -111,8 +124,10 @@ k8s_yaml([
     'dev/k8s/api.yaml',
     'dev/k8s/ingest-worker.yaml',
     'dev/k8s/parser-worker.yaml',
+    'dev/k8s/inhouse-worker.yaml',
     'dev/k8s/gc-bridge.yaml',
     'dev/k8s/frontend.yaml',
+    'dev/k8s/cs2-server.yaml',
 ])
 
 # ---------------------------------------------------------------------------
@@ -163,6 +178,15 @@ k8s_resource(
     resource_deps=['migrate', 'seaweedfs', 'clownify-env-secret'],
 )
 
+# inhouse-worker drains the inhouse_lobbies launch queue (scale-up +
+# RCON matchzy_loadmatch_url). Grouped under `inhouse` so it sits next
+# to cs2-server in the Tilt UI.
+k8s_resource(
+    'inhouse-worker',
+    labels=['inhouse'],
+    resource_deps=['migrate', 'clownify-env-secret'],
+)
+
 k8s_resource(
     'gc-bridge',
     port_forwards=['9001:9001'],
@@ -175,4 +199,29 @@ k8s_resource(
     port_forwards=['5173:5173'],
     labels=['ui'],
     resource_deps=['api'],
+)
+
+# cs2-server idles at replicas: 0 until the inhouse-worker scales it
+# up on launch. Labels it `inhouse` so it groups separately in the
+# Tilt UI from the always-on `backend` services. Manual trigger mode
+# so Tilt never spontaneously builds it — only `make inhouse-image` or
+# clicking the build button in the UI kicks the build.
+k8s_resource(
+    'cs2-server',
+    labels=['inhouse'],
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    auto_init=False,
+)
+
+# cs2-prewarm — manual button that scales cs2-server 0→1, waits for
+# Ready (SteamCMD installs CS2 to the PVC on a cold cluster — up to
+# tens of minutes), then scales back to 0. Leaves the PVC populated
+# so a subsequent real launch boots in ~30-60s instead of paying the
+# SteamCMD download tax. Pure infra: no DB writes, no api involvement.
+local_resource(
+    'cs2-prewarm',
+    cmd='make inhouse-prewarm',
+    labels=['inhouse'],
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    auto_init=False,
 )

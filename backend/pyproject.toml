@@ -6,6 +6,9 @@ requires-python = ">=3.11,<3.12"
 
 dependencies = [
     "fastapi==0.115.5",
+    # Needed for FastAPI multipart parsing (UploadFile, Form). The matchzy
+    # demo webhook posts the .dem as multipart.
+    "python-multipart==0.0.20",
     "uvicorn[standard]==0.32.1",
     "sqlalchemy[asyncio]==2.0.36",
     "alembic==1.14.0",
@@ -21,6 +24,10 @@ dependencies = [
     "aioboto3==13.2.0",
     # CS demo parsing — awpy pulls demoparser2 transitively at the right version
     "awpy==2.0.2",
+    # Talks to the cluster's k8s API from `app/inhouse/server_lifecycle.py`
+    # for the cs2-server Deployment 0↔1 scale on inhouse lobby create/end.
+    # Pinned to track the cluster's 1.31 server (one-minor backward skew is OK).
+    "kubernetes==31.0.0",
     # GC interaction lives in the `gc-bridge` Node sidecar (see /gc-bridge);
     # the Python backend reaches it over HTTP. We do NOT depend on
     # ValvePython/steam or csgo from Python — the Steam protocol is the
@@ -70,5 +77,5 @@ module = "tests.*"
 disallow_untyped_defs = false
 # Third-party libraries without type stubs we depend on.
 [[tool.mypy.overrides]]
-module = ["awpy.*", "demoparser2.*", "openid.*", "aioboto3.*", "aiobotocore.*", "botocore.*", "pandas.*"]
+module = ["awpy.*", "demoparser2.*", "openid.*", "aioboto3.*", "aiobotocore.*", "botocore.*", "pandas.*", "kubernetes.*"]
 ignore_missing_imports = true

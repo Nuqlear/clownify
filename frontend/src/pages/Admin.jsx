@@ -3,6 +3,7 @@
 // kv strips) while keeping every existing data hook from queries.js.
 
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   useAdminPlayers,
   useAdminStatus,
@@ -15,6 +16,8 @@ import {
   useParseMatch,
   useDeleteMatch,
   useTriggerIngestNow,
+  useInhouseStatus,
+  useInhouseLobbies,
 } from "../api/queries.js";
 import { Card, CardLabel } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
@@ -56,9 +59,228 @@ export function Admin() {
 
       <StatusPanel />
 
+      <InhousePanel />
+
+      <LobbiesPanel />
+
       <PerFriendPollPanel />
       <MatchesPanel />
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Inhouse league
+// ─────────────────────────────────────────────────────────────────────────
+
+function InhousePanel() {
+  const status = useInhouseStatus();
+  const data = status.data;
+  const isRunnable = data?.is_inhouse_runnable === true;
+  const activeSeason = data?.active_season ?? null;
+  const inFlight = data?.in_flight_lobby_id ?? null;
+
+  const newLobbyDisabled = !isRunnable || activeSeason == null;
+  const newLobbyTooltip =
+    !isRunnable
+      ? "inhouse not runnable — missing RCON / matchzy / public-host env"
+      : activeSeason == null
+        ? "no active season — start one from /admin/inhouse/seasons first"
+        : undefined;
+
+  return (
+    <Card>
+      <CardLabel>inhouse league</CardLabel>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: 16,
+          alignItems: "stretch",
+        }}
+      >
+        <Link
+          to="/admin/inhouse/seasons"
+          style={{
+            display: "block",
+            padding: 14,
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-md)",
+            background: "var(--surface-1)",
+            textDecoration: "none",
+            color: "inherit",
+            transition: "background var(--dur-fast) var(--ease-out)",
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.background = "var(--surface-2)")}
+          onMouseLeave={(e) => (e.currentTarget.style.background = "var(--surface-1)")}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Icon name="calendar" size={14} style={{ color: "var(--fg-3)" }} />
+            <span style={{ fontSize: 14, color: "var(--fg-1)" }}>seasons</span>
+          </div>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)", marginTop: 6 }}>
+            {activeSeason
+              ? `active: season ${activeSeason.id}`
+              : "no active season"}
+          </div>
+        </Link>
+
+        <div
+          title={newLobbyTooltip}
+          style={{
+            padding: 14,
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-md)",
+            background: newLobbyDisabled ? "var(--surface-1)" : "var(--surface-1)",
+            opacity: newLobbyDisabled ? 0.5 : 1,
+            position: "relative",
+          }}
+        >
+          {!newLobbyDisabled ? (
+            <Link
+              to="/admin/inhouse/lobbies/new"
+              style={{
+                display: "block",
+                color: "inherit",
+                textDecoration: "none",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Icon name="bolt" size={14} style={{ color: "var(--accent)" }} />
+                <span style={{ fontSize: 14, color: "var(--fg-1)" }}>new lobby</span>
+              </div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)", marginTop: 6 }}>
+                draft ten friends · launch cs2-server
+              </div>
+            </Link>
+          ) : (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Icon name="bolt" size={14} style={{ color: "var(--fg-3)" }} />
+                <span style={{ fontSize: 14, color: "var(--fg-3)" }}>new lobby</span>
+              </div>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)", marginTop: 6 }}>
+                {newLobbyTooltip}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      {inFlight != null && (
+        <div style={{ marginTop: 12 }}>
+          <Link
+            to={`/inhouse/lobbies/${inFlight}`}
+            style={{ fontSize: 12, color: "var(--accent)" }}
+          >
+            lobby {inFlight} in flight — open →
+          </Link>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Inhouse lobbies (recent + in-flight)
+// ─────────────────────────────────────────────────────────────────────────
+
+const LOBBY_STATUS_TONE = {
+  pending: "neutral",
+  live: "positive",
+  complete: "neutral",
+  cancelled: "loss",
+};
+
+function LobbiesPanel() {
+  const lobbies = useInhouseLobbies();
+  const items = lobbies.data?.items ?? [];
+
+  return (
+    <Card padded={false}>
+      <SectionLabel
+        title="inhouse lobbies"
+        right={
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
+            {items.length} recent
+          </span>
+        }
+      />
+      {lobbies.isLoading ? (
+        <Loading label="loading lobbies…" />
+      ) : lobbies.isError ? (
+        <ErrorBox error={lobbies.error} />
+      ) : items.length === 0 ? (
+        <div
+          style={{
+            padding: "16px 14px",
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            color: "var(--fg-3)",
+            textAlign: "center",
+          }}
+        >
+          no lobbies yet — start one from the inhouse league panel above.
+        </div>
+      ) : (
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              {["id", "season", "status", "map", "created", "ended", "match"].map((h, i, arr) => (
+                <th
+                  key={h}
+                  style={{
+                    textAlign: i === arr.length - 1 ? "right" : "left",
+                    padding: "8px 14px",
+                    fontFamily: "var(--font-mono)",
+                    fontSize: 10,
+                    color: "var(--fg-3)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                    fontWeight: 500,
+                    borderBottom: "1px solid var(--border)",
+                  }}
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((l, i) => {
+              const last = i === items.length - 1;
+              const bb = last ? "none" : "1px solid var(--border)";
+              return (
+                <tr key={l.id}>
+                  <td style={cellMono(bb)}>
+                    <Link to={`/inhouse/lobbies/${l.id}`} style={{ color: "var(--accent)" }}>
+                      #{l.id}
+                    </Link>
+                  </td>
+                  <td style={cellMono(bb)}>season {l.season_id}</td>
+                  <td style={cell(bb)}>
+                    <Chip tone={LOBBY_STATUS_TONE[l.status] || "neutral"}>{l.status}</Chip>
+                  </td>
+                  <td style={cell(bb)}>{l.map}</td>
+                  <td style={cellMono(bb, "var(--fg-2)")}>{fmtRelativeTime(l.created_at)}</td>
+                  <td style={cellMono(bb, "var(--fg-2)")}>
+                    {l.ended_at ? fmtRelativeTime(l.ended_at) : <span style={{ color: "var(--fg-3)" }}>—</span>}
+                  </td>
+                  <td style={{ ...cellMono(bb), textAlign: "right" }}>
+                    {l.match_id ? (
+                      <Link to={`/match/${l.match_id}`} style={{ color: "var(--accent)" }}>
+                        open →
+                      </Link>
+                    ) : (
+                      <span style={{ color: "var(--fg-3)" }}>—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Card>
   );
 }
 

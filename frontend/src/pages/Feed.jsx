@@ -1,14 +1,19 @@
-// Feed — reverse-chronological match cards with a multi-select friend filter
-// and a date-range filter. URL state in ?friends= / ?since= / ?until= so the
-// feed is shareable.
+// Feed — polymorphic typed-item stream interleaved by occurred_at,
+// filterable by friend AND-selection, date range, match-type (premier /
+// inhouse / all), and season (inhouse rows only) via the global topbar
+// controls. URL state for friend / date filters lives in
+// ?friends= / ?since= / ?until=; match-type and season are sticky
+// preferences persisted in localStorage by the topbar.
 
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { useFeed } from "../api/queries.js";
+import { useMatchTypeFilter } from "../hooks/useMatchTypeFilter.js";
+import { useSeasonFilter } from "../hooks/useSeasonFilter.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { FriendFilter } from "../components/FriendFilter.jsx";
-import { MatchCard } from "../components/MatchCard.jsx";
+import { resolveFeedCard } from "../components/feed/FeedItemRegistry.js";
 import { Empty, ErrorBox, Loading } from "../components/Loading.jsx";
 
 export function Feed() {
@@ -31,7 +36,13 @@ export function Feed() {
     setSearch(sp, { replace: true });
   };
 
-  const feed = useFeed({ friends, limit: 25, since, until });
+  const [source] = useMatchTypeFilter();
+  const [seasonId] = useSeasonFilter();
+  // Season filter is meaningful only when inhouse rows can appear in the
+  // feed. For source='premier', skip the param entirely so the backend
+  // doesn't bother joining inhouse_lobbies.
+  const seasonArg = source === "premier" ? undefined : seasonId ?? undefined;
+  const feed = useFeed({ friends, limit: 25, since, until, source, season_id: seasonArg });
 
   // Infinite-scroll sentinel.
   const sentinel = useRef(null);
@@ -96,16 +107,27 @@ export function Feed() {
             borderRadius: "var(--radius-lg)",
           }}
         >
-          {friends.length === 0
-            ? "no matches yet. play one."
-            : "no matches include all of those friends. try fewer."}
+          {source === "inhouse"
+            ? (
+              <>
+                no inhouse matches yet — admins can create one from{" "}
+                <a href="/admin/inhouse/lobbies/new" style={{ color: "var(--accent)" }}>
+                  /admin/inhouse/lobbies/new
+                </a>
+                .
+              </>
+            )
+            : friends.length === 0
+              ? "no matches yet. play one."
+              : "no matches include all of those friends. try fewer."}
         </div>
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {items.map((card) => (
-          <MatchCard key={card.match_id} card={card} />
-        ))}
+        {items.map((item) => {
+          const Card = resolveFeedCard(item.type);
+          return <Card key={item.id} item={item} />;
+        })}
       </div>
 
       <div ref={sentinel} style={{ height: 1 }} />

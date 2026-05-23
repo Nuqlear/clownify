@@ -234,6 +234,17 @@ class MatchDetail(BaseModel):
     download_status: str
     analysis_status: str
 
+    # `match_type` is the raw column value: "premier" / "competitive" /
+    # "wingman" / "inhouse" / null. `source` is a coarser bucket used by
+    # the frontend match-header dispatch: "premier" for everything
+    # Valve-ingested (premier/competitive/wingman) vs "inhouse" for
+    # matchzy-originated demos. `inhouse_lobby_id` and `season_id` are
+    # set only for source="inhouse" matches.
+    match_type: str | None = None
+    source: str | None = None
+    inhouse_lobby_id: int | None = None
+    season_id: int | None = None
+
     players: list[MatchPlayerStatsRead]
     rounds: list[RoundRead]
     kills: list[KillRead]

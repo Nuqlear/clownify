@@ -49,6 +49,8 @@ async def leaderboard(
     map: str | None = Query(default=None, alias="map", description="Single slug or comma-separated slugs; with or without 'de_' prefix"),
     min_matches: int = Query(default=1, ge=0, le=1000),
     friends: str | None = Query(default=None, description="Comma-separated SteamID64s; restrict ranking to this subset"),
+    match_type: str | None = Query(default=None, description="all|premier|competitive|wingman|inhouse; defaults to all"),
+    season_id: int | None = Query(default=None, description="Restrict inhouse rows to one season; premier rows unaffected"),
     db: AsyncSession = Depends(get_session),
 ) -> LeaderboardResponse:
     friend_ids = _parse_friend_ids(friends)
@@ -64,4 +66,6 @@ async def leaderboard(
         map_filter=map_filter,
         min_matches=min_matches,
         friend_ids=friend_ids or None,
+        match_type=match_type,
+        season_id=season_id,
     )

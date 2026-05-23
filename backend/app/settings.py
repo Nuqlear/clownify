@@ -100,6 +100,64 @@ class Settings(BaseSettings):
     badge_match_window: int = 30
     badge_min_matches: int = 2
 
+    # --- Inhouse league: cs2-server lifecycle + matchzy + ELO ---
+    # The kubernetes namespace that hosts the cs2-server Deployment (lives
+    # alongside api/parser-worker/etc).
+    cs2_namespace: str = "clownify"
+    # Name of the cs2-server Deployment patched 0↔1 on lobby create/teardown.
+    cs2_deployment_name: str = "cs2-server"
+    # In-cluster Service DNS for the RCON TCP port.
+    cs2_rcon_service_host: str = "cs2-server-rcon.clownify.svc.cluster.local"
+    cs2_rcon_port: int = 27015
+    cs2_rcon_password: str = ""
+    # Externally reachable host friends connect to (e.g. the host IP for
+    # k3d-via-klipper-lb). Stamped into the lobby connect string.
+    cs2_public_host: str = ""
+    cs2_game_port: int = 27015
+    # Time we wait for the cs2-server Pod + matchzy to become healthy after
+    # scaling up before giving up and tearing down. Generous default
+    # because a cold-PVC first launch runs SteamCMD (~30 GB game install)
+    # before matchzy answers RCON; the partial-PVC retry inside the
+    # entrypoint can chew another minute or two.
+    cs2_start_timeout_seconds: int = 1800
+
+    # --- Inhouse launch worker (lease + reclaim, see workers/inhouse_worker.py) ---
+    # How often the worker polls for queued / abandoned launches.
+    inhouse_launch_poll_interval_seconds: int = 5
+    # A claim is reclaimable by another worker once now() - claimed_at
+    # exceeds this. Must be > heartbeat interval by a healthy margin so
+    # brief stalls (DB blip, GC pause) don't trigger spurious reclaim.
+    inhouse_launch_lease_ttl_seconds: int = 300
+    # How often the worker refreshes claimed_at while a launch is in
+    # flight. Heartbeat << lease_ttl.
+    inhouse_launch_heartbeat_interval_seconds: int = 30
+    # Maximum number of claim attempts before a launch is dead-lettered
+    # (launch_status='failed', no further reclaim). Admin must cancel.
+    inhouse_launch_max_attempts: int = 3
+
+    # HMAC secret for the matchzy → backend webhooks (events + demo upload).
+    matchzy_webhook_secret: str = ""
+    # HMAC secret for the per-lobby matchzy_loadmatch_url config-fetch token.
+    # Deliberately separate from matchzy_webhook_secret per design D5 so a
+    # compromise of one doesn't escalate.
+    matchzy_config_auth_secret: str = ""
+    matchzy_config_auth_ttl_seconds: int = 900
+
+    # ELO knobs (design D8).
+    inhouse_elo_k_factor: int = 32
+    inhouse_elo_base_rating: int = 1000
+    inhouse_map_pool: list[str] = Field(
+        default_factory=lambda: [
+            "de_mirage",
+            "de_inferno",
+            "de_anubis",
+            "de_nuke",
+            "de_ancient",
+            "de_dust2",
+            "de_overpass",
+        ]
+    )
+
     @property
     def is_ingest_runnable(self) -> bool:
         """Ingest loop will run only if a Steam Web API key is configured.
@@ -108,6 +166,24 @@ class Settings(BaseSettings):
         the Python side only needs the Web API key to do chain walking.
         """
         return bool(self.ingest_enabled and self.steam_web_api_key)
+
+    @property
+    def is_inhouse_runnable(self) -> bool:
+        """Inhouse league UI affordances are enabled only when every required
+        secret/host is configured.
+
+        Gates the ``/api/inhouse/status`` ``is_inhouse_runnable`` flag the
+        frontend uses to disable the "New lobby" entry-point with a
+        tooltip when the deployment isn't fully wired (e.g. a fresh dev
+        box without RCON/webhook secrets in ``.env``).
+        """
+        return bool(
+            self.cs2_rcon_password
+            and self.matchzy_webhook_secret
+            and self.matchzy_config_auth_secret
+            and self.cs2_public_host
+            and self.cs2_deployment_name
+        )
 
 
 @lru_cache(maxsize=1)

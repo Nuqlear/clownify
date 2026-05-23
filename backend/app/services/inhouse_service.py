@@ -1,0 +1,486 @@
+"""Inhouse lobby orchestration.
+
+Owns the lifecycle of an ``inhouse_lobbies`` row:
+
+  preview     → balance only, no writes.
+  create      → validate + INSERT row in ``status='pending' /
+                launch_status='queued'``. Returns immediately. The
+                ``inhouse-worker`` drains the launch queue out-of-band
+                (see ``app.workers.inhouse_worker``).
+  cancel      → admin abandon → unconditionally scale to 0 → row→cancelled.
+  webhook events → series_start/series_end/demo_upload (called from the
+                   FastAPI webhook routes).
+
+The worker-facing helpers (``claim_pending_launch``, ``heartbeat_launch``,
+``mark_launch_done``, ``mark_launch_failed``) live here so the lobby
+state machine stays in one file; the worker just stitches them together
+with the lifecycle/RCON call.
+
+All ``lifecycle.stop`` calls are idempotent so the AND-of-both
+(``series_end_received_at`` + ``demo_uploaded_at``) gate is safe under
+duplicate webhook delivery (matchzy retries).
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Protocol
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.inhouse.balance import balance_teams
+from app.models.inhouse_lobby import (
+    InhouseLobby,
+    InhouseLobbyLaunchStatus,
+    InhouseLobbyStatus,
+)
+from app.models.inhouse_season import InhouseSeason
+from app.models.match import Match
+from app.models.player_inhouse_rating import PlayerInhouseRating
+from app.services.inhouse_season_service import get_active_season
+
+log = logging.getLogger(__name__)
+
+
+class LobbyError(Exception):
+    """Caller-facing error (mapped to 4xx in the router)."""
+
+
+class LobbyLockedError(LobbyError):
+    """Another lobby is already in flight (partial unique index conflict)."""
+
+
+class _LifecycleLike(Protocol):
+    def start_and_wait_healthy(self, *, timeout: int) -> None: ...
+    def stop(self) -> None: ...
+
+
+class _RconCmdRunner(Protocol):
+    def __call__(self, command: str) -> str: ...
+
+
+@dataclass
+class InhousePreview:
+    team_a_player_ids: list[int]
+    team_b_player_ids: list[int]
+    team_a_avg_rating: float
+    team_b_avg_rating: float
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def _load_ratings_for_active_season(
+    db: AsyncSession,
+    season: InhouseSeason,
+    steam_ids: list[int],
+) -> dict[int, int]:
+    """Return ``{steam_id: rating}`` for any rows present; missing → default."""
+    stmt = select(PlayerInhouseRating).where(
+        PlayerInhouseRating.season_id == season.id,
+        PlayerInhouseRating.player_steam_id.in_(steam_ids),
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return {r.player_steam_id: r.rating for r in rows}
+
+
+async def preview(
+    db: AsyncSession,
+    *,
+    player_ids: list[int],
+    map_name: str,
+    default_rating: int,
+) -> InhousePreview:
+    """Run the balance algorithm and return the proposed split (no writes).
+
+    ``map_name`` is unused at preview time today; it's part of the
+    signature so the route can validate map-pool membership before
+    presenting the split. Raises ``LobbyError`` if no active season.
+    """
+    season = await get_active_season(db)
+    if season is None:
+        raise LobbyError("no active season")
+    ratings = await _load_ratings_for_active_season(db, season, player_ids)
+    team_a, team_b = balance_teams(player_ids, ratings, default_rating=default_rating)
+    avg_a = sum(ratings.get(p, default_rating) for p in team_a) / len(team_a)
+    avg_b = sum(ratings.get(p, default_rating) for p in team_b) / len(team_b)
+    # `map_name` is part of the contract for future map-aware balancing;
+    # reference it to silence unused-arg complaints.
+    _ = map_name
+    return InhousePreview(team_a, team_b, avg_a, avg_b)
+
+
+async def create_lobby(
+    db: AsyncSession,
+    *,
+    player_ids: list[int],
+    map_name: str,
+    created_by_steam_id: int,
+    map_pool: list[str],
+    default_rating: int,
+) -> InhouseLobby:
+    """Validate inputs and INSERT a fresh lobby row.
+
+    1. Validate (active season, ten distinct players, map in pool).
+    2. INSERT ``inhouse_lobbies`` row in ``status='pending' /
+       launch_status='queued'`` — relies on the partial unique index
+       ``inhouse_one_active_lobby`` to reject a second concurrent
+       create with ``IntegrityError`` → raises ``LobbyLockedError``.
+
+    Returns immediately. The ``inhouse-worker`` Deployment picks the
+    row up via ``claim_pending_launch`` and runs the lifecycle dance
+    (scale cs2-server 0→1, wait Ready, RCON matchzy_loadmatch_url)
+    out-of-band. The HTTP request is fast and bounded; the long tail
+    of SteamCMD installs / matchzy boot lives in the worker.
+    """
+    if map_name not in map_pool:
+        raise LobbyError(f"map {map_name!r} not in current pool")
+    if len(player_ids) != 10 or len(set(player_ids)) != 10:
+        raise LobbyError("inhouse lobbies require 10 distinct players")
+
+    season = await get_active_season(db)
+    if season is None:
+        raise LobbyError("no active season — admin must start one first")
+
+    ratings = await _load_ratings_for_active_season(db, season, player_ids)
+    team_a, team_b = balance_teams(player_ids, ratings, default_rating=default_rating)
+
+    row = InhouseLobby(
+        season_id=season.id,
+        status=InhouseLobbyStatus.PENDING.value,
+        map=map_name,
+        team_a_player_ids=team_a,
+        team_b_player_ids=team_b,
+        created_by_steam_id=created_by_steam_id,
+        created_at=_now(),
+        matchzy_matchid=f"{season.id}-{uuid.uuid4().hex[:12]}",
+        server_password=secrets.token_urlsafe(8),
+        launch_status=InhouseLobbyLaunchStatus.QUEUED.value,
+    )
+    db.add(row)
+    try:
+        await db.commit()
+    except IntegrityError as e:
+        await db.rollback()
+        # Only the single-concurrency partial unique index is expected
+        # to fire on a happy-path retry. Any other constraint violation
+        # (schema drift, FK breakage, etc.) shouldn't be masqueraded as
+        # "lobby in flight" — let it surface so the operator can act on
+        # the actual error.
+        if "inhouse_one_active_lobby" in str(e.orig):
+            raise LobbyLockedError(
+                "another inhouse lobby is already in flight; cancel it first"
+            ) from e
+        raise
+    await db.refresh(row)
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Worker-facing launch helpers
+# ---------------------------------------------------------------------------
+
+
+async def claim_pending_launch(
+    db: AsyncSession,
+    *,
+    lease_ttl_seconds: int,
+    max_attempts: int,
+) -> InhouseLobby | None:
+    """Atomically claim one launchable lobby. Returns ``None`` if none.
+
+    Picks up either:
+      * fresh ``launch_status='queued'`` rows, OR
+      * ``launch_status='in_progress'`` rows whose ``launch_claimed_at``
+        is older than ``lease_ttl_seconds`` (i.e. previous worker died
+        before completing or refreshing the lease).
+
+    Excludes rows past ``max_attempts`` so dead-letters stop being
+    retried. Also excludes lobbies that have already moved off
+    ``status='pending'`` (e.g. admin-cancelled or matchzy already
+    flipped to ``live``) — for those we never want to re-execute the
+    scale-up dance.
+
+    On claim: flips to ``launch_status='in_progress'``, stamps
+    ``launch_claimed_at=now()``, increments ``launch_attempts``.
+    ``SELECT ... FOR UPDATE SKIP LOCKED`` keeps two workers from
+    racing for the same row (we run one inhouse-worker replica today
+    but this keeps the door open).
+    """
+    now = _now()
+    lease_cutoff = now - timedelta(seconds=lease_ttl_seconds)
+    stmt = (
+        select(InhouseLobby)
+        .where(
+            InhouseLobby.status == InhouseLobbyStatus.PENDING.value,
+            InhouseLobby.launch_attempts < max_attempts,
+            (
+                (InhouseLobby.launch_status == InhouseLobbyLaunchStatus.QUEUED.value)
+                | (
+                    (InhouseLobby.launch_status == InhouseLobbyLaunchStatus.IN_PROGRESS.value)
+                    & (
+                        InhouseLobby.launch_claimed_at.is_(None)
+                        | (InhouseLobby.launch_claimed_at < lease_cutoff)
+                    )
+                )
+            ),
+        )
+        .order_by(InhouseLobby.created_at.asc())
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        return None
+    row.launch_status = InhouseLobbyLaunchStatus.IN_PROGRESS.value
+    row.launch_claimed_at = now
+    row.launch_attempts = row.launch_attempts + 1
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+async def heartbeat_launch(db: AsyncSession, *, lobby_id: int) -> bool:
+    """Refresh the claim lease for an in-flight launch.
+
+    Returns ``False`` if the row is no longer ``in_progress`` (e.g.
+    admin-cancelled the lobby out from under the worker) so the worker
+    can abort early. ``True`` if the lease was bumped.
+    """
+    result = await db.execute(
+        update(InhouseLobby)
+        .where(
+            InhouseLobby.id == lobby_id,
+            InhouseLobby.launch_status == InhouseLobbyLaunchStatus.IN_PROGRESS.value,
+        )
+        .values(launch_claimed_at=_now())
+    )
+    await db.commit()
+    return (result.rowcount or 0) > 0
+
+
+async def mark_launch_done(db: AsyncSession, *, lobby_id: int) -> None:
+    """Successful launch: row stays ``status='pending'``, launch terminal."""
+    await db.execute(
+        update(InhouseLobby)
+        .where(InhouseLobby.id == lobby_id)
+        .values(
+            launch_status=InhouseLobbyLaunchStatus.DONE.value,
+            launch_error=None,
+            launch_claimed_at=None,
+        )
+    )
+    await db.commit()
+
+
+async def mark_launch_failed_or_requeue(
+    db: AsyncSession,
+    *,
+    lobby_id: int,
+    error: str,
+    max_attempts: int,
+) -> InhouseLobbyLaunchStatus:
+    """Decide retry vs dead-letter based on ``launch_attempts``.
+
+    Re-reads the row to make the decision atomic with the write. Returns
+    the new ``launch_status`` so the worker can decide whether to also
+    fire a teardown ``lifecycle.stop()`` (only on terminal ``FAILED``).
+    """
+    row = await db.get(InhouseLobby, lobby_id)
+    if row is None:
+        # Row deleted mid-launch (shouldn't happen — lobbies are never
+        # hard-deleted) — nothing to update.
+        return InhouseLobbyLaunchStatus.FAILED
+    if row.status != InhouseLobbyStatus.PENDING.value:
+        # Lobby already moved past pending (admin-cancelled, matchzy
+        # series_start, etc.) — don't overwrite whatever terminal state
+        # was set elsewhere. The worker just lets go.
+        row.launch_claimed_at = None
+        await db.commit()
+        return InhouseLobbyLaunchStatus(row.launch_status)
+    if row.launch_attempts >= max_attempts:
+        row.launch_status = InhouseLobbyLaunchStatus.FAILED.value
+        new_status = InhouseLobbyLaunchStatus.FAILED
+    else:
+        row.launch_status = InhouseLobbyLaunchStatus.QUEUED.value
+        new_status = InhouseLobbyLaunchStatus.QUEUED
+    row.launch_error = error[:2048]
+    row.launch_claimed_at = None
+    await db.commit()
+    return new_status
+
+
+async def cancel(
+    db: AsyncSession,
+    *,
+    lobby_id: int,
+    lifecycle: _LifecycleLike,
+    rcon_runner: _RconCmdRunner | None = None,
+) -> InhouseLobby:
+    """Admin abandon. Always tears down the server; the row → cancelled.
+
+    ``rcon_runner`` is optional — if given, we try ``matchzy_abandon``
+    first as a courtesy so matchzy logs the cancellation cleanly. Any
+    RCON failure is swallowed: the lifecycle stop is what actually
+    matters.
+    """
+    row = await db.get(InhouseLobby, lobby_id)
+    if row is None:
+        raise LobbyError(f"lobby {lobby_id} not found")
+    if row.status in (InhouseLobbyStatus.COMPLETE.value, InhouseLobbyStatus.CANCELLED.value):
+        return row  # already terminal
+
+    if rcon_runner is not None:
+        try:
+            rcon_runner("matchzy_abandon")
+        except Exception:  # pragma: no cover — best-effort
+            log.debug("matchzy_abandon RCON failed during cancel; continuing")
+
+    try:
+        lifecycle.stop()
+    except Exception:
+        log.exception("lifecycle.stop failed during cancel; row still marked cancelled")
+
+    row.status = InhouseLobbyStatus.CANCELLED.value
+    row.ended_at = _now()
+    # Force-terminate any in-flight launch worker: the worker's
+    # heartbeat checks ``launch_status='in_progress'`` and aborts the
+    # loop early when it sees a different value. Without this flip the
+    # worker could keep refreshing the lease + push a config to a
+    # server that's about to be scaled down.
+    if row.launch_status == InhouseLobbyLaunchStatus.IN_PROGRESS.value:
+        row.launch_status = InhouseLobbyLaunchStatus.FAILED.value
+        if not row.launch_error:
+            row.launch_error = "lobby cancelled by admin during launch"
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+async def on_series_start(
+    db: AsyncSession,
+    *,
+    matchzy_matchid: str,
+) -> InhouseLobby | None:
+    """Webhook handler: matchzy reports the series has started.
+
+    Flips ``pending → live`` and stamps ``started_at``. Idempotent (if
+    the row's already past ``pending`` we no-op).
+    """
+    row = await _find_by_matchzy_id(db, matchzy_matchid)
+    if row is None:
+        log.warning("series_start for unknown matchzy id %s", matchzy_matchid)
+        return None
+    if row.status == InhouseLobbyStatus.PENDING.value:
+        row.status = InhouseLobbyStatus.LIVE.value
+        row.started_at = _now()
+        await db.commit()
+        await db.refresh(row)
+    return row
+
+
+async def on_series_end(
+    db: AsyncSession,
+    *,
+    matchzy_matchid: str,
+    lifecycle: _LifecycleLike,
+) -> InhouseLobby | None:
+    """Webhook handler: matchzy reports the series has finished.
+
+    Flips ``live → complete`` and stamps ``series_end_received_at``.
+    If ``demo_uploaded_at`` is already set, the lobby has both events
+    in hand — trigger the cs2-server scale-down (design D15).
+    """
+    row = await _find_by_matchzy_id(db, matchzy_matchid)
+    if row is None:
+        log.warning("series_end for unknown matchzy id %s", matchzy_matchid)
+        return None
+    if row.series_end_received_at is not None:
+        return row  # duplicate delivery; idempotent
+    row.series_end_received_at = _now()
+    if row.status == InhouseLobbyStatus.LIVE.value:
+        row.status = InhouseLobbyStatus.COMPLETE.value
+        row.ended_at = _now()
+    should_scale_down = row.demo_uploaded_at is not None
+    await db.commit()
+    await db.refresh(row)
+    if should_scale_down:
+        _safe_stop(lifecycle)
+    return row
+
+
+async def on_demo_upload(
+    db: AsyncSession,
+    *,
+    matchzy_matchid: str,
+    matches_row_factory: "_MatchesRowFactoryFn",
+    lifecycle: _LifecycleLike,
+) -> InhouseLobby | None:
+    """Webhook handler: matchzy posted the finished demo.
+
+    The HTTP route is responsible for writing the demo bytes to S3 BEFORE
+    calling this — ``matches_row_factory`` is a thunk that performs the
+    insert (so this function stays pure-DB and the route owns the S3
+    handle). The factory returns the ``Match`` row already added but not
+    committed; we commit alongside the lobby update for atomicity.
+
+    Triggers scale-down if ``series_end_received_at`` is already set.
+    """
+    row = await _find_by_matchzy_id(db, matchzy_matchid)
+    if row is None:
+        log.warning("demo upload for unknown matchzy id %s", matchzy_matchid)
+        return None
+    if row.demo_uploaded_at is not None:
+        return row  # duplicate delivery; idempotent
+
+    match_row = matches_row_factory()
+    db.add(match_row)
+    await db.flush()
+    row.match_id = match_row.steam_match_id
+    row.demo_uploaded_at = _now()
+    should_scale_down = row.series_end_received_at is not None
+    await db.commit()
+    await db.refresh(row)
+    if should_scale_down:
+        _safe_stop(lifecycle)
+    return row
+
+
+async def _find_by_matchzy_id(db: AsyncSession, matchzy_matchid: str) -> InhouseLobby | None:
+    stmt = select(InhouseLobby).where(InhouseLobby.matchzy_matchid == matchzy_matchid)
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+def _safe_stop(lifecycle: _LifecycleLike) -> None:
+    try:
+        lifecycle.stop()
+    except Exception:
+        log.exception("lifecycle.stop failed during scale-down trigger")
+
+
+class _MatchesRowFactoryFn(Protocol):
+    def __call__(self) -> Match: ...
+
+
+__all__ = [
+    "InhousePreview",
+    "LobbyError",
+    "LobbyLockedError",
+    "preview",
+    "create_lobby",
+    "cancel",
+    "on_series_start",
+    "on_series_end",
+    "on_demo_upload",
+    "claim_pending_launch",
+    "heartbeat_launch",
+    "mark_launch_done",
+    "mark_launch_failed_or_requeue",
+]

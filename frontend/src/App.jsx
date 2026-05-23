@@ -17,6 +17,9 @@ import { Feed } from "./pages/Feed.jsx";
 import { Players } from "./pages/Players.jsx";
 import { PlayerProfile } from "./pages/PlayerProfile.jsx";
 import { Admin } from "./pages/Admin.jsx";
+import { Seasons as InhouseSeasons } from "./pages/AdminInhouse/Seasons.jsx";
+import { CreateLobby as InhouseCreateLobby } from "./pages/AdminInhouse/CreateLobby.jsx";
+import { LobbyDetail as InhouseLobbyDetail } from "./pages/Inhouse/LobbyDetail.jsx";
 import { MatchDetail } from "./pages/MatchDetail/index.jsx";
 import { NotFound } from "./pages/NotFound.jsx";
 
@@ -31,6 +34,18 @@ export default function App() {
         <Route path="/onboarding" element={<ProtectedRoute><Onboarding /></ProtectedRoute>} />
         <Route path="/me" element={<ProtectedRoute><Me /></ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute requireAdmin><Admin /></ProtectedRoute>} />
+        <Route
+          path="/admin/inhouse/seasons"
+          element={<ProtectedRoute requireAdmin><InhouseSeasons /></ProtectedRoute>}
+        />
+        <Route
+          path="/admin/inhouse/lobbies/new"
+          element={<ProtectedRoute requireAdmin><InhouseCreateLobby /></ProtectedRoute>}
+        />
+        {/* `/inhouse/lobbies/:id` is intentionally NOT under /admin/ — the ten
+            selected players (non-admin) need access to read the connect
+            string. The API gates server_password to admin || selected. */}
+        <Route path="/inhouse/lobbies/:id" element={<InhouseLobbyDetail />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

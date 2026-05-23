@@ -20,6 +20,7 @@ from app.api import (
     badges,
     feed,
     highlight_types,
+    inhouse,
     leaderboard,
     match,
     me,
@@ -51,3 +52,4 @@ app.include_router(players.router)
 app.include_router(leaderboard.router)
 app.include_router(highlight_types.router)
 app.include_router(badges.router)
+app.include_router(inhouse.router)

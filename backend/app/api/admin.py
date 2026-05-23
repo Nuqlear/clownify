@@ -285,6 +285,7 @@ async def list_matches(
     db: AsyncSession = Depends(get_session),
     download_status: DownloadStatus | None = None,
     analysis_status: AnalysisStatus | None = None,
+    match_type: str | None = None,
     q: str | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -293,13 +294,17 @@ async def list_matches(
 
     ``q`` substring-matches against the steam_match_id (cast to text).
     FastAPI validates the status query params against the enum membership,
-    rejecting unknown values at the router layer.
+    rejecting unknown values at the router layer. ``match_type`` filters
+    by exact string match against ``matches.match_type`` (``all`` or
+    omitted = no filter).
     """
     base = select(Match)
     if download_status:
         base = base.where(Match.download_status == download_status.value)
     if analysis_status:
         base = base.where(Match.analysis_status == analysis_status.value)
+    if match_type and match_type != "all":
+        base = base.where(Match.match_type == match_type)
     if q:
         pattern = f"%{q.strip()}%"
         base = base.where(func.cast(Match.steam_match_id, sa.String).ilike(pattern))

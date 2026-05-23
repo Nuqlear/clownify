@@ -8,6 +8,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { useLeaderboard } from "../api/queries.js";
+import { useMatchTypeFilter } from "../hooks/useMatchTypeFilter.js";
+import { useSeasonFilter } from "../hooks/useSeasonFilter.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { FriendFilter } from "../components/FriendFilter.jsx";
 import { Card } from "../components/ui/Card.jsx";
@@ -101,6 +103,9 @@ export function Players() {
   // Always fetch with a stable backend metric; we re-sort on the client so
   // any column header is clickable without round-tripping. The response
   // already carries the strip stats per row.
+  const [source] = useMatchTypeFilter();
+  const [seasonId] = useSeasonFilter();
+  const seasonArg = source === "premier" ? undefined : seasonId ?? undefined;
   const q = useLeaderboard({
     metric: "rating_hltv",
     since,
@@ -108,6 +113,8 @@ export function Players() {
     map: maps.length ? maps.join(",") : undefined,
     min_matches: minMatches,
     friends,
+    match_type: source,
+    season_id: seasonArg,
   });
 
   const rows = q.data?.rows ?? [];
@@ -186,7 +193,17 @@ export function Players() {
             borderRadius: "var(--radius-lg)",
           }}
         >
-          no one meets these filters yet. lower the bar.
+          {source === "inhouse" ? (
+            <>
+              no inhouse matches yet — admins can create one from{" "}
+              <Link to="/admin/inhouse/lobbies/new" style={{ color: "var(--accent)" }}>
+                /admin/inhouse/lobbies/new
+              </Link>
+              .
+            </>
+          ) : (
+            "no one meets these filters yet. lower the bar."
+          )}
         </div>
       )}
 

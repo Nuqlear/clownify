@@ -21,7 +21,7 @@ PREMIER_MAPS := de_ancient de_anubis de_dust2 de_inferno de_mirage de_nuke de_ov
 # rolling restarts don't strand the Makefile against a deleted Pod.
 API_POD = $$($(KUBECTL) get pod $(KCTX_NS) -l app.kubernetes.io/name=api -o jsonpath='{.items[0].metadata.name}')
 
-.PHONY: help check clean cluster cluster-delete db down logs maps migrate migration prereqs seed up
+.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-image inhouse-prewarm logs maps migrate migration prereqs seed up
 
 help:  ## Show this help
 	@awk -F':.*## ' '/^[a-zA-Z_-]+:.*## / {printf "  \033[1;36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST) | sort
@@ -43,8 +43,22 @@ cluster:  ## Create the local k3d cluster (idempotent)
 cluster-delete:  ## Delete the local k3d cluster (does not prompt; use `make clean` for confirmation)
 	$(K3D) cluster delete $(CLUSTER)
 
+cluster-restart:  ## Stop+start the cluster (fixes broken in-cluster DNS after a host reboot; PVCs survive)
+	$(K3D) cluster stop $(CLUSTER) && $(K3D) cluster start $(CLUSTER)
+
 db:  ## Open psql against the dev database
 	$(KUBECTL) exec -it $(KCTX_NS) deploy/postgres -- psql -U clownify -d clownify
+
+inhouse-image:  ## Pre-build the cs2-server image (joedwards32/cs2 + matchzy stack, ~5GB compressed)
+	$(TILT_KUBECONFIG) $(TILT) trigger cs2-server
+
+inhouse-prewarm:  ## Warm cs2-install-pvc: scale cs2-server 0->1, wait for Ready, scale back to 0
+	@echo "inhouse-prewarm: scaling cs2-server to 1 (first run installs ~30 GB CS2 via SteamCMD; can take 10+ minutes)"
+	$(KUBECTL) scale $(KCTX_NS) deploy/cs2-server --replicas=1
+	@echo "inhouse-prewarm: waiting for Deployment Available (readinessProbe = RCON port open)"
+	$(KUBECTL) wait $(KCTX_NS) --for=condition=available --timeout=30m deploy/cs2-server
+	@echo "inhouse-prewarm: scaling back to 0 — PVC is now warm for the next real launch"
+	$(KUBECTL) scale $(KCTX_NS) deploy/cs2-server --replicas=0
 
 down:  ## Stop the stack (cluster + PVCs preserved)
 	$(TILT_KUBECONFIG) $(TILT) down

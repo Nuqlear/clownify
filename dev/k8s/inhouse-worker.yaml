@@ -1,0 +1,68 @@
+# inhouse-worker — drains the inhouse_lobbies launch queue.
+#
+# Long-running Python process that claims `launch_status='queued'` rows
+# and runs the cs2-server scale-up + RCON matchzy_loadmatch_url dance
+# off the api request path. Shares the `clownify-py` image with
+# api/parser-worker/ingest-worker; the only delta is the `command:`
+# override.
+#
+# replicas: 1 because the per-lobby launch is single-flight by design
+# (only one cs2-server can be active at a time; the partial unique
+# index on inhouse_lobbies enforces that at the row level too). The
+# lease-and-reclaim claim query is built so we could scale to N
+# without races, but there's no benefit until we're running multiple
+# cs2-server fleets.
+#
+# RBAC: bound to the existing `cs2-server-scaler` Role
+# (dev/k8s/cs2-server.yaml) so the worker can patch
+# deployments/scale + read pod state. The api Pod's binding is left
+# intact — it still calls lifecycle.stop() from the webhook
+# scale-down path.
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clownify-inhouse-worker
+  namespace: clownify
+  labels:
+    app.kubernetes.io/part-of: clownify
+    app.kubernetes.io/name: inhouse-worker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inhouse-worker
+  namespace: clownify
+  labels:
+    app.kubernetes.io/part-of: clownify
+    app.kubernetes.io/name: inhouse-worker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inhouse-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: clownify
+        app.kubernetes.io/name: inhouse-worker
+    spec:
+      serviceAccountName: clownify-inhouse-worker
+      containers:
+        - name: inhouse-worker
+          image: clownify-py
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - app.workers.inhouse_worker
+          envFrom:
+            - secretRef:
+                name: clownify-env
+          env:
+            - name: DATABASE_URL
+              value: postgresql+psycopg://clownify:clownify@postgres.clownify.svc.cluster.local:5432/clownify
+            - name: S3_ENDPOINT_URL
+              value: http://seaweedfs.clownify.svc.cluster.local:8333

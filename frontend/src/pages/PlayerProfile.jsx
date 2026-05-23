@@ -6,14 +6,16 @@
 import { useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { usePlayerProfile } from "../api/queries.js";
+import { usePlayerProfile, usePlayerRatingHistory } from "../api/queries.js";
+import { useMatchTypeFilter } from "../hooks/useMatchTypeFilter.js";
+import { useSeasonFilter } from "../hooks/useSeasonFilter.js";
 import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { highlightMeta, polarityTone } from "../components/MatchCard.jsx";
 import { useBadgeTypeLookup, useHighlightTypeLookup } from "../api/queries.js";
 import { Card } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { Button } from "../components/ui/Button.jsx";
-import { CsRatingBadge } from "../components/ui/CsRatingBadge.jsx";
+import { CsRatingBadge, InhouseRatingBadge } from "../components/ui/CsRatingBadge.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { MapIcon } from "../components/ui/MapIcon.jsx";
 import { Chip } from "../components/ui/Chip.jsx";
@@ -25,7 +27,8 @@ import { SortHeader, useSort } from "./MatchDetail/_sort.jsx";
 export function PlayerProfile() {
   const { steamId } = useParams();
   const [range, setRange] = useUrlDateRange();
-  const q = usePlayerProfile(steamId, range);
+  const [source] = useMatchTypeFilter();
+  const q = usePlayerProfile(steamId, { ...range, match_type: source });
 
   if (q.isLoading) return <Loading label="loading profile…" />;
   if (q.isError) return <ErrorBox error={q.error} />;
@@ -232,14 +235,41 @@ function Hero({ player: p, name, alias }) {
           )}
         </div>
       </div>
-      {p.premier_rank_current != null && (
-        <CsRatingBadge
-          rating={p.premier_rank_current}
-          size="lg"
-          title="latest known Premier CS Rating — predicted post-match value of the most recent Premier match"
-        />
-      )}
+      <HeroRatings player={p} />
     </div>
+  );
+}
+
+function HeroRatings({ player: p }) {
+  // Both badges always render so the hero shape stays consistent across
+  // players (with/without history) and across match-type scopes — the
+  // inhouse badge falls back to a "—" placeholder when there's no
+  // history yet for the active season.
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
+      <CsRatingBadge
+        rating={p.premier_rank_current}
+        size="lg"
+        title="latest known Premier CS Rating — predicted post-match value of the most recent Premier match"
+      />
+      <HeroInhouseRating steamId={p.steam_id} />
+    </div>
+  );
+}
+
+function HeroInhouseRating({ steamId }) {
+  const [seasonId] = useSeasonFilter();
+  const history = usePlayerRatingHistory(steamId, {
+    season_id: seasonId ?? undefined,
+  });
+  const items = history.data?.items ?? [];
+  const current = items.length > 0 ? items[items.length - 1].rating_after : null;
+  return (
+    <InhouseRatingBadge
+      rating={current}
+      size="lg"
+      title="inhouse rating — current value for the season selected in the topbar"
+    />
   );
 }
 

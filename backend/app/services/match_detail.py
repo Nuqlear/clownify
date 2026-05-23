@@ -91,6 +91,7 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     kills_orm = await _fetch_kills(db, match_id)
     grenade_rows = await _fetch_grenades(db, match_id)
     highlight_rows = await _fetch_highlights(db, match_id)
+    inhouse_lobby_id, season_id = await _fetch_inhouse_link(db, match_id)
 
     players = [_player_row_to_schema(mp, p, stats) for mp, p, stats in player_joins]
     rounds = _build_rounds(rounds_orm)
@@ -99,6 +100,8 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     highlights = _build_highlights(highlight_rows)
     round_damages = _round_damage_rollup(damages, kills)
     duels = _duel_rollup(damages, kills, flashes)
+
+    source = "inhouse" if match.match_type == "inhouse" else "premier"
 
     return MatchDetail(
         match_id=str(match.steam_match_id),
@@ -109,6 +112,10 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
         final_score_ct=match.final_score_ct,
         download_status=match.download_status,
         analysis_status=match.analysis_status,
+        match_type=match.match_type,
+        source=source,
+        inhouse_lobby_id=inhouse_lobby_id,
+        season_id=season_id,
         players=players,
         rounds=rounds,
         kills=kills,
@@ -117,6 +124,24 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
         round_damages=round_damages,
         duels=duels,
     )
+
+
+async def _fetch_inhouse_link(
+    db: AsyncSession, match_id: int
+) -> tuple[int | None, int | None]:
+    """For inhouse matches, return ``(lobby_id, season_id)``; ``(None, None)``
+    otherwise. One lookup on the inhouse_lobbies row.
+    """
+    from app.models.inhouse_lobby import InhouseLobby
+
+    stmt = (
+        select(InhouseLobby.id, InhouseLobby.season_id)
+        .where(InhouseLobby.match_id == match_id)
+    )
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        return None, None
+    return int(row[0]), int(row[1])
 
 
 async def _fetch_damages(db: AsyncSession, match_id: int) -> Sequence[Damage]:

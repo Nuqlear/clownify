@@ -200,8 +200,10 @@ async def test_feed_returns_recent_matches(seeded, client) -> None:
     assert "items" in data
     # Two seeded matches, newest first.
     assert len(data["items"]) == 2
-    assert data["items"][0]["map"] == "de_mirage"
-    assert data["items"][1]["map"] == "de_dust2"
+    # Items are typed envelopes — match content lives under .payload.
+    assert data["items"][0]["type"] == "premier_match"
+    assert data["items"][0]["payload"]["map"] == "de_mirage"
+    assert data["items"][1]["payload"]["map"] == "de_dust2"
 
 
 @pytest.mark.asyncio
@@ -211,13 +213,13 @@ async def test_feed_filter_and_semantics(seeded, client) -> None:
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert len(items) == 1
-    assert items[0]["map"] == "de_mirage"
+    assert items[0]["payload"]["map"] == "de_mirage"
 
     resp2 = await client.get(f"/api/feed?friends={FRIEND_A},{FRIEND_C}")
     assert resp2.status_code == 200
     items2 = resp2.json()["items"]
     assert len(items2) == 1
-    assert items2[0]["map"] == "de_dust2"
+    assert items2[0]["payload"]["map"] == "de_dust2"
 
 
 @pytest.mark.asyncio
@@ -225,8 +227,8 @@ async def test_feed_friend_row_includes_stats(seeded, client) -> None:
     """Each friend row inside a card carries the per-player stats."""
     resp = await client.get(f"/api/feed?friends={FRIEND_A}")
     assert resp.status_code == 200
-    cards = resp.json()["items"]
-    mirage = next(c for c in cards if c["map"] == "de_mirage")
+    items = resp.json()["items"]
+    mirage = next(i["payload"] for i in items if i["payload"]["map"] == "de_mirage")
     rows = {r["steam_id"]: r for r in mirage["friends"]}
     assert str(FRIEND_A) in rows
     assert str(FRIEND_B) in rows
@@ -240,8 +242,8 @@ async def test_feed_friend_row_includes_stats(seeded, client) -> None:
 async def test_feed_highlight_teasers_top_2(seeded, client) -> None:
     """The card surfaces only the top-2 highlights but reports the total count."""
     resp = await client.get("/api/feed")
-    cards = resp.json()["items"]
-    mirage = next(c for c in cards if c["map"] == "de_mirage")
+    items = resp.json()["items"]
+    mirage = next(i["payload"] for i in items if i["payload"]["map"] == "de_mirage")
     assert len(mirage["highlights"]) == 2
     assert mirage["highlight_count"] == 3  # 3 stored in DB
     # Highest-significance first.
@@ -252,17 +254,17 @@ async def test_feed_highlight_teasers_top_2(seeded, client) -> None:
 
 @pytest.mark.asyncio
 async def test_feed_pagination_cursor(seeded, client) -> None:
-    """`limit=1` returns one match and a usable `next_before` cursor."""
+    """`limit=1` returns one match and a usable `next_cursor`."""
     resp = await client.get("/api/feed?limit=1")
     data = resp.json()
     assert len(data["items"]) == 1
-    assert data["next_before"] is not None
+    assert data["next_cursor"] is not None
 
     # The cursor should fetch the older match next.
-    resp2 = await client.get(f"/api/feed?limit=1&before={data['next_before']}")
+    resp2 = await client.get(f"/api/feed?limit=1&cursor={data['next_cursor']}")
     data2 = resp2.json()
     assert len(data2["items"]) == 1
-    assert data2["items"][0]["map"] != data["items"][0]["map"]
+    assert data2["items"][0]["payload"]["map"] != data["items"][0]["payload"]["map"]
 
 
 @pytest.mark.asyncio

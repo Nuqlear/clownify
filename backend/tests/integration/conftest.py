@@ -15,9 +15,13 @@ from app.models.config import ConfigEntry
 from app.models.credentials import PlayerCredentials
 from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke
 from app.models.highlight import HighlightCandidate
+from app.models.inhouse_lobby import InhouseLobby
+from app.models.inhouse_rating_history import InhouseRatingHistory
+from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
+from app.models.player_inhouse_rating import PlayerInhouseRating
 from app.models.poll_log import PollLog
 from app.models.round import Round
 from app.models.session import Session as SessionModel
@@ -90,6 +94,10 @@ async def _truncate_everything() -> None:
             Kill,
             Round,
             MatchPlayer,
+            InhouseRatingHistory,
+            InhouseLobby,
+            PlayerInhouseRating,
+            InhouseSeason,
             Match,
             SessionModel,
             PollLog,
