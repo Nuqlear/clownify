@@ -377,28 +377,30 @@ function ConnectStrip({ connect }) {
 
 // One source of truth: header label + tooltip + sort key + cell renderer.
 // Labels mirror Scoreboard.jsx + Players.jsx (PR / IHR / matches / win%).
+// `width` drives the colgroup + table-layout:fixed so columns line up across
+// the Team A / Team B tables.
 const TEAMS_COLUMNS = [
-  { key: "player", label: "player", align: "left",
+  { key: "player", label: "player", align: "left", width: null,
     title: "click to sort by display name",
     valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
     fmt: (p) => <PlayerName player={p} /> },
 
-  { key: "pr", label: "PR", align: "left",
+  { key: "pr", label: "PR", align: "left", width: 100,
     title: "current Premier Rating — latest known value (all-time)",
     valueOf: (p) => p.premier_rating ?? -1,
     fmt: (p) => <CsRatingBadge rating={p.premier_rating} /> },
 
-  { key: "ihr", label: "IHR", align: "left",
+  { key: "ihr", label: "IHR", align: "left", width: 100,
     title: "current inhouse rating for this lobby's season",
     valueOf: (p) => p.rating ?? -1,
     fmt: (p) => <InhouseRatingBadge rating={p.rating} /> },
 
-  { key: "matches", label: "matches",
+  { key: "matches", label: "matches", width: 90,
     title: "lifetime inhouse matches played",
     valueOf: (p) => p.inhouse_matches_count ?? 0,
     fmt: (p) => p.inhouse_matches_count ?? 0 },
 
-  { key: "win_percent", label: "win%",
+  { key: "win_percent", label: "win%", width: 80,
     title: "lifetime inhouse win rate (ties excluded)",
     valueOf: (p) => p.inhouse_winrate ?? -1,
     fmt: (p) => (p.inhouse_winrate == null ? "—" : `${Math.round(p.inhouse_winrate)}%`) },
@@ -436,7 +438,19 @@ function TeamCard({ label, players, sortParamKey }) {
         </span>
       </div>
       <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 560 }}>
+        <table
+          style={{
+            width: "100%",
+            borderCollapse: "collapse",
+            tableLayout: "fixed",
+            minWidth: 560,
+          }}
+        >
+          <colgroup>
+            {TEAMS_COLUMNS.map((c) => (
+              <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               {TEAMS_COLUMNS.map((c) => (

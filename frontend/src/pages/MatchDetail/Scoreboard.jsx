@@ -20,58 +20,59 @@ import { SortHeader, useSort } from "./_sort.jsx";
 
 // One source of truth for both the header (label + tooltip) and the cell
 // renderer + the sort comparator. `valueOf` returns a sortable scalar;
-// `fmt` returns the display string.
+// `fmt` returns the display string. `width` (px) drives the <colgroup> +
+// table-layout:fixed so columns line up across the two per-team tables.
 const COLUMNS = [
-  { key: "player", label: "player", align: "left",
+  { key: "player", label: "player", align: "left", width: null,
     title: "click to sort by display name",
     valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
     fmt: (p) => <PlayerName player={p} side={p.side_start} /> },
 
-  { key: "csr", label: "PR", align: "left",
+  { key: "csr", label: "PR", align: "left", width: 90,
     title: "Premier Rating entering the match",
     valueOf: (p) => p.premier_rank_before ?? -1,
     fmt: (p) => <CsRatingBadge rating={p.premier_rank_before} /> },
 
-  { key: "kills", label: "K", title: "kills",
+  { key: "kills", label: "K", title: "kills", width: 48,
     valueOf: (p) => p.kills ?? 0, fmt: (p) => p.kills ?? 0 },
-  { key: "assists", label: "A", title: "assists",
+  { key: "assists", label: "A", title: "assists", width: 48,
     valueOf: (p) => p.assists ?? 0, fmt: (p) => p.assists ?? 0 },
-  { key: "deaths", label: "D", title: "deaths",
+  { key: "deaths", label: "D", title: "deaths", width: 48,
     valueOf: (p) => p.deaths ?? 0, fmt: (p) => p.deaths ?? 0 },
-  { key: "dmg", label: "DMG", title: "total HP damage dealt across the match",
+  { key: "dmg", label: "DMG", title: "total HP damage dealt across the match", width: 64,
     valueOf: (p) => p.damage_dealt ?? -1,
     fmt: (p) => p.damage_dealt ?? "—" },
 
-  { key: "adr", label: "ADR", title: "avg HP damage per round (HP-clamped)",
+  { key: "adr", label: "ADR", title: "avg HP damage per round (HP-clamped)", width: 64,
     valueOf: (p) => p.adr ?? -1, fmt: (p) => fmtNumber(p.adr, 1) },
-  { key: "kast", label: "KAST", title: "% of rounds with a kill, assist, survival or trade",
+  { key: "kast", label: "KAST", title: "% of rounds with a kill, assist, survival or trade", width: 64,
     valueOf: (p) => p.kast_percent ?? -1, fmt: (p) => pct(p.kast_percent) },
-  { key: "hs", label: "HS%", title: "% of kills that were headshots",
+  { key: "hs", label: "HS%", title: "% of kills that were headshots", width: 60,
     valueOf: (p) => p.headshot_percent ?? -1, fmt: (p) => pct(p.headshot_percent) },
-  { key: "rating", label: "HLTV", title: "HLTV 2.1 rating",
+  { key: "rating", label: "HLTV", title: "HLTV 2.1 rating", width: 64,
     valueOf: (p) => p.rating_hltv ?? -1,
     fmt: (p) => fmtNumber(p.rating_hltv, 2),
     cellColor: (p) => ratingColor(p.rating_hltv) },
 
-  { key: "mk", label: "MK", title: "highest multi-kill achieved (2K = double, 5K = ace)",
+  { key: "mk", label: "MK", title: "highest multi-kill achieved (2K = double, 5K = ace)", width: 64,
     valueOf: (p) => maxMultiTier(p),
     fmt: multiKillSummary },
-  { key: "ok", label: "OK", title: "opening kills (first kill of a round)",
+  { key: "ok", label: "OK", title: "opening kills (first kill of a round)", width: 48,
     valueOf: (p) => p.opening_kills ?? 0, fmt: (p) => p.opening_kills ?? 0 },
-  { key: "od", label: "OD", title: "opening deaths (first death of a round)",
+  { key: "od", label: "OD", title: "opening deaths (first death of a round)", width: 48,
     valueOf: (p) => p.opening_deaths ?? 0, fmt: (p) => p.opening_deaths ?? 0 },
-  { key: "trade", label: "T%", title: "% of deaths that were traded by a teammate",
+  { key: "trade", label: "T%", title: "% of deaths that were traded by a teammate", width: 56,
     valueOf: (p) => p.trade_percent ?? -1, fmt: (p) => pct(p.trade_percent) },
-  { key: "clutch", label: "CL", title: "clutches won / attempted (across 1v1..1v5)",
+  { key: "clutch", label: "CL", title: "clutches won / attempted (across 1v1..1v5)", width: 56,
     valueOf: (p) => clutchSortValue(p), fmt: clutchSummary },
 
-  { key: "util", label: "UTL", title: "total utility damage (HE + molotov)",
+  { key: "util", label: "UTL", title: "total utility damage (HE + molotov)", width: 56,
     valueOf: (p) => p.util_damage_total ?? 0, fmt: (p) => p.util_damage_total ?? 0 },
-  { key: "fa", label: "FA", title: "flash assists (enemy was blinded when teammate got the kill)",
+  { key: "fa", label: "FA", title: "flash assists (enemy was blinded when teammate got the kill)", width: 48,
     valueOf: (p) => p.flash_assist_count ?? 0, fmt: (p) => p.flash_assist_count ?? 0 },
-  { key: "ef", label: "EF", title: "enemies flashed across all flashbangs",
+  { key: "ef", label: "EF", title: "enemies flashed across all flashbangs", width: 48,
     valueOf: (p) => p.enemies_flashed ?? 0, fmt: (p) => p.enemies_flashed ?? 0 },
-  { key: "flashes", label: "FL", title: "flashbangs thrown",
+  { key: "flashes", label: "FL", title: "flashbangs thrown", width: 48,
     valueOf: (p) => p.flashes_thrown ?? 0, fmt: (p) => p.flashes_thrown ?? 0 },
 ];
 
@@ -294,7 +295,19 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
         )}
       </div>
       <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 880 }}>
+        <table
+          style={{
+            width: "100%",
+            borderCollapse: "collapse",
+            tableLayout: "fixed",
+            minWidth: 1080,
+          }}
+        >
+          <colgroup>
+            {COLUMNS.map((c) => (
+              <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+            ))}
+          </colgroup>
           <thead>
             <tr>
               {COLUMNS.map((c) => (

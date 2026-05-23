@@ -93,12 +93,25 @@ class PremierMatchPayload(BaseModel):
 
 
 class InhouseMatchPlayer(BaseModel):
-    """One roster row inside an inhouse_match payload."""
+    """One roster row inside an inhouse_match payload.
+
+    Pre-match fields (``rating``, ``premier_rating``, ``inhouse_matches_count``,
+    ``inhouse_winrate``) populate for every status — they're the roster preview
+    used in pending / live cards where post-match stats don't exist yet.
+    Post-match fields (``kills``, ``deaths``, ``adr``, ``rating_hltv``,
+    ``top_highlight_type``) are null until the demo has been parsed.
+    """
 
     steam_id: str
     display_name: str | None
     alias: str | None
     avatar_url: str | None
+    # Pre-match (roster preview)
+    rating: int | None = None  # IHR for the lobby's season
+    premier_rating: int | None = None
+    inhouse_matches_count: int | None = None
+    inhouse_winrate: float | None = None
+    # Post-match (filled once the demo is parsed)
     kills: int | None
     deaths: int | None
     adr: float | None

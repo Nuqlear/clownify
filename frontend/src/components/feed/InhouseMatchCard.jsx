@@ -8,28 +8,24 @@
 import { Link } from "react-router-dom";
 import { Card } from "../ui/Card.jsx";
 import { Chip } from "../ui/Chip.jsx";
-import { Avatar } from "../ui/Avatar.jsx";
 import { Icon } from "../ui/Icon.jsx";
 import { MapIcon } from "../ui/MapIcon.jsx";
+import { CsRatingBadge, InhouseRatingBadge } from "../ui/CsRatingBadge.jsx";
+import { PlayerName } from "../PlayerName.jsx";
 import {
   highlightMeta,
   polarityTone,
   prettyHighlightType,
 } from "../MatchCard.jsx";
 import { useHighlightTypeLookup } from "../../api/queries.js";
-import { displayName, fmtNumber, fmtRelativeTime } from "../../lib/format.js";
+import { fmtNumber, fmtRelativeTime } from "../../lib/format.js";
 import { mapMeta } from "../../lib/maps.js";
-
-const STATUS_LABEL = {
-  live: "in progress",
-  complete: "final",
-  cancelled: "cancelled",
-};
 
 function scoreLabel(status, a, b) {
   if (status === "complete" && a != null && b != null) return `${a}–${b}`;
   if (status === "cancelled") return "cancelled";
   if (status === "live") return "in progress";
+  if (status === "pending") return "starting up";
   return "awaiting parse";
 }
 
@@ -76,13 +72,7 @@ export function InhouseMatchCard({ item }) {
           {scoreLabel(p.status, p.team_a_score, p.team_b_score)}
         </Chip>
         <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
-          inhouse · season {p.season_id} ·{" "}
-          {fmtRelativeTime(p.played_at)}
-          {p.status !== "complete" && (
-            <>
-              {" "}· <span style={{ color: "var(--accent)" }}>{STATUS_LABEL[p.status] || p.status}</span>
-            </>
-          )}
+          inhouse · {fmtRelativeTime(p.played_at)}
         </span>
         <Icon name="chevronR" size={14} style={{ color: "var(--fg-3)" }} />
       </Link>
@@ -96,7 +86,7 @@ export function InhouseMatchCard({ item }) {
           gap: 0,
         }}
       >
-        <TeamColumn label="Team A" players={p.team_a} score={p.team_a_score} />
+        <RosterTable label="Team A" players={p.team_a} score={p.team_a_score} />
         <div
           aria-hidden
           style={{
@@ -111,7 +101,7 @@ export function InhouseMatchCard({ item }) {
         >
           vs
         </div>
-        <TeamColumn label="Team B" players={p.team_b} score={p.team_b_score} align="right" />
+        <RosterTable label="Team B" players={p.team_b} score={p.team_b_score} />
       </div>
 
       {teasers.length > 0 && (
@@ -141,29 +131,34 @@ function MapTile({ map }) {
   );
 }
 
-function TeamColumn({ label, players, score, align }) {
+// Per-team roster table. Column set depends on whether post-match stats
+// are available for any player on the team — if so, we show the K/D /
+// ADR / HLTV "results" view; otherwise we show the pre-match roster
+// preview (PR / IHR / matches / win%) so pending and live lobbies
+// surface meaningful info instead of a row of "—"s.
+//
+// Markup matches the LobbyDetail page's table style (compact <table>
+// with tabular-nums cells) so the feed card visually rhymes with the
+// canonical roster view a click away.
+function RosterTable({ label, players, score }) {
+  const hasResults = players.some((p) => p.kills != null);
+  const columns = hasResults ? RESULT_COLUMNS : PREVIEW_COLUMNS;
   return (
-    <div
-      style={{
-        padding: "0 18px",
-        textAlign: align === "right" ? "right" : "left",
-      }}
-    >
+    <div style={{ padding: "0 14px", minWidth: 0 }}>
       <div
         style={{
           display: "flex",
           alignItems: "baseline",
-          justifyContent: align === "right" ? "flex-end" : "flex-start",
           gap: 8,
-          marginBottom: 6,
+          padding: "0 4px 6px",
         }}
       >
         <span
           style={{
             fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            color: "var(--fg-3)",
-            textTransform: "lowercase",
+            fontSize: 12,
+            color: "var(--fg-2)",
+            fontWeight: 600,
           }}
         >
           {label}
@@ -181,18 +176,152 @@ function TeamColumn({ label, players, score, align }) {
           </span>
         )}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        {players.map((pl) => (
-          <PlayerRow key={pl.steam_id} player={pl} align={align} />
-        ))}
-      </div>
+      <table
+        style={{
+          width: "100%",
+          borderCollapse: "collapse",
+          tableLayout: "fixed",
+        }}
+      >
+        <colgroup>
+          {columns.map((c) => (
+            <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+          ))}
+        </colgroup>
+        <thead>
+          <tr>
+            {columns.map((c) => (
+              <th
+                key={c.key}
+                title={c.title}
+                style={{
+                  padding: "4px 8px",
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 10,
+                  fontWeight: 500,
+                  color: "var(--fg-3)",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.06em",
+                  textAlign: c.align === "left" ? "left" : "right",
+                  borderBottom: "1px solid var(--border)",
+                }}
+              >
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {players.map((pl, i) => {
+            const last = i === players.length - 1;
+            const bb = last ? "none" : "1px solid var(--border)";
+            return (
+              <tr key={pl.steam_id}>
+                {columns.map((c) => (
+                  <td
+                    key={c.key}
+                    style={c.align === "left" ? cell(bb) : cellMono(bb)}
+                  >
+                    {c.fmt(pl)}
+                  </td>
+                ))}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function PlayerRow({ player, align }) {
+const PREVIEW_COLUMNS = [
+  {
+    key: "player",
+    label: "player",
+    align: "left",
+    title: "rostered player",
+    fmt: (p) => <PlayerCell player={p} />,
+  },
+  {
+    key: "pr",
+    label: "PR",
+    width: 64,
+    title: "latest Premier rating",
+    fmt: (p) => <CsRatingBadge rating={p.premier_rating} />,
+  },
+  {
+    key: "ihr",
+    label: "IHR",
+    width: 64,
+    title: "current inhouse rating (this season)",
+    fmt: (p) => <InhouseRatingBadge rating={p.rating} />,
+  },
+  {
+    key: "matches",
+    label: "M",
+    width: 36,
+    title: "lifetime inhouse matches",
+    fmt: (p) => p.inhouse_matches_count ?? 0,
+  },
+  {
+    key: "winrate",
+    label: "W%",
+    width: 44,
+    title: "lifetime inhouse win rate (ties excluded)",
+    fmt: (p) => (p.inhouse_winrate == null ? "—" : `${Math.round(p.inhouse_winrate)}%`),
+  },
+];
+
+const RESULT_COLUMNS = [
+  {
+    key: "player",
+    label: "player",
+    align: "left",
+    title: "match player",
+    fmt: (p) => <PlayerCell player={p} />,
+  },
+  {
+    key: "kd",
+    label: "K/D",
+    width: 60,
+    title: "kills / deaths",
+    fmt: (p) => (
+      <>
+        {p.kills ?? "—"}
+        <span style={{ color: "var(--fg-3)" }}>/</span>
+        {p.deaths ?? "—"}
+      </>
+    ),
+  },
+  {
+    key: "adr",
+    label: "ADR",
+    width: 52,
+    title: "average damage per round",
+    fmt: (p) => fmtNumber(p.adr, 0),
+  },
+  {
+    key: "rating",
+    label: "RTG",
+    width: 60,
+    title: "HLTV rating",
+    fmt: (p) => <RatingCell player={p} />,
+  },
+];
+
+// Player cell reuses the shared PlayerName component (avatar + display
+// name + optional link), so every roster across the app renders this
+// the same way. The InhouseMatchPlayer payload from the backend doesn't
+// carry an `is_friend` flag, so PlayerName treats the row as linkable
+// by default (which is what we want — the player profile page exists
+// for every rostered SteamID).
+function PlayerCell({ player }) {
+  return <PlayerName player={player} size="sm" />;
+}
+
+function RatingCell({ player }) {
   const rating = player.rating_hltv;
-  const ratingColor =
+  const color =
     rating == null
       ? "var(--fg-3)"
       : rating >= 1.2
@@ -200,88 +329,37 @@ function PlayerRow({ player, align }) {
         : rating < 0.85
           ? "var(--negative)"
           : "var(--fg-2)";
-  const isRight = align === "right";
+  const title = player.top_highlight_type
+    ? `top highlight: ${prettyHighlightType(player.top_highlight_type)}`
+    : "HLTV rating";
   return (
-    <Link
-      to={`/players/${player.steam_id}`}
-      style={{
-        display: "grid",
-        gridTemplateColumns: isRight ? "1fr auto auto auto" : "auto auto auto 1fr",
-        alignItems: "center",
-        gap: 10,
-        padding: "4px 0",
-        textDecoration: "none",
-        color: "inherit",
-        direction: isRight ? "rtl" : "ltr",
-      }}
-    >
-      <span
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          minWidth: 0,
-          direction: "ltr",
-          justifyContent: isRight ? "flex-end" : "flex-start",
-        }}
-      >
-        <Avatar player={player} size={20} />
-        <span
-          style={{
-            fontSize: 12,
-            color: "var(--fg-1)",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {displayName(player)}
-        </span>
-      </span>
-      <span
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          fontVariantNumeric: "tabular-nums",
-          color: "var(--fg-2)",
-          direction: "ltr",
-        }}
-        title="kills / deaths"
-      >
-        {player.kills ?? "—"}
-        <span style={{ color: "var(--fg-3)" }}>/</span>
-        {player.deaths ?? "—"}
-      </span>
-      <span
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          fontVariantNumeric: "tabular-nums",
-          color: "var(--fg-2)",
-          direction: "ltr",
-        }}
-        title="average damage per round"
-      >
-        {fmtNumber(player.adr, 0)}
-      </span>
-      <span
-        style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          fontVariantNumeric: "tabular-nums",
-          color: ratingColor,
-          direction: "ltr",
-        }}
-        title={
-          player.top_highlight_type
-            ? `top highlight: ${prettyHighlightType(player.top_highlight_type)}`
-            : "HLTV rating"
-        }
-      >
-        ★ {fmtNumber(rating, 2)}
-      </span>
-    </Link>
+    <span style={{ color }} title={title}>
+      {fmtNumber(rating, 2)}
+    </span>
   );
+}
+
+function cell(bb) {
+  return {
+    padding: "6px 8px",
+    fontSize: 13,
+    color: "var(--fg-1)",
+    borderBottom: bb,
+    minWidth: 0,
+  };
+}
+
+function cellMono(bb, color = "var(--fg-2)") {
+  return {
+    padding: "6px 8px",
+    fontFamily: "var(--font-mono)",
+    fontVariantNumeric: "tabular-nums",
+    fontSize: 11,
+    color,
+    borderBottom: bb,
+    textAlign: "right",
+    whiteSpace: "nowrap",
+  };
 }
 
 function HighlightFooter({ teasers, remaining, types }) {

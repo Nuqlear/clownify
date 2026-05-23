@@ -153,4 +153,7 @@ exec ./cs2.sh -dedicated \
     +map "${CS2_STARTMAP}" \
     +rcon_password "${CS2_RCON_PASSWORD}" \
     +sv_setsteamaccount "${STEAM_GSLT}" \
-    +sv_lan 0
+    +sv_lan 0 \
+    +tv_enable 1 \
+    +tv_advertise_watchable 0 \
+    +tv_delaymapchange 1

@@ -29,7 +29,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse, PlainTextResponse
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import (
@@ -44,9 +44,7 @@ from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyLaunchStatus, Inh
 from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
-from app.models.match_player import MatchPlayer
 from app.models.player import Player
-from app.models.player_inhouse_rating import PlayerInhouseRating
 from app.schemas.inhouse import (
     CreateLobbyRequest,
     CreateSeasonRequest,
@@ -63,7 +61,6 @@ from app.schemas.inhouse import (
     SeasonResponse,
 )
 from app.services import inhouse_season_service, inhouse_service
-from app.services._sqlx import losses_sum_expr, wins_sum_expr
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -91,83 +88,9 @@ async def _players_by_id(db: AsyncSession, ids: list[int]) -> dict[int, Player]:
     return {p.steam_id: p for p in rows}
 
 
-async def _ratings_by_id(
-    db: AsyncSession, season_id: int, ids: list[int]
-) -> dict[int, int]:
-    if not ids:
-        return {}
-    rows = (
-        await db.execute(
-            select(PlayerInhouseRating).where(
-                PlayerInhouseRating.season_id == season_id,
-                PlayerInhouseRating.player_steam_id.in_(ids),
-            )
-        )
-    ).scalars().all()
-    return {r.player_steam_id: r.rating for r in rows}
-
-
-async def _premier_ranks_by_id(
-    db: AsyncSession, ids: list[int]
-) -> dict[int, int]:
-    """Latest known Premier CS Rating per player across all Premier matches.
-
-    Mirrors ``leaderboard._premier_ranks_current``: one ``DISTINCT ON`` does
-    the per-player tail in a single round-trip.
-    """
-    if not ids:
-        return {}
-    stmt = (
-        select(MatchPlayer.steam_id, MatchPlayer.premier_rank_after)
-        .select_from(MatchPlayer)
-        .join(Match, Match.steam_match_id == MatchPlayer.match_id)
-        .where(MatchPlayer.steam_id.in_(ids))
-        .where(MatchPlayer.premier_rank_after.isnot(None))
-        .where(Match.match_type == "premier")
-        .order_by(MatchPlayer.steam_id, Match.played_at.desc())
-        .distinct(MatchPlayer.steam_id)
-    )
-    out: dict[int, int] = {}
-    for row in (await db.execute(stmt)).all():
-        out[int(row.steam_id)] = int(row.premier_rank_after)
-    return out
-
-
-async def _inhouse_stats_by_id(
-    db: AsyncSession, ids: list[int]
-) -> dict[int, tuple[int, float | None]]:
-    """Lifetime inhouse matches count + winrate per player.
-
-    Joins ``match_players`` → ``matches`` filtered to ``match_type='inhouse'``
-    so we get the canonical "did this player appear in this inhouse match"
-    signal (rather than rating-history, which only fires after rating apply).
-    Returns ``{steam_id: (count, winrate_pct_or_None)}``. Players with no
-    inhouse matches are absent from the dict (caller defaults to (0, None)).
-    """
-    if not ids:
-        return {}
-    stmt = (
-        select(
-            MatchPlayer.steam_id,
-            func.count(func.distinct(MatchPlayer.match_id)).label("matches"),
-            wins_sum_expr().label("wins"),
-            losses_sum_expr().label("losses"),
-        )
-        .select_from(MatchPlayer)
-        .join(Match, Match.steam_match_id == MatchPlayer.match_id)
-        .where(MatchPlayer.steam_id.in_(ids))
-        .where(Match.match_type == "inhouse")
-        .group_by(MatchPlayer.steam_id)
-    )
-    out: dict[int, tuple[int, float | None]] = {}
-    for row in (await db.execute(stmt)).all():
-        matches = int(row.matches)
-        wins = int(row.wins or 0)
-        losses = int(row.losses or 0)
-        decided = wins + losses
-        winrate = (wins * 100.0 / decided) if decided > 0 else None
-        out[int(row.steam_id)] = (matches, winrate)
-    return out
+# Pre-match player-stat lookups (ratings_by_id, premier_ranks_by_id,
+# inhouse_player_stats_by_id) live in app.services.inhouse_service so the
+# feed builder can use them too. Call sites below reference the public names.
 
 
 def _to_player_refs(
@@ -690,9 +613,11 @@ async def _build_lobby_detail(
     settings = get_settings()
     all_ids = list(lobby.team_a_player_ids) + list(lobby.team_b_player_ids)
     players = await _players_by_id(db, all_ids)
-    ratings = await _ratings_by_id(db, lobby.season_id, all_ids)
-    premier_ranks = await _premier_ranks_by_id(db, all_ids)
-    inhouse_stats = await _inhouse_stats_by_id(db, all_ids)
+    ratings = await inhouse_service.ratings_by_id(
+        db, season_id=lobby.season_id, steam_ids=all_ids
+    )
+    premier_ranks = await inhouse_service.premier_ranks_by_id(db, steam_ids=all_ids)
+    inhouse_stats = await inhouse_service.inhouse_player_stats_by_id(db, steam_ids=all_ids)
 
     is_selected = viewer_steam_id is not None and viewer_steam_id in all_ids
     can_see_connect = is_admin or is_selected

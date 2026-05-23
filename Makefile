@@ -21,7 +21,7 @@ PREMIER_MAPS := de_ancient de_anubis de_dust2 de_inferno de_mirage de_nuke de_ov
 # rolling restarts don't strand the Makefile against a deleted Pod.
 API_POD = $$($(KUBECTL) get pod $(KCTX_NS) -l app.kubernetes.io/name=api -o jsonpath='{.items[0].metadata.name}')
 
-.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-bots inhouse-image inhouse-prewarm logs maps migrate migration prereqs seed up
+.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-bots inhouse-image inhouse-prewarm inhouse-rcon logs maps migrate migration prereqs seed up
 
 help:  ## Show this help
 	@awk -F':.*## ' '/^[a-zA-Z_-]+:.*## / {printf "  \033[1;36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST) | sort
@@ -49,13 +49,32 @@ cluster-restart:  ## Stop+start the cluster (fixes broken in-cluster DNS after a
 db:  ## Open psql against the dev database
 	$(KUBECTL) exec -it $(KCTX_NS) deploy/postgres -- psql -U clownify -d clownify
 
-inhouse-bots:  ## Fill the running cs2-server with 9 bots (5T + 4CT) for solo warmup testing
+# Make has no positional args. Capture any words after `make inhouse-bots ...`
+# from MAKECMDGOALS as INHOUSE_BOTS_ARGS, and stub each extra word as a no-op
+# target so make doesn't bail with "No rule to make target `5'".
+ifeq (inhouse-bots,$(firstword $(MAKECMDGOALS)))
+INHOUSE_BOTS_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+ifneq ($(INHOUSE_BOTS_ARGS),)
+$(eval $(INHOUSE_BOTS_ARGS):;@:)
+endif
+endif
+
+inhouse-bots:  ## Fill the running cs2-server with bots for solo warmup testing (defaults 5T + 4CT; override e.g. `make inhouse-bots 3 3`)
 	@POD=$(API_POD); \
 	$(KUBECTL) cp scripts/inhouse_bots.py clownify/$$POD:/tmp/inhouse_bots.py; \
-	$(KUBECTL) exec $(KCTX_NS) $$POD -- env PYTHONPATH=/app python /tmp/inhouse_bots.py
+	$(KUBECTL) exec $(KCTX_NS) $$POD -- env PYTHONPATH=/app python /tmp/inhouse_bots.py $(INHOUSE_BOTS_ARGS)
 
 inhouse-image:  ## Pre-build the cs2-server image (joedwards32/cs2 + matchzy stack, ~5GB compressed)
 	$(TILT_KUBECONFIG) $(TILT) trigger cs2-server
+
+inhouse-rcon:  ## Send one RCON command to the live cs2-server: `make inhouse-rcon CMD="mp_maxrounds 2"`
+ifndef CMD
+	$(error usage: make inhouse-rcon CMD="<rcon command>")
+endif
+	@$(KUBECTL) exec $(KCTX_NS) deploy/api -- env PYTHONPATH=/app python -c \
+	'from app.inhouse.rcon import RconClient; from app.settings import get_settings as g; s = g(); \
+	out = RconClient(s.cs2_rcon_service_host, s.cs2_rcon_port, s.cs2_rcon_password).__enter__().exec("$(CMD)").strip(); \
+	print(out or "(no output)")'
 
 inhouse-prewarm:  ## Warm cs2-install-pvc: scale cs2-server 0->1, wait for Ready, scale back to 0
 	@echo "inhouse-prewarm: scaling cs2-server to 1 (first run installs ~30 GB CS2 via SteamCMD; can take 10+ minutes)"

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,7 +41,9 @@ from app.models.inhouse_lobby import (
 )
 from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
+from app.models.match_player import MatchPlayer
 from app.models.player_inhouse_rating import PlayerInhouseRating
+from app.services._sqlx import losses_sum_expr, wins_sum_expr
 from app.services.inhouse_season_service import get_active_season
 
 log = logging.getLogger(__name__)
@@ -74,6 +76,92 @@ class InhousePreview:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# Pre-match player-stat lookups
+# ---------------------------------------------------------------------------
+#
+# These were originally private to ``app/api/inhouse.py`` (the LobbyDetail
+# route), but the feed needs the same data for pending/live inhouse cards
+# (rosters with pre-match IHR / PR / matches / win%, since post-match stats
+# aren't available yet). Public here so both callers share one implementation.
+
+
+async def ratings_by_id(
+    db: AsyncSession, *, season_id: int, steam_ids: list[int]
+) -> dict[int, int]:
+    """Inhouse rating (IHR) per player for a given season. Missing → caller defaults."""
+    if not steam_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(PlayerInhouseRating).where(
+                PlayerInhouseRating.season_id == season_id,
+                PlayerInhouseRating.player_steam_id.in_(steam_ids),
+            )
+        )
+    ).scalars().all()
+    return {r.player_steam_id: r.rating for r in rows}
+
+
+async def premier_ranks_by_id(
+    db: AsyncSession, *, steam_ids: list[int]
+) -> dict[int, int]:
+    """Latest known Premier CS Rating per player across all Premier matches.
+
+    One ``DISTINCT ON`` does the per-player tail in a single round-trip.
+    """
+    if not steam_ids:
+        return {}
+    stmt = (
+        select(MatchPlayer.steam_id, MatchPlayer.premier_rank_after)
+        .select_from(MatchPlayer)
+        .join(Match, Match.steam_match_id == MatchPlayer.match_id)
+        .where(MatchPlayer.steam_id.in_(steam_ids))
+        .where(MatchPlayer.premier_rank_after.isnot(None))
+        .where(Match.match_type == "premier")
+        .order_by(MatchPlayer.steam_id, Match.played_at.desc())
+        .distinct(MatchPlayer.steam_id)
+    )
+    out: dict[int, int] = {}
+    for row in (await db.execute(stmt)).all():
+        out[int(row.steam_id)] = int(row.premier_rank_after)
+    return out
+
+
+async def inhouse_player_stats_by_id(
+    db: AsyncSession, *, steam_ids: list[int]
+) -> dict[int, tuple[int, float | None]]:
+    """Lifetime inhouse matches count + winrate per player.
+
+    Returns ``{steam_id: (matches_count, winrate_pct_or_None)}``. Players
+    with no inhouse history are absent (callers default to ``(0, None)``).
+    """
+    if not steam_ids:
+        return {}
+    stmt = (
+        select(
+            MatchPlayer.steam_id,
+            func.count(func.distinct(MatchPlayer.match_id)).label("matches"),
+            wins_sum_expr().label("wins"),
+            losses_sum_expr().label("losses"),
+        )
+        .select_from(MatchPlayer)
+        .join(Match, Match.steam_match_id == MatchPlayer.match_id)
+        .where(MatchPlayer.steam_id.in_(steam_ids))
+        .where(Match.match_type == "inhouse")
+        .group_by(MatchPlayer.steam_id)
+    )
+    out: dict[int, tuple[int, float | None]] = {}
+    for row in (await db.execute(stmt)).all():
+        matches = int(row.matches)
+        wins = int(row.wins or 0)
+        losses = int(row.losses or 0)
+        decided = wins + losses
+        winrate = (wins * 100.0 / decided) if decided > 0 else None
+        out[int(row.steam_id)] = (matches, winrate)
+    return out
 
 
 async def _load_ratings_for_active_season(

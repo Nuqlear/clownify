@@ -235,72 +235,99 @@ for the full design.
 
 ### Testing the inhouse pipeline solo
 
-The pipeline splits cleanly at matchzy. The half **before** matchzy
-(lobby create → cs2-server scale-up → matchzy config load → team
-locks → RCON) is testable solo. The half **after** matchzy (live
-match → `series_end` → demo upload → parser → rating → feed) needs
-either a second human connected, or you bypass matchzy entirely by
-synthesizing the webhooks.
-
-There is no admin force-start in matchzy 0.8.15. `.forceready` only
-readies the **caller's team**, and matchzy has no `.start` / `.go` /
-admin-force-start equivalent. A single human cannot trigger
-`series_start`.
+matchzy runs `bot_kick;bot_quota 0` exactly twice in a lobby's
+lifecycle — once when warmup starts (`Utility.cs:ExecWarmupCfg`) and
+once at the warmup→live transition (`Utility.cs:ExecLiveCFG`).
+Neither is per-round; matchzy's `HandlePostRoundStartEvent` doesn't
+touch bots at all. So if you re-add bots AFTER the live transition,
+they stay for the rest of the match, and a solo full-pipeline run is
+just "fill bots twice." Three paths below, pick whichever matches
+what you just changed.
 
 #### Prerequisites
 
-1. **Admin yourself** (unlocks `.pause`, `.tac`, `.stop` etc. once a
-   match is live — `.forceready` doesn't require admin, but the others
-   do). Add your SteamID64 to `.env`:
+1. **Admin yourself.** Add your SteamID64 to `.env`:
    ```
    MATCHZY_ADMIN_STEAMIDS=76561198xxxxxxxxx
    ```
    Multiple admins go in as CSV. The `cs2-server` entrypoint writes
    `addons/counterstrikesharp/configs/admins.json` from this on every
-   Pod boot, granting `@css/root`.
+   Pod boot, granting `@css/root` — auto-included in every matchzy
+   admin check (`Utility.cs:IsPlayerAdmin`), so it unlocks `.pause`,
+   `.tac`, `.forceend`, `.stop`, `.start` even though `.start` itself
+   isn't useful here (see above).
+
+   *Lazy alternative:* `make inhouse-rcon CMD="matchzy_everyone_is_admin 1"`
+   on the running cs2-server — every connected player becomes an
+   admin without touching admins.json. Resets on Pod restart.
+
 2. **Rebuild the cs2-server image** — `entrypoint.sh` lives in the
    image, not synced by Tilt:
    ```sh
    make inhouse-image
    ```
-3. **Seed at least 10 friend rows** so you can populate a lobby roster
-   (`make seed` from a `scripts/seed.local.toml` with 10 SteamIDs).
-   `inhouse_lobbies.created_by_steam_id` FKs `players.steam_id`, and
-   the bot-filter at parse time keys off the lobby roster.
+3. **Seed at least 10 friend rows** for the lobby roster (`make seed`
+   from a `scripts/seed.local.toml` with 10 SteamIDs).
 
-#### Path A — pre-matchzy verification (solo, ~5 min)
+#### Path A — full pipeline solo, bots refill twice
 
-Verifies: lobby insert → inhouse-worker launch dance → cs2-server
-scale 0→1 → matchzy config load over HTTP → team-lock by SteamID →
-connect string works → RCON path is open.
+Drives everything end-to-end: lobby insert → launch dance → matchzy
+config load → team locks → knife round → live match → series_end
+webhook → demo upload → parser → rating → feed.
 
 ```bash
 # 1. Sign in as admin, /admin/inhouse/seasons → Start season.
 # 2. /admin/inhouse/lobbies/new — your SteamID + 9 seed friends. Launch.
-# 3. Wait for inhouse-worker to log "launch complete lobby=<id>"
-#    (60–120s on warm PVC, 10+ min on cold).
-# 4. Copy the connect string from /inhouse/lobbies/<id>, connect from CS2.
-#    Confirm you can ONLY join one team (the one matching your roster
-#    side) — that's the SteamID lock working.
-# 5. Optional: populate the empty seats so the warmup looks alive:
+# 3. Wait for inhouse-worker to log "launch complete lobby=<id>".
+# 4. Connect from CS2 using the connect string. Confirm you can ONLY
+#    join the team your SteamID is on — that's the matchzy lock.
+
+# 5. First bot fill — populates seats so the knife round has bodies.
 make inhouse-bots
-# 6. Type .ready in chat. You'll see "1 player ready" but the match
-#    never starts — see the caveat above.
-# 7. From the admin UI, cancel the lobby. cs2-server scales back to 0.
+
+# 6. In CS2 chat as admin, force-start (skips the .ready quorum):
+.start
+
+# 7. matchzy plays the knife round (bots from step 5 participate),
+#    then runs ExecLiveCFG which does `bot_kick; bot_quota 0`. All
+#    bots are now gone. Wait until you're in the live first-round
+#    freezetime — the chat says "knife round won by..." then live.
+
+# 8. Second bot fill — bots stay for the rest of the match because
+#    matchzy doesn't re-kick after ExecLiveCFG.
+make inhouse-bots
+
+# 9. (Optional) shorten the match so it ends quickly:
+make inhouse-rcon CMD="mp_maxrounds 2"
+
+# 10. Play out the match. After the second-round win, matchzy POSTs
+#     series_end + uploads the demo. Within ~30s the lobby flips to
+#     "complete", parser-worker runs, cs2-server scales back to 0.
+# 11. Match appears in /feed and /inhouse/lobbies/<id>.
 ```
 
-This is what to run after touching `inhouse_service` / matchzy config
-builder / RCON client / server-lifecycle / k8s manifests.
+Caveats:
+- The knife round with one human vs bots is a degenerate situation;
+  if matchzy stalls there, just run the win condition manually
+  (`make inhouse-rcon CMD="mp_warmup_end"` may help, or kill bots and
+  retry).
+- `mp_maxrounds 2` produces a degenerate ELO score, so don't read
+  rating-math regressions from a 2-round game.
+- The bot-filter at the FK boundary still applies: `match_player_stats`
+  only contains rostered humans. Bots' kills/damages land in the
+  event tables (no FK), so the kills tab shows bot-on-human kills
+  with synthesized labels.
 
 #### Path B — post-matchzy verification (parser-only, no game)
 
 Verifies: webhook HMAC auth → `series_start` / `series_end` lobby
-state machine → demo upload to S3 → matches row insert → parser pickup
-→ bot-filter at FK boundary → rating service → feed integration.
+state machine → demo upload to S3 → matches row insert → parser
+pickup → bot-filter at FK boundary → rating service → feed integration.
 
 Synthesize the matchzy webhooks directly. The HMAC scheme is in
-`app/inhouse/webhook_auth.py`; the event format is in `app/api/
-inhouse.py`. Recipe (kubectl exec into the api Pod for env access):
+`app/inhouse/webhook_auth.py`; the event format is in
+`app/api/inhouse.py`. Recipe (kubectl exec into the api Pod for env
+access):
 
 ```bash
 HTTP_PROXY= HTTPS_PROXY= kubectl --context=k3d-clownify exec -n clownify -it deploy/api -- bash
@@ -312,24 +339,19 @@ HTTP_PROXY= HTTPS_PROXY= kubectl --context=k3d-clownify exec -n clownify -it dep
 # body, keyed by MATCHZY_WEBHOOK_SECRET) and X-Matchzy-Timestamp.
 ```
 
-Faster than booting CS2 and the only way to fully drive the post-
-matchzy half solo. Run this after parser / stats / rating / feed
-changes.
+Use this after parser / stats / rating / feed changes.
 
-#### Path C — full pipeline (requires a 2nd connected client)
+#### Path C — full pipeline with a real opposing human
 
-The only way to validate matchzy-side state transitions end-to-end
-today is to have one human on each team type `.ready`. Family-share
-won't work (concurrent CS2 sessions blocked). Options:
+The most realistic test: a second Steam account on a second machine
+(or LAN). Each team has a ready player, matchzy plays a real knife
+round, sides are picked normally, the live match plays out without
+any bot juggling. Path A is faster to iterate on, but Path C is what
+catches matchzy state-machine bugs that bot-fill timing can mask.
 
-- A throwaway second Steam account on a second machine.
-- A different account on the same machine running a CS2 lobby browser
-  while you're in the dedicated server — Steam allows one CS2 process
-  per account, not per machine.
-
-Once both teams have a ready player, matchzy plays the knife round
-and starts the live match; the rest (webhooks, scale-down, demo
-upload, parse, feed) runs automatically.
+A worthwhile shortening: `make inhouse-rcon CMD="mp_maxrounds 2"`
+after warmup so the match ends after the second-round win, keeping
+the end-to-end run under 5 minutes.
 
 ### Tilt UI shows cs2-server as "Runtime Pending" — that's normal
 

@@ -48,6 +48,7 @@ from app.schemas.feed import (
     InhouseMatchPlayer,
     PremierMatchPayload,
 )
+from app.services import inhouse_service
 
 
 DEFAULT_LIMIT = 25
@@ -283,7 +284,7 @@ async def _inhouse_feed_items(
     limit: int,
     season_id: int | None = None,
 ) -> list[FeedItem]:
-    """Inhouse lobbies appear in the feed once they leave ``pending``.
+    """Inhouse lobbies appear in the feed for every non-cancelled status.
 
     Cancelled lobbies are not surfaced — they're an admin/error path and
     add noise to the timeline. Cancellations remain visible on the lobby
@@ -292,8 +293,9 @@ async def _inhouse_feed_items(
     Occurred-at semantics:
 
     * ``complete``  → ``ended_at`` (or linked ``matches.played_at`` if set)
-    * ``live``      → ``created_at`` (so live lobbies surface immediately)
-    * ``pending``   → not surfaced (no signal yet; admin sees it via /api/inhouse/lobbies)
+    * ``live``      → ``created_at`` (surfaces immediately on series_start)
+    * ``pending``   → ``created_at`` (surfaces immediately on lobby create
+                       so friends see the upcoming game while warmup runs)
     * ``cancelled`` → not surfaced
     """
     # Strategy: load the candidate lobbies, then bulk-load player roster
@@ -304,6 +306,7 @@ async def _inhouse_feed_items(
         .where(
             InhouseLobby.status.in_(
                 [
+                    InhouseLobbyStatus.PENDING.value,
                     InhouseLobbyStatus.LIVE.value,
                     InhouseLobbyStatus.COMPLETE.value,
                 ]
@@ -386,6 +389,25 @@ async def _inhouse_feed_items(
             if ts is not None:
                 team_scores_by_pair[(int(mid), int(sid))] = int(ts)
 
+    # Pre-match roster preview (IHR / PR / matches / winrate). Always loaded
+    # so pending + live cards have rich rosters before the demo lands; the
+    # complete card uses the same fields as a fallback when post-match stats
+    # haven't been parsed yet. IHR is per-season so we load one map per
+    # season-id present in the page, then thread the right one in per lobby.
+    all_player_id_list = list(all_player_ids)
+    season_ids = {lobby.season_id for lobby, _ in rows}
+    ratings_by_season: dict[int, dict[int, int]] = {}
+    for sid_ in season_ids:
+        ratings_by_season[sid_] = await inhouse_service.ratings_by_id(
+            db, season_id=sid_, steam_ids=all_player_id_list
+        )
+    premier_ranks = await inhouse_service.premier_ranks_by_id(
+        db, steam_ids=all_player_id_list
+    )
+    inhouse_stats = await inhouse_service.inhouse_player_stats_by_id(
+        db, steam_ids=all_player_id_list
+    )
+
     items: list[FeedItem] = []
     for lobby, played_at in rows:
         occurred_at = _inhouse_occurred_at(lobby, played_at)
@@ -406,6 +428,7 @@ async def _inhouse_feed_items(
                     continue
 
         match_id_int = lobby.match_id
+        season_ratings = ratings_by_season.get(lobby.season_id, {})
 
         def _to_player(sid: int) -> InhouseMatchPlayer:
             p = players_by_id.get(sid)
@@ -415,11 +438,16 @@ async def _inhouse_feed_items(
             top = (
                 top_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
             )
+            mcount, wrate = inhouse_stats.get(sid, (0, None))
             return InhouseMatchPlayer(
                 steam_id=str(sid),
                 display_name=p.display_name if p else None,
                 alias=p.alias if p else None,
                 avatar_url=p.avatar_url if p else None,
+                rating=season_ratings.get(sid),
+                premier_rating=premier_ranks.get(sid),
+                inhouse_matches_count=mcount,
+                inhouse_winrate=wrate,
                 kills=stats.kills if stats else None,
                 deaths=stats.deaths if stats else None,
                 adr=stats.adr if stats else None,

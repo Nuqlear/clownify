@@ -35,6 +35,12 @@ SERVERDATA_RESPONSE_VALUE = 0
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 
+# Post-sentinel drain window — how long to wait for late async log packets
+# the server may still be emitting before we return from exec(). Short
+# enough that callers don't notice, long enough that bot_add's
+# ClientPutInServer events (~50–150 ms tail) get swallowed.
+DRAIN_TIMEOUT = 0.3
+
 
 class RconError(Exception):
     """RCON-level error (auth failure, protocol-malformed response, etc)."""
@@ -96,38 +102,58 @@ class RconClient:
     def exec(self, command: str) -> str:
         """Send a command and return the concatenated response body.
 
-        Uses the canonical Valve "double packet" termination trick: after
-        the EXECCOMMAND, send a SERVERDATA_RESPONSE_VALUE packet with an
-        empty body. Source replies with TWO packets for it — an empty
-        echo, then a "mismatched packet ID" marker carrying body bytes
-        ``\\x00\\x01\\x00\\x00``. Reading until the *second* echo
-        guarantees the socket is drained before the next ``exec()`` —
-        an earlier version sent the sentinel as EXECCOMMAND and only
-        read the first echo, leaving the second on the wire to leak
-        into the following call (manifested as "unexpected packet id N
-        (expected N+2)" after the first sequence of fast back-to-back
-        execs).
+        Termination: after the EXECCOMMAND we send a second empty
+        EXECCOMMAND as a sentinel; the server echoes it back with the
+        same id, signaling "all response packets for the prior command
+        have been emitted". Empirically against CS2 (matchzy 0.8.15)
+        the server sends exactly ONE echo per sentinel — confirmed
+        with a fresh-connection probe against the live cs2-server.
 
-        See https://developer.valvesoftware.com/wiki/Source_RCON_Protocol
-        section "Multiple-packet Responses".
+        After breaking on the sentinel we drain the socket with a
+        ``DRAIN_TIMEOUT`` window. This is defensive: late async log
+        packets from the previous command (e.g. ``ClientPutInServer``
+        events that fire a tick or two after ``bot_add`` returns) can
+        otherwise leak into the next ``exec()`` and trip the id check
+        ("unexpected packet id N (expected N+2)").
         """
         if self._sock is None:
             raise RconError("not connected")
         cmd_id = self._send_packet(SERVERDATA_EXECCOMMAND, command)
-        sentinel_id = self._send_packet(SERVERDATA_RESPONSE_VALUE, "")
+        sentinel_id = self._send_packet(SERVERDATA_EXECCOMMAND, "")
         out: list[str] = []
-        sentinels_seen = 0
-        while sentinels_seen < 2:
+        while True:
             pkt_id, pkt_type, pkt_body = self._recv_packet()
             if pkt_id == sentinel_id:
-                sentinels_seen += 1
-                continue
+                break
             if pkt_id != cmd_id:
                 raise RconError(f"unexpected packet id {pkt_id} (expected {cmd_id})")
             if pkt_type != SERVERDATA_RESPONSE_VALUE:
                 raise RconError(f"unexpected packet type {pkt_type}")
             out.append(pkt_body)
+        self._drain(DRAIN_TIMEOUT)
         return "".join(out)
+
+    def _drain(self, timeout: float) -> None:
+        """Read-and-discard any packets that arrive within ``timeout`` seconds.
+
+        Called after the sentinel echo to swallow late async log packets
+        (e.g. bot-spawn ClientPutInServer logs that arrive after the cmd
+        response) so they don't leak into the next ``exec()``. We don't
+        validate ids here — the goal is just to empty the socket buffer
+        of anything the server may still be emitting.
+        """
+        if self._sock is None:
+            return
+        original = self._sock.gettimeout()
+        self._sock.settimeout(timeout)
+        try:
+            while True:
+                try:
+                    self._recv_packet()
+                except (TimeoutError, socket.timeout):
+                    return
+        finally:
+            self._sock.settimeout(original)
 
     def _send_packet(self, ptype: int, body: str) -> int:
         if self._sock is None:

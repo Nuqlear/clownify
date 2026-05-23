@@ -7,30 +7,40 @@ this file into the api Pod and runs it there (the api Pod has the
 What this does
 --------------
 1. Sets cvars so the engine permits unbalanced teams and bot fill.
-2. Adds 5 T-side + 4 CT-side bots — you (the human) are the 10th slot.
+2. Adds ``--t`` T-side + ``--ct`` CT-side bots (defaults 5 / 4 — you are
+   the 10th slot on CT, making a 5v5 with Team A=T, Team B=CT).
 
 Caveats
 -------
-* matchzy in MATCH mode may auto-kick bots once the loadmatch_url config
-  is in flight. This script is for warmup/connectivity testing. To drive
-  the full pipeline (series_start → series_end → demo upload), you also
-  need either a second human OR matchzy admin ``.forceready`` /
-  ``.start``, because matchzy requires ≥1 ready *human* per team and
-  bots don't type chat commands.
 * Run this AFTER cs2-server is Ready (lobby launched, RCON answering).
+* Bots fill seats but don't type ``.ready``. Pair with the admin
+  ``.start`` chat command (granted by ``MATCHZY_ADMIN_STEAMIDS`` →
+  ``@css/root``) to force-start regardless of the team-ready quorum.
+* matchzy runs ``bot_kick;bot_quota 0`` twice in a lobby's lifetime:
+  at warmup start (before you connect, harmless) and at the
+  warmup→live transition (right after the knife round). Re-running
+  ``make inhouse-bots`` AFTER the live transition is safe — matchzy
+  doesn't kick bots per-round. See README.md → "Path A" for the full
+  solo-pipeline recipe.
 """
 
 from __future__ import annotations
+
+import argparse
 
 from app.inhouse.rcon import RconClient
 from app.settings import get_settings
 
 
-T_BOTS = 5
-CT_BOTS = 4
-
-
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("t", type=int, nargs="?", default=5, help="T-side bot count (default: 5)")
+    parser.add_argument("ct", type=int, nargs="?", default=4, help="CT-side bot count (default: 4)")
+    args = parser.parse_args()
+
+    if args.t < 0 or args.ct < 0:
+        raise SystemExit("bot counts must be non-negative")
+
     s = get_settings()
     if not s.cs2_rcon_password:
         raise SystemExit("CS2_RCON_PASSWORD is empty — set it in .env first")
@@ -40,9 +50,9 @@ def main() -> None:
         "bot_join_after_player 0",
         "mp_autoteambalance 0",
         "mp_limitteams 0",
-        f"bot_quota {T_BOTS + CT_BOTS}",
+        f"bot_quota {args.t + args.ct}",
     ]
-    adds = ["bot_add t"] * T_BOTS + ["bot_add ct"] * CT_BOTS
+    adds = ["bot_add t"] * args.t + ["bot_add ct"] * args.ct
     # Semicolon-batch everything into a single RCON exec. Source's console
     # parses `cmd1;cmd2` as two console invocations, and one round-trip is
     # both faster than 14 and dodges any per-exec packet-ordering subtleties
@@ -58,7 +68,7 @@ def main() -> None:
             print(out)
 
     print(
-        f"\ndone — added {T_BOTS} T-side + {CT_BOTS} CT-side bots. "
+        f"\ndone — added {args.t} T-side + {args.ct} CT-side bots. "
         f"Connect with `connect <CS2_PUBLIC_HOST>:27015;password \"<lobby.server_password>\"`."
     )
 
