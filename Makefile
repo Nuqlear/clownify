@@ -21,7 +21,7 @@ PREMIER_MAPS := de_ancient de_anubis de_dust2 de_inferno de_mirage de_nuke de_ov
 # rolling restarts don't strand the Makefile against a deleted Pod.
 API_POD = $$($(KUBECTL) get pod $(KCTX_NS) -l app.kubernetes.io/name=api -o jsonpath='{.items[0].metadata.name}')
 
-.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-image inhouse-prewarm logs maps migrate migration prereqs seed up
+.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-bots inhouse-image inhouse-prewarm logs maps migrate migration prereqs seed up
 
 help:  ## Show this help
 	@awk -F':.*## ' '/^[a-zA-Z_-]+:.*## / {printf "  \033[1;36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST) | sort
@@ -48,6 +48,11 @@ cluster-restart:  ## Stop+start the cluster (fixes broken in-cluster DNS after a
 
 db:  ## Open psql against the dev database
 	$(KUBECTL) exec -it $(KCTX_NS) deploy/postgres -- psql -U clownify -d clownify
+
+inhouse-bots:  ## Fill the running cs2-server with 9 bots (5T + 4CT) for solo warmup testing
+	@POD=$(API_POD); \
+	$(KUBECTL) cp scripts/inhouse_bots.py clownify/$$POD:/tmp/inhouse_bots.py; \
+	$(KUBECTL) exec $(KCTX_NS) $$POD -- env PYTHONPATH=/app python /tmp/inhouse_bots.py
 
 inhouse-image:  ## Pre-build the cs2-server image (joedwards32/cs2 + matchzy stack, ~5GB compressed)
 	$(TILT_KUBECONFIG) $(TILT) trigger cs2-server

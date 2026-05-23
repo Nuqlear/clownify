@@ -94,21 +94,35 @@ class RconClient:
                 self._sock = None
 
     def exec(self, command: str) -> str:
-        """Send a command and return the concatenated response body."""
+        """Send a command and return the concatenated response body.
+
+        Uses the canonical Valve "double packet" termination trick: after
+        the EXECCOMMAND, send a SERVERDATA_RESPONSE_VALUE packet with an
+        empty body. Source replies with TWO packets for it — an empty
+        echo, then a "mismatched packet ID" marker carrying body bytes
+        ``\\x00\\x01\\x00\\x00``. Reading until the *second* echo
+        guarantees the socket is drained before the next ``exec()`` —
+        an earlier version sent the sentinel as EXECCOMMAND and only
+        read the first echo, leaving the second on the wire to leak
+        into the following call (manifested as "unexpected packet id N
+        (expected N+2)" after the first sequence of fast back-to-back
+        execs).
+
+        See https://developer.valvesoftware.com/wiki/Source_RCON_Protocol
+        section "Multiple-packet Responses".
+        """
         if self._sock is None:
             raise RconError("not connected")
         cmd_id = self._send_packet(SERVERDATA_EXECCOMMAND, command)
-        # Some commands return multi-packet responses; we use the classic
-        # "send an empty trailing exec and read until we see its echo"
-        # technique to bound the read loop without a per-command timeout.
-        sentinel_id = self._send_packet(SERVERDATA_EXECCOMMAND, "")
+        sentinel_id = self._send_packet(SERVERDATA_RESPONSE_VALUE, "")
         out: list[str] = []
-        while True:
+        sentinels_seen = 0
+        while sentinels_seen < 2:
             pkt_id, pkt_type, pkt_body = self._recv_packet()
             if pkt_id == sentinel_id:
-                break
+                sentinels_seen += 1
+                continue
             if pkt_id != cmd_id:
-                # Out-of-order or unsolicited packet — surface for debugging.
                 raise RconError(f"unexpected packet id {pkt_id} (expected {cmd_id})")
             if pkt_type != SERVERDATA_RESPONSE_VALUE:
                 raise RconError(f"unexpected packet type {pkt_type}")

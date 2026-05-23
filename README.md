@@ -233,6 +233,104 @@ for the full design.
    parser-worker just like a Premier demo and becomes a `match_type =
    "inhouse"` row in the `matches` table.
 
+### Testing the inhouse pipeline solo
+
+The pipeline splits cleanly at matchzy. The half **before** matchzy
+(lobby create → cs2-server scale-up → matchzy config load → team
+locks → RCON) is testable solo. The half **after** matchzy (live
+match → `series_end` → demo upload → parser → rating → feed) needs
+either a second human connected, or you bypass matchzy entirely by
+synthesizing the webhooks.
+
+There is no admin force-start in matchzy 0.8.15. `.forceready` only
+readies the **caller's team**, and matchzy has no `.start` / `.go` /
+admin-force-start equivalent. A single human cannot trigger
+`series_start`.
+
+#### Prerequisites
+
+1. **Admin yourself** (unlocks `.pause`, `.tac`, `.stop` etc. once a
+   match is live — `.forceready` doesn't require admin, but the others
+   do). Add your SteamID64 to `.env`:
+   ```
+   MATCHZY_ADMIN_STEAMIDS=76561198xxxxxxxxx
+   ```
+   Multiple admins go in as CSV. The `cs2-server` entrypoint writes
+   `addons/counterstrikesharp/configs/admins.json` from this on every
+   Pod boot, granting `@css/root`.
+2. **Rebuild the cs2-server image** — `entrypoint.sh` lives in the
+   image, not synced by Tilt:
+   ```sh
+   make inhouse-image
+   ```
+3. **Seed at least 10 friend rows** so you can populate a lobby roster
+   (`make seed` from a `scripts/seed.local.toml` with 10 SteamIDs).
+   `inhouse_lobbies.created_by_steam_id` FKs `players.steam_id`, and
+   the bot-filter at parse time keys off the lobby roster.
+
+#### Path A — pre-matchzy verification (solo, ~5 min)
+
+Verifies: lobby insert → inhouse-worker launch dance → cs2-server
+scale 0→1 → matchzy config load over HTTP → team-lock by SteamID →
+connect string works → RCON path is open.
+
+```bash
+# 1. Sign in as admin, /admin/inhouse/seasons → Start season.
+# 2. /admin/inhouse/lobbies/new — your SteamID + 9 seed friends. Launch.
+# 3. Wait for inhouse-worker to log "launch complete lobby=<id>"
+#    (60–120s on warm PVC, 10+ min on cold).
+# 4. Copy the connect string from /inhouse/lobbies/<id>, connect from CS2.
+#    Confirm you can ONLY join one team (the one matching your roster
+#    side) — that's the SteamID lock working.
+# 5. Optional: populate the empty seats so the warmup looks alive:
+make inhouse-bots
+# 6. Type .ready in chat. You'll see "1 player ready" but the match
+#    never starts — see the caveat above.
+# 7. From the admin UI, cancel the lobby. cs2-server scales back to 0.
+```
+
+This is what to run after touching `inhouse_service` / matchzy config
+builder / RCON client / server-lifecycle / k8s manifests.
+
+#### Path B — post-matchzy verification (parser-only, no game)
+
+Verifies: webhook HMAC auth → `series_start` / `series_end` lobby
+state machine → demo upload to S3 → matches row insert → parser pickup
+→ bot-filter at FK boundary → rating service → feed integration.
+
+Synthesize the matchzy webhooks directly. The HMAC scheme is in
+`app/inhouse/webhook_auth.py`; the event format is in `app/api/
+inhouse.py`. Recipe (kubectl exec into the api Pod for env access):
+
+```bash
+HTTP_PROXY= HTTPS_PROXY= kubectl --context=k3d-clownify exec -n clownify -it deploy/api -- bash
+# inside the Pod:
+#  1. POST /api/inhouse/webhooks/match-event   body={"event":"series_start","matchid":"<row.matchzy_matchid>"}
+#  2. POST /api/inhouse/webhooks/match-event   body={"event":"series_end",  "matchid":"..."}
+#  3. POST /api/inhouse/webhooks/demo          multipart body with a real .dem.bz2 (grab one from seaweedfs)
+# Each POST needs X-Matchzy-Signature (HMAC-SHA256 over timestamp + "." +
+# body, keyed by MATCHZY_WEBHOOK_SECRET) and X-Matchzy-Timestamp.
+```
+
+Faster than booting CS2 and the only way to fully drive the post-
+matchzy half solo. Run this after parser / stats / rating / feed
+changes.
+
+#### Path C — full pipeline (requires a 2nd connected client)
+
+The only way to validate matchzy-side state transitions end-to-end
+today is to have one human on each team type `.ready`. Family-share
+won't work (concurrent CS2 sessions blocked). Options:
+
+- A throwaway second Steam account on a second machine.
+- A different account on the same machine running a CS2 lobby browser
+  while you're in the dedicated server — Steam allows one CS2 process
+  per account, not per machine.
+
+Once both teams have a ready player, matchzy plays the knife round
+and starts the live match; the rest (webhooks, scale-down, demo
+upload, parse, feed) runs automatically.
+
 ### Tilt UI shows cs2-server as "Runtime Pending" — that's normal
 
 `cs2-server` idles at `replicas: 0`, so there is no Pod for Tilt to

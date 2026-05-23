@@ -7,19 +7,21 @@
 // in the response unless viewer is admin OR selected). We just render
 // what the API gave us.
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   useCancelInhouseLobby,
   useCurrentUser,
   useInhouseLobby,
 } from "../../api/queries.js";
-import { Card, CardLabel } from "../../components/ui/Card.jsx";
+import { Card } from "../../components/ui/Card.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
-import { Avatar } from "../../components/ui/Avatar.jsx";
+import { CsRatingBadge, InhouseRatingBadge } from "../../components/ui/CsRatingBadge.jsx";
+import { PlayerName } from "../../components/PlayerName.jsx";
 import { ErrorBox, Loading } from "../../components/Loading.jsx";
-import { displayName, fmtRelativeTime } from "../../lib/format.js";
+import { fmtRelativeTime } from "../../lib/format.js";
+import { SortHeader, useSort } from "../MatchDetail/_sort.jsx";
 
 const STATUS_TONE = {
   pending: "neutral",
@@ -64,6 +66,12 @@ export function LobbyDetail() {
   const data = lobby.data;
   const isAdmin = me.data?.is_admin === true;
   const cancelled = data.status === "cancelled";
+  const viewerSteamId = me.data?.steam_id ?? null;
+  const isSelected =
+    viewerSteamId != null &&
+    (data.team_a.some((p) => p.steam_id === viewerSteamId) ||
+      data.team_b.some((p) => p.steam_id === viewerSteamId));
+  const canSeeConnect = isAdmin || isSelected;
   // Hide launch-progress chatter once the lobby is cancelled — the
   // launch state freezes at whatever it was at cancellation time and
   // displaying "queued" or "in_progress" then is misleading.
@@ -79,6 +87,7 @@ export function LobbyDetail() {
         lobby={data}
         isAdmin={isAdmin}
         cancelled={cancelled}
+        canSeeConnect={canSeeConnect}
         showLaunchProgress={showLaunchProgress}
         confirmCancel={confirmCancel}
         setConfirmCancel={setConfirmCancel}
@@ -91,27 +100,8 @@ export function LobbyDetail() {
       />
       {cancelMut.error && <ErrorBox error={cancelMut.error} />}
 
-      <Card>
-        <CardLabel>teams</CardLabel>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 0 }}>
-          <TeamColumn label="Team A" players={data.team_a} />
-          <div
-            aria-hidden
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "var(--fg-3)",
-              fontFamily: "var(--font-mono)",
-              fontSize: 11,
-              padding: "0 8px",
-            }}
-          >
-            vs
-          </div>
-          <TeamColumn label="Team B" players={data.team_b} align="right" />
-        </div>
-      </Card>
+      <TeamCard label="Team A" players={data.team_a} sortParamKey="ta_sort" />
+      <TeamCard label="Team B" players={data.team_b} sortParamKey="tb_sort" />
 
       {data.match_id && (
         <div>
@@ -135,6 +125,7 @@ function HeroHeader({
   lobby,
   isAdmin,
   cancelled,
+  canSeeConnect,
   showLaunchProgress,
   confirmCancel,
   setConfirmCancel,
@@ -142,6 +133,9 @@ function HeroHeader({
   cancelPending,
 }) {
   const canCancel = isAdmin && lobby.status !== "complete" && !cancelled;
+  const launching =
+    !cancelled &&
+    (lobby.launch_status === "queued" || lobby.launch_status === "in_progress");
   return (
     <Card>
       <div
@@ -272,10 +266,54 @@ function HeroHeader({
         </div>
       )}
 
-      {lobby.connect && !cancelled && (
+      {lobby.connect && !cancelled ? (
         <ConnectStrip connect={lobby.connect} />
-      )}
+      ) : launching && canSeeConnect ? (
+        <ConnectPlaceholder />
+      ) : null}
     </Card>
+  );
+}
+
+function ConnectPlaceholder() {
+  return (
+    <div
+      style={{
+        marginTop: 14,
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        padding: "8px 10px",
+        background: "var(--surface-1)",
+        border: "1px dashed var(--border)",
+        borderRadius: "var(--radius-sm)",
+      }}
+    >
+      <span
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 10,
+          color: "var(--fg-3)",
+          textTransform: "uppercase",
+          letterSpacing: "0.08em",
+          flexShrink: 0,
+        }}
+      >
+        connect
+      </span>
+      <span
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontFamily: "var(--font-mono)",
+          fontSize: 12,
+          color: "var(--fg-3)",
+          fontStyle: "italic",
+        }}
+      >
+        server starting — connect string appears here once ready
+      </span>
+    </div>
   );
 }
 
@@ -337,42 +375,122 @@ function ConnectStrip({ connect }) {
   );
 }
 
-function TeamColumn({ label, players, align }) {
+// One source of truth: header label + tooltip + sort key + cell renderer.
+// Labels mirror Scoreboard.jsx + Players.jsx (PR / IHR / matches / win%).
+const TEAMS_COLUMNS = [
+  { key: "player", label: "player", align: "left",
+    title: "click to sort by display name",
+    valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
+    fmt: (p) => <PlayerName player={p} /> },
+
+  { key: "pr", label: "PR", align: "left",
+    title: "current Premier Rating — latest known value (all-time)",
+    valueOf: (p) => p.premier_rating ?? -1,
+    fmt: (p) => <CsRatingBadge rating={p.premier_rating} /> },
+
+  { key: "ihr", label: "IHR", align: "left",
+    title: "current inhouse rating for this lobby's season",
+    valueOf: (p) => p.rating ?? -1,
+    fmt: (p) => <InhouseRatingBadge rating={p.rating} /> },
+
+  { key: "matches", label: "matches",
+    title: "lifetime inhouse matches played",
+    valueOf: (p) => p.inhouse_matches_count ?? 0,
+    fmt: (p) => p.inhouse_matches_count ?? 0 },
+
+  { key: "win_percent", label: "win%",
+    title: "lifetime inhouse win rate (ties excluded)",
+    valueOf: (p) => p.inhouse_winrate ?? -1,
+    fmt: (p) => (p.inhouse_winrate == null ? "—" : `${Math.round(p.inhouse_winrate)}%`) },
+];
+
+function TeamCard({ label, players, sortParamKey }) {
+  const sort = useSort({ key: "ihr", direction: "desc", paramKey: sortParamKey });
+  const sortedPlayers = useMemo(
+    () => sort.apply(players, TEAMS_COLUMNS),
+    [players, sort.key, sort.direction],
+  );
   return (
-    <div style={{ padding: "0 8px", textAlign: align === "right" ? "right" : "left" }}>
+    <Card padded={false}>
       <div
         style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 11,
-          color: "var(--fg-3)",
-          marginBottom: 8,
+          display: "flex",
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          padding: "12px 18px",
+          borderBottom: "1px solid var(--border)",
+          gap: 12,
         }}
       >
-        {label}
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            fontWeight: 600,
+            color: "var(--fg-1)",
+            textTransform: "uppercase",
+            letterSpacing: "0.1em",
+          }}
+        >
+          {label}
+        </span>
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {players.map((p) => (
-          <Link
-            key={p.steam_id}
-            to={`/players/${p.steam_id}`}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "4px 0",
-              textDecoration: "none",
-              color: "inherit",
-              justifyContent: align === "right" ? "flex-end" : "flex-start",
-            }}
-          >
-            <Avatar player={p} size={22} />
-            <span style={{ fontSize: 13, color: "var(--fg-1)" }}>{displayName(p)}</span>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
-              {p.rating != null ? `★ ${p.rating}` : "★ —"}
-            </span>
-          </Link>
-        ))}
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 560 }}>
+          <thead>
+            <tr>
+              {TEAMS_COLUMNS.map((c) => (
+                <SortHeader
+                  key={c.key}
+                  column={c}
+                  sort={sort}
+                  align={c.align ?? "right"}
+                />
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sortedPlayers.map((p, i) => {
+              const last = i === sortedPlayers.length - 1;
+              const bb = last ? "none" : "1px solid var(--border)";
+              return (
+                <tr key={p.steam_id}>
+                  {TEAMS_COLUMNS.map((c) => (
+                    <td
+                      key={c.key}
+                      style={c.align === "left" ? cell(bb) : cellMono(bb)}
+                    >
+                      {c.fmt(p)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-    </div>
+    </Card>
   );
+}
+
+function cell(bb) {
+  return {
+    padding: "8px 12px",
+    fontSize: 13,
+    color: "var(--fg-1)",
+    borderBottom: bb,
+  };
+}
+
+function cellMono(bb, color = "var(--fg-1)") {
+  return {
+    padding: "8px 10px",
+    fontFamily: "var(--font-mono)",
+    fontVariantNumeric: "tabular-nums",
+    fontSize: 12,
+    color,
+    borderBottom: bb,
+    textAlign: "right",
+    whiteSpace: "nowrap",
+  };
 }

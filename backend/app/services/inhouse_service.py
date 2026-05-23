@@ -151,15 +151,16 @@ async def create_lobby(
     ratings = await _load_ratings_for_active_season(db, season, player_ids)
     team_a, team_b = balance_teams(player_ids, ratings, default_rating=default_rating)
 
-    # matchzy parses the config's matchid into a C# `long` (MatchConfig.cs
-    # `public long MatchId`); a non-numeric value triggers
-    # "matchid should be an integer!" and matchzy rejects the whole config —
-    # the server stays on its boot map and players aren't team-locked. So
-    # the value must be a numeric string. 53 bits keeps it round-trippable
-    # through any JSON parser (incl. JS Number), the column has UNIQUE on
-    # matchzy_matchid so a collision (~1e-13 at 1k matches) would surface
-    # as a retryable IntegrityError rather than silent corruption.
-    matchid = secrets.randbits(53)
+    # matchzy 0.8.15 validates the matchid field with `int.TryParse` (Int32),
+    # even though MatchConfig.cs stores it as `long` — a value above
+    # 2^31-1 (~2.1B) triggers "matchid should be an integer!" and matchzy
+    # rejects the whole config, leaving the server on its boot map with no
+    # team locks. So the value must be numeric AND fit in Int32. 30 bits
+    # (max ~1.07B) leaves headroom under the cap; collision chance at 1k
+    # matches is ~5e-4, and the UNIQUE constraint on matchzy_matchid would
+    # surface a hit as a retryable IntegrityError rather than silent
+    # corruption. Revisit if a future matchzy release widens the parser.
+    matchid = secrets.randbits(30)
     row = InhouseLobby(
         season_id=season.id,
         status=InhouseLobbyStatus.PENDING.value,

@@ -90,6 +90,38 @@ if ! grep -q "addons/counterstrikesharp/api" "${META_PLUGINS}"; then
     echo "addons/counterstrikesharp/api" >> "${META_PLUGINS}"
 fi
 
+# --- Step 2b: matchzy admin list ----------------------------------------
+# matchzy 0.8.15 gates `.forceready` / `.start` / `.pause` / `.tac` etc.
+# through CounterStrikeSharp's global admin system; the flag is
+# `@css/root` (granting every CSS perm including all matchzy ones).
+# We generate admins.json from MATCHZY_ADMIN_STEAMIDS (comma-separated
+# SteamID64s) so the value comes from .env rather than being baked into
+# the image. Idempotent overwrite on every boot — last write wins.
+if [[ -n "${MATCHZY_ADMIN_STEAMIDS:-}" ]]; then
+    ADMINS_DIR="${CSGO_DIR}/addons/counterstrikesharp/configs"
+    ADMINS_JSON="${ADMINS_DIR}/admins.json"
+    mkdir -p "${ADMINS_DIR}"
+    {
+        echo "{"
+        first=1
+        IFS=',' read -ra IDS <<< "${MATCHZY_ADMIN_STEAMIDS}"
+        for sid in "${IDS[@]}"; do
+            # Trim surrounding whitespace.
+            sid="${sid#"${sid%%[![:space:]]*}"}"
+            sid="${sid%"${sid##*[![:space:]]}"}"
+            [[ -z "${sid}" ]] && continue
+            if [[ ${first} -eq 0 ]]; then echo ","; fi
+            printf '    "%s": {"identity": "%s", "immunity": 100, "flags": ["@css/root"]}' "${sid}" "${sid}"
+            first=0
+        done
+        echo
+        echo "}"
+    } > "${ADMINS_JSON}"
+    echo "cs2-server: wrote $(( ${#IDS[@]} )) matchzy admin(s) to ${ADMINS_JSON}"
+else
+    echo "cs2-server: MATCHZY_ADMIN_STEAMIDS unset; no admins configured (matchzy admin chat commands disabled)"
+fi
+
 # --- Step 3: gameinfo.gi patch -------------------------------------------
 # CS2/Source 2 dropped the VSP autoload path, so MetaMod won't load
 # unless gameinfo.gi has a `Game csgo/addons/metamod` line above the

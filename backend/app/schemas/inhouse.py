@@ -70,7 +70,10 @@ class LobbyPlayerRef(BaseModel):
     display_name: str | None
     alias: str | None
     avatar_url: str | None
-    rating: int | None  # current season rating, defaulted to base if no row
+    rating: int | None  # current season inhouse rating, defaulted to base if no row
+    premier_rating: int | None  # latest Premier rank_after across all Premier matches
+    inhouse_matches_count: int  # lifetime count of inhouse matches the player has played
+    inhouse_winrate: float | None  # lifetime inhouse winrate (0..100), null if no decided matches
 
 
 class LobbyDetail(BaseModel):
