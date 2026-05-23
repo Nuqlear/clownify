@@ -116,7 +116,13 @@ def compute_trades(
     return events
 
 
-__all__ = ["TICKRATE_DEFAULT", "TRADE_WINDOW_SECONDS", "TradeEvent", "TradesComputer", "compute_trades"]
+__all__ = [
+    "TICKRATE_DEFAULT",
+    "TRADE_WINDOW_SECONDS",
+    "TradeEvent",
+    "TradesComputer",
+    "compute_trades",
+]
 
 
 class TradesComputer(StatComputer):
@@ -129,6 +135,4 @@ class TradesComputer(StatComputer):
     name = "trades"
 
     def compute(self, ctx: ComputeContext) -> None:
-        ctx.trades = compute_trades(
-            ctx.parsed, ctx.stats.as_dict(), tickrate=ctx.tickrate
-        )
+        ctx.trades = compute_trades(ctx.parsed, ctx.stats.as_dict(), tickrate=ctx.tickrate)

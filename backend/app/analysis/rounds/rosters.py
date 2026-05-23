@@ -66,9 +66,7 @@ def starting_sides(parsed: ParsedDemo) -> dict[int, str]:
         return {}
 
     side_col = pick_col(ticks, "side", "team_name")
-    steam_col = pick_col(
-        ticks, AwpyColumn.STEAMID.value, AwpyColumn.PLAYER_STEAMID.value
-    )
+    steam_col = pick_col(ticks, AwpyColumn.STEAMID.value, AwpyColumn.PLAYER_STEAMID.value)
     round_col = pick_col(ticks, AwpyColumn.ROUND_NUM.value, "round")
     tick_col = pick_col(ticks, AwpyColumn.TICK.value)
     if side_col is None or steam_col is None or round_col is None or tick_col is None:

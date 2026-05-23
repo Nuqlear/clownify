@@ -35,9 +35,7 @@ def finalise_player_blind(df: Any) -> Any:
 
     pl_df = pl.from_pandas(df)
     if AwpyColumn.USER_STEAMID.value in pl_df.columns:
-        pl_df = pl_df.rename(
-            {AwpyColumn.USER_STEAMID.value: AwpyColumn.FLASHED_STEAMID.value}
-        )
+        pl_df = pl_df.rename({AwpyColumn.USER_STEAMID.value: AwpyColumn.FLASHED_STEAMID.value})
     if AwpyColumn.ROUND_NUM.value not in pl_df.columns:
         pl_df = pl_df.with_columns(pl.lit(0).alias(AwpyColumn.ROUND_NUM.value))
     if "is_teammate" not in pl_df.columns:

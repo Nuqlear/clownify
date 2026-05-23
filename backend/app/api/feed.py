@@ -46,13 +46,21 @@ def _parse_friend_ids(raw: str | None) -> list[int]:
 
 @router.get("", response_model=FeedResponse)
 async def feed(
-    friends: str | None = Query(default=None, description="Comma-separated SteamID64s; AND semantics"),
+    friends: str | None = Query(
+        default=None, description="Comma-separated SteamID64s; AND semantics"
+    ),
     cursor: str | None = Query(default=None, description="Opaque keyset cursor from previous page"),
-    since: datetime | None = Query(default=None, description="ISO timestamp; items with occurred_at >= since"),
-    until: datetime | None = Query(default=None, description="ISO timestamp; items with occurred_at < until"),
+    since: datetime | None = Query(
+        default=None, description="ISO timestamp; items with occurred_at >= since"
+    ),
+    until: datetime | None = Query(
+        default=None, description="ISO timestamp; items with occurred_at < until"
+    ),
     limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=100),
     source: SourceLiteral = Query(default="all"),
-    season_id: int | None = Query(default=None, description="Restrict inhouse rows to one season; premier rows unaffected"),
+    season_id: int | None = Query(
+        default=None, description="Restrict inhouse rows to one season; premier rows unaffected"
+    ),
     db: AsyncSession = Depends(get_session),
 ) -> FeedResponse:
     """Paginated reverse-chronological feed of typed items."""

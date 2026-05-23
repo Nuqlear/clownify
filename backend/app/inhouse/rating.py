@@ -91,7 +91,9 @@ def compute_deltas(
     rounding cases the two team rounded sums may differ by 1 round-
     away-from-zero — see tests for the asymmetric case).
     """
-    actual_a = _win_indicator(team_a.score, team_b.score) + _margin_bonus(team_a.score, team_b.score)
+    actual_a = _win_indicator(team_a.score, team_b.score) + _margin_bonus(
+        team_a.score, team_b.score
+    )
     expected_a = expected_score(team_a.average_rating, team_b.average_rating)
     delta_a = k_factor * (actual_a - expected_a)
 

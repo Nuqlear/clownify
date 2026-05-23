@@ -44,13 +44,27 @@ def _parse_friend_ids(raw: str | None) -> list[int]:
 @router.get("", response_model=LeaderboardResponse)
 async def leaderboard(
     metric: LeaderboardMetric = Query(default="rating_hltv"),
-    since: datetime | None = Query(default=None, description="ISO timestamp; matches with played_at >= since"),
-    until: datetime | None = Query(default=None, description="ISO timestamp; matches with played_at < until"),
-    map: str | None = Query(default=None, alias="map", description="Single slug or comma-separated slugs; with or without 'de_' prefix"),
+    since: datetime | None = Query(
+        default=None, description="ISO timestamp; matches with played_at >= since"
+    ),
+    until: datetime | None = Query(
+        default=None, description="ISO timestamp; matches with played_at < until"
+    ),
+    map: str | None = Query(
+        default=None,
+        alias="map",
+        description="Single slug or comma-separated slugs; with or without 'de_' prefix",
+    ),
     min_matches: int = Query(default=1, ge=0, le=1000),
-    friends: str | None = Query(default=None, description="Comma-separated SteamID64s; restrict ranking to this subset"),
-    match_type: str | None = Query(default=None, description="all|premier|competitive|wingman|inhouse; defaults to all"),
-    season_id: int | None = Query(default=None, description="Restrict inhouse rows to one season; premier rows unaffected"),
+    friends: str | None = Query(
+        default=None, description="Comma-separated SteamID64s; restrict ranking to this subset"
+    ),
+    match_type: str | None = Query(
+        default=None, description="all|premier|competitive|wingman|inhouse; defaults to all"
+    ),
+    season_id: int | None = Query(
+        default=None, description="Restrict inhouse rows to one season; premier rows unaffected"
+    ),
     db: AsyncSession = Depends(get_session),
 ) -> LeaderboardResponse:
     friend_ids = _parse_friend_ids(friends)

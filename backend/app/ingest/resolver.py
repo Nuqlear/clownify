@@ -222,6 +222,7 @@ async def poll_all_friends(
     Returns {steam_id: new_matches_count}. Per-friend failures appear as 0
     in the result; the error itself lands in `poll_log`.
     """
+
     async def _one(sid: int) -> tuple[int, int]:
         async with db_factory() as db:
             try:

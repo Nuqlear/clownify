@@ -1,10 +1,10 @@
 """Clutch + clutch-shape defuse detectors.
 
-  * ``ClutchDetector`` — 1vN clutches won, where N ∈ {2, 3, 4, 5}.
-  * ``ClutchDefuseDetector`` — CT round won by defuse with the friend as
-    the lone surviving CT.
-  * ``LastSecondDefuseDetector`` — bomb defused with under 2s of fuse
-    left (neutral polarity).
+* ``ClutchDetector`` — 1vN clutches won, where N ∈ {2, 3, 4, 5}.
+* ``ClutchDefuseDetector`` — CT round won by defuse with the friend as
+  the lone surviving CT.
+* ``LastSecondDefuseDetector`` — bomb defused with under 2s of fuse
+  left (neutral polarity).
 """
 
 from __future__ import annotations
@@ -75,7 +75,9 @@ class ClutchDetector(Detector):
                     break
 
                 type_ = f"clutch_1v{opponents}_won"
-                clutch_end_tick = int(round_meta.end_tick) if round_meta.end_tick is not None else tick
+                clutch_end_tick = (
+                    int(round_meta.end_tick) if round_meta.end_tick is not None else tick
+                )
                 out.append(
                     ctx.make_candidate(
                         type=type_,

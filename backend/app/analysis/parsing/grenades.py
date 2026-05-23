@@ -75,9 +75,7 @@ def normalise_grenades(df: Any) -> Any:
             pl.struct([tick, "X", "Y", "Z"]).alias("trajectory"),
         ]
     )
-    df = df.with_columns(
-        pl.col(gtype).map_elements(_normalise_grenade_type, return_dtype=pl.Utf8)
-    )
+    df = df.with_columns(pl.col(gtype).map_elements(_normalise_grenade_type, return_dtype=pl.Utf8))
     # Forward-compat aliases that downstream code already reads.
     df = df.rename({"throw_x": "X", "throw_y": "Y", "throw_z": "Z"})
     return df

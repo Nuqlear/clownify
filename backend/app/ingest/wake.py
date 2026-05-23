@@ -42,9 +42,7 @@ async def listen_for_wake(
     raw_url = _raw_psycopg_url(get_settings().database_url)
     while not stop_event.is_set():
         try:
-            async with await psycopg.AsyncConnection.connect(
-                raw_url, autocommit=True
-            ) as conn:
+            async with await psycopg.AsyncConnection.connect(raw_url, autocommit=True) as conn:
                 await conn.execute(f"LISTEN {NOTIFY_CHANNEL}")
                 log.info("wake listener attached to %s", NOTIFY_CHANNEL)
                 # Race the notify stream against stop_event so we exit
@@ -69,9 +67,7 @@ async def listen_for_wake(
             continue
 
 
-async def _drain_notifies(
-    conn: psycopg.AsyncConnection, wake_event: asyncio.Event
-) -> None:
+async def _drain_notifies(conn: psycopg.AsyncConnection, wake_event: asyncio.Event) -> None:
     async for notify in conn.notifies():
         log.info("wake signal received (pid=%s)", notify.pid)
         wake_event.set()

@@ -31,7 +31,9 @@ class PlayerCredentials(Base):
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     onboarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    codes_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    codes_updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, nullable=False
+    )
 
     # False until the first chain walk has fast-forwarded the cursor past
     # all of the friend's historical matches without ingesting any of them

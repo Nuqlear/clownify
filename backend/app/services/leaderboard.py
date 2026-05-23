@@ -91,18 +91,18 @@ def _survival_percent() -> ColumnElement[Any]:
 
 
 _METRICS: dict[LeaderboardMetric, MetricBuilder] = {
-    "rating_hltv":              lambda: func.avg(MatchPlayerStats.rating_hltv),
-    "kd_ratio":                 kd_ratio_pooled,
-    "adr":                      lambda: func.avg(MatchPlayerStats.adr),
-    "kast_percent":             lambda: func.avg(MatchPlayerStats.kast_percent),
-    "headshot_percent":         lambda: func.avg(MatchPlayerStats.headshot_percent),
-    "win_percent":              lambda: win_pct_expr(),
-    "util_damage_per_round":    _util_damage_per_round,
-    "clutches_won":             clutches_won_sum,
-    "multi_kill_rounds":        multi_kill_rounds_sum,
+    "rating_hltv": lambda: func.avg(MatchPlayerStats.rating_hltv),
+    "kd_ratio": kd_ratio_pooled,
+    "adr": lambda: func.avg(MatchPlayerStats.adr),
+    "kast_percent": lambda: func.avg(MatchPlayerStats.kast_percent),
+    "headshot_percent": lambda: func.avg(MatchPlayerStats.headshot_percent),
+    "win_percent": lambda: win_pct_expr(),
+    "util_damage_per_round": _util_damage_per_round,
+    "clutches_won": clutches_won_sum,
+    "multi_kill_rounds": multi_kill_rounds_sum,
     "opening_duel_win_percent": _opening_duel_win_percent,
-    "first_kill_percent":       _first_kill_percent,
-    "survival_percent":         _survival_percent,
+    "first_kill_percent": _first_kill_percent,
+    "survival_percent": _survival_percent,
 }
 
 
@@ -180,9 +180,7 @@ async def get_leaderboard(
         )
     )
     if inhouse_season_join_needed(season_id, match_type):
-        stmt = stmt.outerjoin(
-            InhouseLobby, InhouseLobby.match_id == Match.steam_match_id
-        )
+        stmt = stmt.outerjoin(InhouseLobby, InhouseLobby.match_id == Match.steam_match_id)
     stmt = (
         stmt.where(*conditions)
         .group_by(Player.steam_id)
@@ -207,11 +205,19 @@ async def get_leaderboard(
             adr=float(r.adr) if r.adr is not None else None,
             kast_percent=float(r.kast_percent) if r.kast_percent is not None else None,
             headshot_percent=float(r.headshot_percent) if r.headshot_percent is not None else None,
-            opening_duel_win_percent=float(r.opening_duel_win_percent) if r.opening_duel_win_percent is not None else None,
-            util_damage_per_round=float(r.util_damage_per_round) if r.util_damage_per_round is not None else None,
-            enemies_flashed_per_round=float(r.enemies_flashed_per_round) if r.enemies_flashed_per_round is not None else None,
+            opening_duel_win_percent=float(r.opening_duel_win_percent)
+            if r.opening_duel_win_percent is not None
+            else None,
+            util_damage_per_round=float(r.util_damage_per_round)
+            if r.util_damage_per_round is not None
+            else None,
+            enemies_flashed_per_round=float(r.enemies_flashed_per_round)
+            if r.enemies_flashed_per_round is not None
+            else None,
             clutches_won=int(r.clutches_won) if r.clutches_won is not None else None,
-            clutches_attempted=int(r.clutches_attempted) if r.clutches_attempted is not None else None,
+            clutches_attempted=int(r.clutches_attempted)
+            if r.clutches_attempted is not None
+            else None,
             win_percent=float(r.win_percent) if r.win_percent is not None else None,
             last_match_played_at=r.last_match_played_at,
             premier_rank_current=premier_ranks.get(int(r.steam_id)),
@@ -286,9 +292,7 @@ async def _inhouse_ratings_current(
         if active is None:
             return {}
         resolved_season_id = active.id
-    stmt = select(
-        PlayerInhouseRating.player_steam_id, PlayerInhouseRating.rating
-    ).where(
+    stmt = select(PlayerInhouseRating.player_steam_id, PlayerInhouseRating.rating).where(
         PlayerInhouseRating.season_id == resolved_season_id,
         PlayerInhouseRating.player_steam_id.in_(steam_ids),
     )

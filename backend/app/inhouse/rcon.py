@@ -52,7 +52,9 @@ class RconClient:
     Not safe for concurrent use — one client per (caller, command).
     """
 
-    def __init__(self, host: str, port: int, password: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self, host: str, port: int, password: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS
+    ) -> None:
         self._host = host
         self._port = port
         self._password = password

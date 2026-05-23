@@ -90,8 +90,8 @@ class BadgeInput:
 
     total_damage_dealt: int = 0
     total_smoke_kills: int = 0
-    total_pistol_round_kills: int = 0   # sum(kd_pistol_k)
-    total_clutches_won: int = 0          # sum(clutch_1v1_won..clutch_1v5_won)
+    total_pistol_round_kills: int = 0  # sum(kd_pistol_k)
+    total_clutches_won: int = 0  # sum(clutch_1v1_won..clutch_1v5_won)
     # Per-weapon kills — derived from the kills table.
     awp_kills: int = 0
     shotgun_kills: int = 0
@@ -99,10 +99,10 @@ class BadgeInput:
     total_weapons_dropped_to_teammates: int = 0
     total_defuse_kits_purchased: int = 0
     # Bomb-event attribution.
-    total_plants: int = 0       # rounds where this player planted
-    total_defuses: int = 0      # rounds where this player defused
-    t_rounds: int = 0           # rounds played as T (denominator for C4 courier)
-    ct_rounds: int = 0          # rounds played as CT (denominator for The Defuser / No Kit)
+    total_plants: int = 0  # rounds where this player planted
+    total_defuses: int = 0  # rounds where this player defused
+    t_rounds: int = 0  # rounds played as T (denominator for C4 courier)
+    ct_rounds: int = 0  # rounds played as CT (denominator for The Defuser / No Kit)
     # Rounds where a plant happened (denominator for C4 courier — only those
     # rounds were "plant-eligible," i.e. someone actually managed to plant).
     rounds_with_plant: int = 0

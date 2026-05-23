@@ -60,11 +60,13 @@ class AnalysisStatus(StrEnum):
 # Sets used by the admin promote-to-parse flow (when a download row in
 # any of these terminal/non-active states should be flipped back to
 # ``queued`` to re-attempt the full pipeline).
-REQUEUEABLE_DOWNLOAD_STATES: frozenset[DownloadStatus] = frozenset({
-    DownloadStatus.SKIPPED,
-    DownloadStatus.CANCELLED,
-    DownloadStatus.FAILED,
-})
+REQUEUEABLE_DOWNLOAD_STATES: frozenset[DownloadStatus] = frozenset(
+    {
+        DownloadStatus.SKIPPED,
+        DownloadStatus.CANCELLED,
+        DownloadStatus.FAILED,
+    }
+)
 
 
 __all__ = [

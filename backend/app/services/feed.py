@@ -191,8 +191,7 @@ def _premier_matches_query(
                 stmt = stmt.where(
                     or_(
                         Match.played_at < cursor_ts,
-                        (Match.played_at == cursor_ts)
-                        & (Match.steam_match_id < cursor_match_id),
+                        (Match.played_at == cursor_ts) & (Match.steam_match_id < cursor_match_id),
                     )
                 )
             else:
@@ -227,17 +226,21 @@ async def _premier_feed_items(
     limit: int,
 ) -> list[FeedItem]:
     matches = (
-        await db.execute(
-            _premier_matches_query(
-                friend_ids=friend_ids,
-                cursor_ts=cursor_ts,
-                cursor_id=cursor_id,
-                since=since,
-                until=until,
-                limit=limit,
+        (
+            await db.execute(
+                _premier_matches_query(
+                    friend_ids=friend_ids,
+                    cursor_ts=cursor_ts,
+                    cursor_id=cursor_id,
+                    since=since,
+                    until=until,
+                    limit=limit,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not matches:
         return []
 
@@ -246,9 +249,7 @@ async def _premier_feed_items(
     by_match_highlights, by_match_highlight_total = await _highlights_for_matches(db, match_ids)
     by_match_team_scores = await _team_scores_for_matches(db, match_ids)
     highlight_actor_ids = {
-        int(h.player_steam_id)
-        for hs in by_match_highlights.values()
-        for h in hs[:2]
+        int(h.player_steam_id) for hs in by_match_highlights.values() for h in hs[:2]
     }
     players_by_id: dict[int, Player] = {}
     if highlight_actor_ids:
@@ -371,9 +372,7 @@ async def _inhouse_feed_items(
         for s in (
             (
                 await db.execute(
-                    select(MatchPlayerStats).where(
-                        MatchPlayerStats.match_id.in_(linked_match_ids)
-                    )
+                    select(MatchPlayerStats).where(MatchPlayerStats.match_id.in_(linked_match_ids))
                 )
             )
             .scalars()
@@ -383,9 +382,7 @@ async def _inhouse_feed_items(
 
     # Per-match top highlight per player (for inline badge).
     top_by_pair = (
-        await _top_highlight_type_per_player(db, linked_match_ids)
-        if linked_match_ids
-        else {}
+        await _top_highlight_type_per_player(db, linked_match_ids) if linked_match_ids else {}
     )
 
     # Highlights for teasers + count.
@@ -438,9 +435,9 @@ async def _inhouse_feed_items(
                 team_scores_by_pair[(int(mid), int(sid))] = int(ts)
         for mid, ft, fct in (
             await db.execute(
-                select(
-                    Match.steam_match_id, Match.final_score_t, Match.final_score_ct
-                ).where(Match.steam_match_id.in_(linked_match_ids))
+                select(Match.steam_match_id, Match.final_score_t, Match.final_score_ct).where(
+                    Match.steam_match_id.in_(linked_match_ids)
+                )
             )
         ).all():
             if ft is not None and fct is not None:
@@ -458,9 +455,7 @@ async def _inhouse_feed_items(
         ratings_by_season[sid_] = await inhouse_service.ratings_by_id(
             db, season_id=sid_, steam_ids=all_player_id_list
         )
-    premier_ranks = await inhouse_service.premier_ranks_by_id(
-        db, steam_ids=all_player_id_list
-    )
+    premier_ranks = await inhouse_service.premier_ranks_by_id(db, steam_ids=all_player_id_list)
     inhouse_stats = await inhouse_service.inhouse_player_stats_by_id(
         db, steam_ids=all_player_id_list
     )
@@ -489,16 +484,10 @@ async def _inhouse_feed_items(
 
         def _to_player(sid: int) -> InhouseMatchPlayer:
             p = players_by_id.get(sid)
-            stats = (
-                stats_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
-            )
-            top = (
-                top_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
-            )
+            stats = stats_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
+            top = top_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
             delta = (
-                rating_deltas_by_pair.get((match_id_int, sid))
-                if match_id_int is not None
-                else None
+                rating_deltas_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
             )
             # For complete lobbies use the rating the player had GOING INTO
             # this match (history.rating_before). The `rating_delta` chip
@@ -506,9 +495,7 @@ async def _inhouse_feed_items(
             # have no history row yet, so the current season rating is the
             # right "rating at match time" — the match hasn't moved it.
             rating_at_match: int | None = (
-                rating_before_by_pair.get((match_id_int, sid))
-                if match_id_int is not None
-                else None
+                rating_before_by_pair.get((match_id_int, sid)) if match_id_int is not None else None
             )
             if rating_at_match is None:
                 rating_at_match = season_ratings.get(sid)
@@ -611,7 +598,9 @@ async def _team_scores_for_matches(
         select(
             MatchPlayer.match_id,
             func.max(MatchPlayer.team_score).filter(MatchPlayer.side_start == "T").label("team_t"),
-            func.max(MatchPlayer.team_score).filter(MatchPlayer.side_start == "CT").label("team_ct"),
+            func.max(MatchPlayer.team_score)
+            .filter(MatchPlayer.side_start == "CT")
+            .label("team_ct"),
         )
         .where(MatchPlayer.match_id.in_(match_ids))
         .group_by(MatchPlayer.match_id)

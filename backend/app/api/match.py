@@ -1,8 +1,8 @@
 """Match detail + tick-snapshot endpoints.
 
-  GET /api/match/:id            full per-match payload
-  GET /api/match/:id/tick/:tick closest-tick game-state snapshot
-  GET /api/match/:id/demo       stream the compressed demo (.dem.bz2)
+GET /api/match/:id            full per-match payload
+GET /api/match/:id/tick/:tick closest-tick game-state snapshot
+GET /api/match/:id/demo       stream the compressed demo (.dem.bz2)
 """
 
 from __future__ import annotations
@@ -100,9 +100,7 @@ async def match_demo_download(
                     continue
                 raise
         else:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="demo not available"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="demo not available")
 
     content_length = head["ContentLength"]
     filename = key

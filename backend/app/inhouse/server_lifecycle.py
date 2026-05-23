@@ -86,7 +86,9 @@ class ServerLifecycle:
         Running yet; ``running`` = Pod is Running; ``terminating`` =
         Pod has a ``deletionTimestamp``.
         """
-        dep = self.apps_v1.read_namespaced_deployment(name=self.deployment_name, namespace=self.namespace)
+        dep = self.apps_v1.read_namespaced_deployment(
+            name=self.deployment_name, namespace=self.namespace
+        )
         desired = _read_int_attr(dep, ("spec", "replicas"), default=0)
         if desired == 0:
             return "absent"

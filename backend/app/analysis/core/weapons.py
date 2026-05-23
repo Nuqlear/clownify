@@ -54,9 +54,7 @@ PISTOL_WEAPONS: frozenset[str] = frozenset(
 
 SHOTGUN_WEAPONS: frozenset[str] = frozenset({"mag7", "sawedoff", "nova", "xm1014"})
 
-SMG_WEAPONS: frozenset[str] = frozenset(
-    {"mac10", "mp9", "mp7", "mp5sd", "ump45", "p90", "bizon"}
-)
+SMG_WEAPONS: frozenset[str] = frozenset({"mac10", "mp9", "mp7", "mp5sd", "ump45", "p90", "bizon"})
 
 LMG_WEAPONS: frozenset[str] = frozenset({"m249", "negev"})
 
@@ -66,9 +64,7 @@ RIFLE_WEAPONS: frozenset[str] = frozenset(
 
 # Fire grenades include the ``"inferno"`` victim weapon awpy puts on kill
 # rows when the fire effect is the proximate cause of death.
-FIRE_GRENADE_SLUGS: frozenset[str] = frozenset(
-    {"molotov", "incgrenade", "incendiary", "inferno"}
-)
+FIRE_GRENADE_SLUGS: frozenset[str] = frozenset({"molotov", "incgrenade", "incendiary", "inferno"})
 
 GRENADE_SLUGS: frozenset[str] = frozenset(
     {

@@ -134,8 +134,10 @@ async def persist_match(
     duration = sum((r.duration_seconds or 0) for r in rounds_meta) or None
     match_row = await db.get(Match, match_id)
     if match_row is not None:
-        if isinstance(map_name, str) and map_name and (
-            match_row.map == "unknown" or not match_row.map
+        if (
+            isinstance(map_name, str)
+            and map_name
+            and (match_row.map == "unknown" or not match_row.map)
         ):
             match_row.map = map_name[:32]
         match_row.final_score_t = final_score_t
@@ -145,7 +147,11 @@ async def persist_match(
     stale_player_ids = await _ensure_player_rows_exist(db, list(counting_stats.keys()))
     await _insert_rounds(db, match_id, rounds_meta)
     await _insert_match_players(
-        db, match_id, counting_stats, side_per_player or {}, rounds_meta,
+        db,
+        match_id,
+        counting_stats,
+        side_per_player or {},
+        rounds_meta,
         premier_ratings or {},
     )
     await _insert_kills(db, match_id, parsed.kills)
@@ -271,13 +277,17 @@ async def refresh_player_profiles(steam_ids: list[int]) -> None:
             return
 
         stale_rows = (
-            await db.execute(
-                select(Player).where(
-                    Player.steam_id.in_(claimed),
-                    Player.last_summary_refresh.is_(None),
+            (
+                await db.execute(
+                    select(Player).where(
+                        Player.steam_id.in_(claimed),
+                        Player.last_summary_refresh.is_(None),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if not stale_rows:
             await db.commit()
             return
@@ -287,9 +297,7 @@ async def refresh_player_profiles(steam_ids: list[int]) -> None:
             summaries = await get_player_summaries(stale_ids)
             bans = await get_player_bans(stale_ids)
         except (SteamAPIError, httpx.HTTPError):
-            log.warning(
-                "refresh_player_profiles: Steam API failed for %d ids", len(stale_ids)
-            )
+            log.warning("refresh_player_profiles: Steam API failed for %d ids", len(stale_ids))
             await db.commit()
             return
 
@@ -375,7 +383,10 @@ async def _insert_match_players(
     for steam_id in stats:
         side = side_per_player.get(steam_id)
         before, after = resolve_premier_rating(
-            premier_ratings.get(steam_id), side, team_t_score, team_ct_score,
+            premier_ratings.get(steam_id),
+            side,
+            team_t_score,
+            team_ct_score,
         )
         rows.append(
             {
@@ -469,9 +480,7 @@ async def _insert_grenades(db: AsyncSession, match_id: int, df: Any) -> None:
             "throw_position": xyz_from(r.get("X"), r.get("Y"), r.get("Z")),
             "throw_velocity": None,
             "trajectory": _serialise_trajectory(r.get("trajectory")),
-            "land_position": xyz_from(
-                r.get("land_x"), r.get("land_y"), r.get("land_z")
-            ),
+            "land_position": xyz_from(r.get("land_x"), r.get("land_y"), r.get("land_z")),
         }
 
     await _bulk_insert_from_polars(db, df, Grenade, build)
@@ -541,15 +550,11 @@ async def _insert_flashes(db: AsyncSession, match_id: int, df: Any) -> None:
             # ``enrich_flashes`` at parse time (player_blind events have
             # no native projectile reference).
             "entity_id": to_int(r.get("entity_id")),
-            "thrower_steam_id": to_int(
-                r.get("attacker_steamid") or r.get("thrower_steamid")
-            ),
+            "thrower_steam_id": to_int(r.get("attacker_steamid") or r.get("thrower_steamid")),
             "tick_detonated": to_int(r.get("tick")),
             "affected_players": [
                 {
-                    "steam_id": to_int(
-                        r.get("flashed_steamid") or r.get("victim_steamid")
-                    ),
+                    "steam_id": to_int(r.get("flashed_steamid") or r.get("victim_steamid")),
                     "blind_duration_seconds": to_float(r.get("blind_duration")),
                     "is_teammate": bool(r.get("is_teammate")),
                 }
@@ -565,9 +570,7 @@ async def _insert_shots(db: AsyncSession, match_id: int, df: Any) -> None:
             "match_id": match_id,
             "round_number": to_int(r.get("round_num")) or 0,
             "tick": to_int(r.get("tick")) or 0,
-            "shooter_steam_id": to_int(
-                r.get("player_steamid") or r.get("attacker_steamid")
-            ) or 0,
+            "shooter_steam_id": to_int(r.get("player_steamid") or r.get("attacker_steamid")) or 0,
             "weapon": to_str(r.get("weapon")),
             "origin": xyz_from_row(r, prefix="player_"),
             "direction": xyz_from_row(r, prefix="view_"),

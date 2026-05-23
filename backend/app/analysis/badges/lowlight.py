@@ -26,10 +26,7 @@ def _q_pacifist(i: BadgeInput) -> bool:
 
 def _q_no_nades(i: BadgeInput) -> bool:
     total = (
-        i.total_he_thrown
-        + i.total_flashes_thrown
-        + i.total_smokes_thrown
-        + i.total_molotovs_thrown
+        i.total_he_thrown + i.total_flashes_thrown + i.total_smokes_thrown + i.total_molotovs_thrown
     )
     return (total / i.matches) <= NO_NADES_MAX_PER_MATCH
 
@@ -78,39 +75,53 @@ def _q_no_kit(i: BadgeInput) -> bool:
 
 RULES: dict[BadgeType, BadgeRule] = {
     BadgeType.PACIFIST: BadgeRule(
-        BadgeType.PACIFIST, "Pacifist",
+        BadgeType.PACIFIST,
+        "Pacifist",
         "Frequently finishes a round without dealing damage.",
-        "lowlight", _q_pacifist,
+        "lowlight",
+        _q_pacifist,
     ),
     BadgeType.NO_NADES: BadgeRule(
-        BadgeType.NO_NADES, "No Nades",
+        BadgeType.NO_NADES,
+        "No Nades",
         "Skimps on utility — barely throws grenades.",
-        "lowlight", _q_no_nades,
+        "lowlight",
+        _q_no_nades,
     ),
     BadgeType.THE_RENEGADE: BadgeRule(
-        BadgeType.THE_RENEGADE, "The Renegade",
+        BadgeType.THE_RENEGADE,
+        "The Renegade",
         "Hurts teammates often — flashes, damage, or kills.",
-        "lowlight", _q_the_renegade,
+        "lowlight",
+        _q_the_renegade,
     ),
     BadgeType.THE_CLOWN: BadgeRule(
-        BadgeType.THE_CLOWN, "The Clown",
+        BadgeType.THE_CLOWN,
+        "The Clown",
         "Self-frags, fall deaths, and dying with a nade in hand.",
-        "lowlight", _q_the_clown,
+        "lowlight",
+        _q_the_clown,
     ),
     BadgeType.THE_INVESTOR: BadgeRule(
-        BadgeType.THE_INVESTOR, "The Investor",
+        BadgeType.THE_INVESTOR,
+        "The Investor",
         "Perma-saves more than they buy.",
-        "lowlight", _q_the_investor,
+        "lowlight",
+        _q_the_investor,
     ),
     BadgeType.MONEY_BURNER: BadgeRule(
-        BadgeType.MONEY_BURNER, "Money Burner",
+        BadgeType.MONEY_BURNER,
+        "Money Burner",
         "Spends big every round and has little to show for it.",
-        "lowlight", _q_money_burner,
+        "lowlight",
+        _q_money_burner,
     ),
     BadgeType.NO_KIT: BadgeRule(
-        BadgeType.NO_KIT, "No Kit",
+        BadgeType.NO_KIT,
+        "No Kit",
         "Rarely buys a defuse kit on CT.",
-        "lowlight", _q_no_kit,
+        "lowlight",
+        _q_no_kit,
     ),
 }
 

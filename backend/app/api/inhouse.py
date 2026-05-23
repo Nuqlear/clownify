@@ -39,7 +39,11 @@ from app.auth.dependencies import (
 from app.db import get_session
 from app.inhouse import config_token, webhook_auth
 from app.inhouse.matchzy_config import build_matchzy_config
-from app.inhouse.server_lifecycle import PodStatus, ServerLifecycle, build_default as build_lifecycle
+from app.inhouse.server_lifecycle import (
+    PodStatus,
+    ServerLifecycle,
+    build_default as build_lifecycle,
+)
 from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyLaunchStatus, InhouseLobbyStatus
 from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.inhouse_season import InhouseSeason
@@ -172,9 +176,7 @@ async def admin_start_season(
     db: AsyncSession = Depends(get_session),
 ) -> SeasonResponse:
     try:
-        row = await inhouse_season_service.start_season(
-            db, created_by_steam_id=admin.steam_id
-        )
+        row = await inhouse_season_service.start_season(db, created_by_steam_id=admin.steam_id)
     except inhouse_season_service.SeasonStateError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     return _season_to_resp(row)
@@ -373,9 +375,7 @@ async def public_get_lobby(
     if lobby is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="lobby not found")
     settings = get_settings()
-    is_admin = (
-        viewer_steam_id is not None and str(viewer_steam_id) == str(settings.admin_steamid)
-    )
+    is_admin = viewer_steam_id is not None and str(viewer_steam_id) == str(settings.admin_steamid)
     lifecycle: ServerLifecycle | None
     try:
         lifecycle = build_lifecycle()
@@ -433,9 +433,7 @@ async def matchzy_config_fetch(
 
     all_ids = list(lobby.team_a_player_ids) + list(lobby.team_b_player_ids)
     players = await _players_by_id(db, all_ids)
-    names = {
-        sid: (p.display_name or str(sid)) for sid, p in players.items()
-    }
+    names = {sid: (p.display_name or str(sid)) for sid, p in players.items()}
     api_base = settings.api_internal_base_url.rstrip("/")
     event_url = f"{api_base}/api/inhouse/webhooks/match-event"
     demo_url = f"{api_base}/api/inhouse/webhooks/demo"
@@ -506,9 +504,7 @@ async def matchzy_event_webhook(
     if event == "series_start":
         await inhouse_service.on_series_start(db, matchzy_matchid=matchid)
     elif event == "series_end":
-        await inhouse_service.on_series_end(
-            db, matchzy_matchid=matchid, lifecycle=lifecycle
-        )
+        await inhouse_service.on_series_end(db, matchzy_matchid=matchid, lifecycle=lifecycle)
     else:
         log.debug("matchzy event %s ignored (matchid=%s)", event, matchid)
     return PlainTextResponse("ok")
@@ -653,9 +649,7 @@ async def _build_lobby_detail(
     settings = get_settings()
     all_ids = list(lobby.team_a_player_ids) + list(lobby.team_b_player_ids)
     players = await _players_by_id(db, all_ids)
-    ratings = await inhouse_service.ratings_by_id(
-        db, season_id=lobby.season_id, steam_ids=all_ids
-    )
+    ratings = await inhouse_service.ratings_by_id(db, season_id=lobby.season_id, steam_ids=all_ids)
     premier_ranks = await inhouse_service.premier_ranks_by_id(db, steam_ids=all_ids)
     inhouse_stats = await inhouse_service.inhouse_player_stats_by_id(db, steam_ids=all_ids)
 
@@ -694,9 +688,9 @@ async def _build_lobby_detail(
     # the lobby hasn't ended (status not in complete/cancelled, where the
     # server is being torn down). Otherwise the string is unusable and
     # players would copy it and bounce off a non-existent endpoint.
-    server_ready = (
-        lobby.launch_status == InhouseLobbyLaunchStatus.DONE.value
-        and lobby.status in (InhouseLobbyStatus.PENDING.value, InhouseLobbyStatus.LIVE.value)
+    server_ready = lobby.launch_status == InhouseLobbyLaunchStatus.DONE.value and lobby.status in (
+        InhouseLobbyStatus.PENDING.value,
+        InhouseLobbyStatus.LIVE.value,
     )
     if can_see_connect and settings.cs2_public_host and server_ready:
         # Source-engine connect strings: connect HOST:PORT;password PASS

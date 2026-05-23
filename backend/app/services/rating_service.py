@@ -94,9 +94,7 @@ async def apply_inhouse_rating(
         total_rounds=match.final_score_t + match.final_score_ct,
     )
     if team_scores is None:
-        raise RatingApplyError(
-            f"could not determine team-identity scores for match {match_id}"
-        )
+        raise RatingApplyError(f"could not determine team-identity scores for match {match_id}")
     score_a, score_b = team_scores
 
     # 4. Pre-match ratings, defaulted for any player without a row yet
@@ -247,9 +245,7 @@ async def _upsert_player_rating(
     await db.execute(stmt)
 
 
-async def players_with_later_inhouse_events(
-    db: AsyncSession, *, match_id: int
-) -> list[int]:
+async def players_with_later_inhouse_events(db: AsyncSession, *, match_id: int) -> list[int]:
     """Return steam_ids that have a newer rating event than this match's.
 
     Used as the safety gate for ``revert_inhouse_rating``: reverting an
@@ -290,10 +286,14 @@ async def revert_inhouse_rating(db: AsyncSession, *, match_id: int) -> int:
     pre-match values. Returns the number of player rows touched.
     """
     history_rows = (
-        await db.execute(
-            select(InhouseRatingHistory).where(InhouseRatingHistory.match_id == match_id)
+        (
+            await db.execute(
+                select(InhouseRatingHistory).where(InhouseRatingHistory.match_id == match_id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     now = _now()
     for row in history_rows:
         await db.execute(

@@ -45,6 +45,13 @@ class HighlightCandidate(Base):
 
 
 Index("ix_highlights_match", HighlightCandidate.match_id)
-Index("ix_highlights_match_score", HighlightCandidate.match_id, HighlightCandidate.significance_score)
-Index("ix_highlights_match_polarity_score", HighlightCandidate.match_id, HighlightCandidate.polarity, HighlightCandidate.significance_score)
+Index(
+    "ix_highlights_match_score", HighlightCandidate.match_id, HighlightCandidate.significance_score
+)
+Index(
+    "ix_highlights_match_polarity_score",
+    HighlightCandidate.match_id,
+    HighlightCandidate.polarity,
+    HighlightCandidate.significance_score,
+)
 Index("ix_highlights_player", HighlightCandidate.player_steam_id)

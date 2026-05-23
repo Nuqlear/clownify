@@ -85,9 +85,7 @@ async def download_demo(
                 if http_client is not None:
                     await _stream_fetch(http_client, demo_url, local_compressed)
                 else:
-                    async with httpx.AsyncClient(
-                        timeout=60.0, follow_redirects=True
-                    ) as client:
+                    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
                         await _stream_fetch(client, demo_url, local_compressed)
                 with open(local_compressed, "rb") as src:
                     await s3.upload_fileobj(src, bucket, c_key)  # type: ignore[attr-defined]
@@ -134,9 +132,7 @@ async def download_demo(
                 _unlink_quiet(local_compressed)
 
 
-async def _stream_fetch(
-    client: httpx.AsyncClient, url: str, dst_path: str
-) -> None:
+async def _stream_fetch(client: httpx.AsyncClient, url: str, dst_path: str) -> None:
     """Stream a GET response body to ``dst_path``.
 
     Raises ``DownloadError`` on non-200 status or suspiciously small
@@ -152,9 +148,7 @@ async def _stream_fetch(
                 dst.write(chunk)
                 total += len(chunk)
     if total < 1024:
-        raise DownloadError(
-            f"GET {url} returned suspiciously small body ({total} bytes)"
-        )
+        raise DownloadError(f"GET {url} returned suspiciously small body ({total} bytes)")
 
 
 def _bz2_stream_decompress(src_path: str, dst_path: str) -> int:
@@ -174,9 +168,7 @@ def _bz2_stream_decompress(src_path: str, dst_path: str) -> int:
 
 
 def _mktemp(steam_match_id: int, suffix: str) -> str:
-    fd, path = tempfile.mkstemp(
-        suffix=suffix, prefix=f"clownify-dl-{steam_match_id}-"
-    )
+    fd, path = tempfile.mkstemp(suffix=suffix, prefix=f"clownify-dl-{steam_match_id}-")
     os.close(fd)
     return path
 

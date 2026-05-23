@@ -109,9 +109,7 @@ def clutches_att_sum() -> ColumnElement[Any]:
 def multi_kill_rounds_sum() -> ColumnElement[Any]:
     """``SUM(multi_3k + multi_4k + multi_5k)`` — 3K+ rounds."""
     return func.sum(
-        MatchPlayerStats.multi_3k
-        + MatchPlayerStats.multi_4k
-        + MatchPlayerStats.multi_5k
+        MatchPlayerStats.multi_3k + MatchPlayerStats.multi_4k + MatchPlayerStats.multi_5k
     )
 
 
@@ -241,9 +239,7 @@ def normalise_map_filter(map_filter: list[str] | str | None) -> list[str] | None
 # Same-team alias join helper ---------------------------------------------
 
 
-def same_team_alias_join(
-    *, me_steam_id: int
-) -> tuple[Any, Any]:
+def same_team_alias_join(*, me_steam_id: int) -> tuple[Any, Any]:
     """Build the (me, other) ``match_players`` aliases used to find which
     teammates a friend played alongside.
 

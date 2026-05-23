@@ -1,7 +1,7 @@
 """Self-service endpoints for the logged-in friend.
 
-  GET   /api/me                 — current-user summary (authenticated only)
-  PATCH /api/me/credentials     — update own auth code / latest share code
+GET   /api/me                 — current-user summary (authenticated only)
+PATCH /api/me/credentials     — update own auth code / latest share code
 """
 
 from __future__ import annotations

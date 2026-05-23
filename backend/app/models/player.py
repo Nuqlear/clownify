@@ -28,12 +28,18 @@ class Player(Base):
     display_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     vac_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    last_summary_refresh: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_summary_refresh: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Allow-list flag + admin-set alias
     is_friend: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     alias: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Timestamps
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, nullable=False
+    )

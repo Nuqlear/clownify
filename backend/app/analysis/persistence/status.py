@@ -20,9 +20,7 @@ async def mark_failed(db: AsyncSession, match_id: int, error: str) -> None:
     await db.commit()
 
 
-async def mark_cancelled(
-    db: AsyncSession, match_id: int, *, match_type: str | None
-) -> None:
+async def mark_cancelled(db: AsyncSession, match_id: int, *, match_type: str | None) -> None:
     """Terminal state for matches rejected by ``INGEST_PREMIER_ONLY``.
 
     Both download and analysis statuses flip to ``'cancelled'`` because the

@@ -82,7 +82,9 @@ async def delete_sessions_for_player(db: AsyncSession, steam_id: int) -> None:
     await db.commit()
 
 
-def set_session_cookie(response: Response, session_id: str, *, ttl: timedelta = DEFAULT_TTL) -> None:
+def set_session_cookie(
+    response: Response, session_id: str, *, ttl: timedelta = DEFAULT_TTL
+) -> None:
     response.set_cookie(
         key=COOKIE_NAME,
         value=session_id,

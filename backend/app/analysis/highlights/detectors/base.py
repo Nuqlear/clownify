@@ -47,8 +47,6 @@ class HighlightCandidateDetected:
     actor_side: str | None = None
 
 
-
-
 @dataclass(frozen=True)
 class KillRow:
     round_num: int
@@ -302,7 +300,6 @@ class DetectionContext:
                 best_tick[key] = tick
                 out[key] = eq
         return out
-
 
 
 class Detector(ABC):

@@ -21,7 +21,7 @@ def build_play_demo_uri(demo_path: str, tick: int) -> str:
     transport AND Steam's commandline parser.
     """
     quoted_path = shlex.quote(demo_path)
-    cmd = f'+playdemo {quoted_path} +demo_goto {tick}'
+    cmd = f"+playdemo {quoted_path} +demo_goto {tick}"
     # quote() with no safe-set escapes everything except unreserved chars,
     # which is what Steam's URI handler wants here.
     return f"steam://rungameid/730//{quote(cmd, safe='')}"

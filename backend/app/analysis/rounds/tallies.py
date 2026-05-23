@@ -16,9 +16,7 @@ if TYPE_CHECKING:
     from app.analysis.rounds.round_meta import RoundMeta
 
 
-def annotate_openings_and_winning_kills(
-    rounds: list[RoundMeta], parsed: ParsedDemo
-) -> None:
+def annotate_openings_and_winning_kills(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
     if parsed.kills is None:
         return
     rounds_by_num = {r.round_number: r for r in rounds}
@@ -35,9 +33,7 @@ def annotate_openings_and_winning_kills(
             pass
         try:
             last = group.sort(tick).row(-1, named=True)
-            meta.round_winning_kill_steam_id = to_int(
-                last.get(AwpyColumn.ATTACKER_STEAMID.value)
-            )
+            meta.round_winning_kill_steam_id = to_int(last.get(AwpyColumn.ATTACKER_STEAMID.value))
         except Exception:
             pass
 
@@ -60,9 +56,7 @@ def annotate_mvps(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         if dmg_col is None:
             continue
         try:
-            agg = group.group_by(attacker_col).agg(
-                pl.col(dmg_col).sum().alias("total")
-            )
+            agg = group.group_by(attacker_col).agg(pl.col(dmg_col).sum().alias("total"))
             top = agg.sort("total", descending=True).row(0, named=True)
             meta.mvp_steam_id = to_int(top.get(attacker_col))
         except Exception:
@@ -91,9 +85,7 @@ def annotate_damage_totals(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
             continue
         try:
             for side_row in (
-                group.group_by(side_col)
-                .agg(pl.col(dmg_col).sum().alias("d"))
-                .iter_rows(named=True)
+                group.group_by(side_col).agg(pl.col(dmg_col).sum().alias("d")).iter_rows(named=True)
             ):
                 side = str(side_row.get(side_col) or "").upper()
                 total = int(side_row.get("d") or 0)
@@ -118,9 +110,7 @@ def annotate_util_counts(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         if meta is None:
             continue
         try:
-            for side_row in (
-                group.group_by(side_col).len(name="n").iter_rows(named=True)
-            ):
+            for side_row in group.group_by(side_col).len(name="n").iter_rows(named=True):
                 side = str(side_row.get(side_col) or "").upper()
                 count = int(side_row.get("n") or 0)
                 if side == Side.T.value:

@@ -52,7 +52,9 @@ class Settings(BaseSettings):
     app_base_url: str = Field(default="http://localhost:5173")
 
     # Database
-    database_url: str = Field(default="postgresql+psycopg://clownify:clownify@postgres:5432/clownify")
+    database_url: str = Field(
+        default="postgresql+psycopg://clownify:clownify@postgres:5432/clownify"
+    )
 
     # Admin & Steam Web API
     admin_steamid: str

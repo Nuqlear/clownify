@@ -94,9 +94,7 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     highlight_rows = await _fetch_highlights(db, match_id)
     inhouse_lobby_id, season_id = await _fetch_inhouse_link(db, match_id)
     ihr_by_steam_id = (
-        await _fetch_inhouse_rating_history(db, match_id)
-        if match.match_type == "inhouse"
-        else {}
+        await _fetch_inhouse_rating_history(db, match_id) if match.match_type == "inhouse" else {}
     )
 
     players = [
@@ -135,18 +133,13 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     )
 
 
-async def _fetch_inhouse_link(
-    db: AsyncSession, match_id: int
-) -> tuple[int | None, int | None]:
+async def _fetch_inhouse_link(db: AsyncSession, match_id: int) -> tuple[int | None, int | None]:
     """For inhouse matches, return ``(lobby_id, season_id)``; ``(None, None)``
     otherwise. One lookup on the inhouse_lobbies row.
     """
     from app.models.inhouse_lobby import InhouseLobby
 
-    stmt = (
-        select(InhouseLobby.id, InhouseLobby.season_id)
-        .where(InhouseLobby.match_id == match_id)
-    )
+    stmt = select(InhouseLobby.id, InhouseLobby.season_id).where(InhouseLobby.match_id == match_id)
     row = (await db.execute(stmt)).first()
     if row is None:
         return None, None
@@ -154,15 +147,11 @@ async def _fetch_inhouse_link(
 
 
 async def _fetch_damages(db: AsyncSession, match_id: int) -> Sequence[Damage]:
-    return (
-        await db.execute(select(Damage).where(Damage.match_id == match_id))
-    ).scalars().all()
+    return (await db.execute(select(Damage).where(Damage.match_id == match_id))).scalars().all()
 
 
 async def _fetch_flashes(db: AsyncSession, match_id: int) -> Sequence[Flash]:
-    return (
-        await db.execute(select(Flash).where(Flash.match_id == match_id))
-    ).scalars().all()
+    return (await db.execute(select(Flash).where(Flash.match_id == match_id))).scalars().all()
 
 
 async def _fetch_player_joins(
@@ -244,10 +233,14 @@ def _player_row_to_schema(
 
 async def _fetch_rounds(db: AsyncSession, match_id: int) -> Sequence[Round]:
     return (
-        await db.execute(
-            select(Round).where(Round.match_id == match_id).order_by(Round.round_number)
+        (
+            await db.execute(
+                select(Round).where(Round.match_id == match_id).order_by(Round.round_number)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
 
 def _build_rounds(rows: Sequence[Round]) -> list[RoundRead]:
@@ -278,10 +271,14 @@ def _build_rounds(rows: Sequence[Round]) -> list[RoundRead]:
 
 async def _fetch_kills(db: AsyncSession, match_id: int) -> Sequence[Kill]:
     return (
-        await db.execute(
-            select(Kill).where(Kill.match_id == match_id).order_by(Kill.round_number, Kill.tick)
+        (
+            await db.execute(
+                select(Kill).where(Kill.match_id == match_id).order_by(Kill.round_number, Kill.tick)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
 
 def _build_kills(rows: Sequence[Kill], damages: Sequence[Damage]) -> list[KillRead]:
@@ -427,21 +424,19 @@ def _duel_rollup(
     for f in flashes:
         if f.thrower_steam_id is None:
             continue
-        for p in (f.affected_players or []):
+        for p in f.affected_players or []:
             victim_id = p.get("steam_id")
             if victim_id is None or victim_id == f.thrower_steam_id:
                 continue
             key = (int(f.thrower_steam_id), int(victim_id))
             flash_counts[key] = flash_counts.get(key, 0) + 1
-            blind_secs[key] = blind_secs.get(key, 0.0) + float(p.get("blind_duration_seconds") or 0.0)
+            blind_secs[key] = blind_secs.get(key, 0.0) + float(
+                p.get("blind_duration_seconds") or 0.0
+            )
 
-    pairs = (
-        set(damage_by_pair.keys())
-        | set(kill_counts.keys())
-        | set(flash_counts.keys())
-    )
+    pairs = set(damage_by_pair.keys()) | set(kill_counts.keys()) | set(flash_counts.keys())
     duels: list[DuelRow] = []
-    for (attacker, victim) in pairs:
+    for attacker, victim in pairs:
         duels.append(
             DuelRow(
                 attacker_steam_id=str(attacker),
@@ -469,8 +464,8 @@ _GRENADE_EFFECT_WINDOW_TICKS = 20 * 64
 # the normalised grenade type stored on the ``grenades`` row.
 _HE_DAMAGE_SLUGS: frozenset[str] = frozenset({"hegrenade", "he"})
 _DAMAGE_WEAPONS_BY_TYPE: dict[str, frozenset[str]] = {
-    "hegrenade":  _HE_DAMAGE_SLUGS,
-    "molotov":    FIRE_GRENADE_SLUGS,
+    "hegrenade": _HE_DAMAGE_SLUGS,
+    "molotov": FIRE_GRENADE_SLUGS,
     "incendiary": FIRE_GRENADE_SLUGS,
 }
 
@@ -517,11 +512,15 @@ _GRENADE_SELECT_SQL = text(
 
 async def _fetch_grenades(db: AsyncSession, match_id: int) -> Sequence[Any]:
     return (
-        await db.execute(
-            _GRENADE_SELECT_SQL,
-            {"match_id": match_id, "max_pts": _GRENADE_DOWNSAMPLE_POINTS},
+        (
+            await db.execute(
+                _GRENADE_SELECT_SQL,
+                {"match_id": match_id, "max_pts": _GRENADE_DOWNSAMPLE_POINTS},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
 
 def _build_grenades(
@@ -580,7 +579,7 @@ def _build_grenades(
             for f in flashes:
                 if flash_owner.get(f.id) != grenade_id:
                     continue
-                for p in (f.affected_players or []):
+                for p in f.affected_players or []:
                     duration = float(p.get("blind_duration_seconds") or 0.0)
                     victim_id = p.get("steam_id")
                     # Self-flash (thrower walked into their own flash). awpy
@@ -666,22 +665,24 @@ def _detonation_tick(traj: Any, tick_throw: int | None) -> int | None:
     return None
 
 
-async def _fetch_highlights(
-    db: AsyncSession, match_id: int
-) -> Sequence[HighlightCandidate]:
+async def _fetch_highlights(db: AsyncSession, match_id: int) -> Sequence[HighlightCandidate]:
     # ``matches.steam_match_id`` is the same int we receive as ``match_id``
     # everywhere else — HighlightCandidate.match_id is keyed on it directly,
     # so we don't need the Match row in hand to issue this fetch.
     return (
-        await db.execute(
-            select(HighlightCandidate)
-            .where(HighlightCandidate.match_id == match_id)
-            .order_by(
-                HighlightCandidate.significance_score.desc(),
-                HighlightCandidate.round_number,
+        (
+            await db.execute(
+                select(HighlightCandidate)
+                .where(HighlightCandidate.match_id == match_id)
+                .order_by(
+                    HighlightCandidate.significance_score.desc(),
+                    HighlightCandidate.round_number,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
 
 def _build_highlights(rows: Sequence[HighlightCandidate]) -> list[HighlightRead]:
@@ -832,12 +833,14 @@ async def get_tick_range(
     # missed kill-sparse windows (long zero_damage rounds, slow eco
     # rounds, the round-end window itself).
     all_rounds = (
-        await db.execute(
-            select(Round)
-            .where(Round.match_id == match_id)
-            .order_by(Round.round_number)
+        (
+            await db.execute(
+                select(Round).where(Round.match_id == match_id).order_by(Round.round_number)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     round_numbers = {
         int(r.round_number)
         for r in all_rounds
@@ -855,8 +858,8 @@ async def get_tick_range(
         kill_filters.append(Kill.tick >= start_tick)
         kill_filters.append(Kill.tick <= end_tick)
     kill_rows = (
-        await db.execute(select(Kill).where(*kill_filters).order_by(Kill.tick))
-    ).scalars().all()
+        (await db.execute(select(Kill).where(*kill_filters).order_by(Kill.tick))).scalars().all()
+    )
     kills = [
         TickRangeKill(
             tick=int(k.tick),
@@ -970,11 +973,7 @@ async def get_tick_range(
             start_tick=start_tick,
             end_tick=end_tick,
         )
-        flashes = [
-            _build_flash_event(f)
-            for f in flash_rows
-            if f.tick_detonated is not None
-        ]
+        flashes = [_build_flash_event(f) for f in flash_rows if f.tick_detonated is not None]
 
     bomb_events: list[TickRangeBombEvent] = []
     round_infos: list[TickRangeRoundInfo] = []
@@ -1012,7 +1011,10 @@ async def get_tick_range(
 
         round_meta = [r for r in all_rounds if int(r.round_number) in round_numbers]
         for rnd in round_meta:
-            if rnd.bomb_plant_tick is not None and start_tick <= int(rnd.bomb_plant_tick) <= end_tick:
+            if (
+                rnd.bomb_plant_tick is not None
+                and start_tick <= int(rnd.bomb_plant_tick) <= end_tick
+            ):
                 bomb_events.append(
                     TickRangeBombEvent(
                         kind="plant",

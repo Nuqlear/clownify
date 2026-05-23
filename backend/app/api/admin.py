@@ -73,15 +73,12 @@ async def list_players(
         .scalar_subquery()
     )
 
-    base = (
-        select(
-            Player,
-            PlayerCredentials.is_active,
-            PlayerCredentials.onboarded_at,
-            last_match_subq.label("last_match_played_at"),
-        )
-        .outerjoin(PlayerCredentials, PlayerCredentials.steam_id == Player.steam_id)
-    )
+    base = select(
+        Player,
+        PlayerCredentials.is_active,
+        PlayerCredentials.onboarded_at,
+        last_match_subq.label("last_match_played_at"),
+    ).outerjoin(PlayerCredentials, PlayerCredentials.steam_id == Player.steam_id)
     if q:
         pattern = f"%{q.strip()}%"
         base = base.where(
@@ -96,9 +93,7 @@ async def list_players(
     total = await db.scalar(select(func.count()).select_from(base.subquery()))
 
     page_stmt = (
-        base.order_by(desc(Player.is_friend), desc(Player.last_seen_at))
-        .limit(limit)
-        .offset(offset)
+        base.order_by(desc(Player.is_friend), desc(Player.last_seen_at)).limit(limit).offset(offset)
     )
     rows = (await db.execute(page_stmt)).all()
 
@@ -310,9 +305,7 @@ async def list_matches(
         pattern = f"%{q.strip()}%"
         base = base.where(func.cast(Match.steam_match_id, sa.String).ilike(pattern))
 
-    total = await db.scalar(
-        select(func.count()).select_from(base.subquery())
-    )
+    total = await db.scalar(select(func.count()).select_from(base.subquery()))
 
     page_stmt = base.order_by(Match.played_at.desc()).limit(limit).offset(offset)
     rows = (await db.execute(page_stmt)).scalars().all()
@@ -446,9 +439,7 @@ async def delete_match(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
     reverted_players = 0
     if match.match_type == "inhouse":
-        later = await rating_service.players_with_later_inhouse_events(
-            db, match_id=match_id
-        )
+        later = await rating_service.players_with_later_inhouse_events(db, match_id=match_id)
         if later:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -457,9 +448,7 @@ async def delete_match(
                     "rating event — delete those matches first"
                 ),
             )
-        reverted_players = await rating_service.revert_inhouse_rating(
-            db, match_id=match_id
-        )
+        reverted_players = await rating_service.revert_inhouse_rating(db, match_id=match_id)
     await db.delete(match)
     await db.commit()
     return {

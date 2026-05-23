@@ -41,7 +41,9 @@ async def steam_login() -> RedirectResponse:
 
 
 @router.get("/steam/callback")
-async def steam_callback(request: Request, db: AsyncSession = Depends(get_session)) -> RedirectResponse:
+async def steam_callback(
+    request: Request, db: AsyncSession = Depends(get_session)
+) -> RedirectResponse:
     """Steam bounces back here with openid.* params; verify, then session+redirect."""
     settings = get_settings()
     query = dict(request.query_params)

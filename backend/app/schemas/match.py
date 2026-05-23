@@ -185,8 +185,8 @@ class DuelRow(BaseModel):
     weapon_kills: dict[str, int]
     he_damage: int
     molotov_damage: int
-    flashes_landed: int          # # of flashbang detonations that blinded this victim
-    blind_seconds: float          # total blind time delivered to this victim
+    flashes_landed: int  # # of flashbang detonations that blinded this victim
+    blind_seconds: float  # total blind time delivered to this victim
 
 
 class GrenadeRead(BaseModel):

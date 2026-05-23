@@ -76,15 +76,13 @@ def build_matchzy_config(
         "team1": {
             "name": "Team B",
             "players": {
-                str(sid): player_display_names.get(sid, str(sid))
-                for sid in team_b_player_ids
+                str(sid): player_display_names.get(sid, str(sid)) for sid in team_b_player_ids
             },
         },
         "team2": {
             "name": "Team A",
             "players": {
-                str(sid): player_display_names.get(sid, str(sid))
-                for sid in team_a_player_ids
+                str(sid): player_display_names.get(sid, str(sid)) for sid in team_a_player_ids
             },
         },
     }

@@ -26,9 +26,9 @@ def annotate_bomb_events(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         return
     rounds_by_num = {r.round_number: r for r in rounds}
 
-    for event_row in bomb.filter(
-        bomb[AwpyColumn.EVENT.value] == BombEvent.PLANT.value
-    ).iter_rows(named=True):
+    for event_row in bomb.filter(bomb[AwpyColumn.EVENT.value] == BombEvent.PLANT.value).iter_rows(
+        named=True
+    ):
         meta = rounds_by_num.get(int(event_row.get(AwpyColumn.ROUND_NUM.value) or 0))
         if meta is None:
             continue
@@ -44,9 +44,9 @@ def annotate_bomb_events(rounds: list[RoundMeta], parsed: ParsedDemo) -> None:
         if all(v is not None for v in (x, y, z)):
             meta.bomb_plant_position = {"x": float(x), "y": float(y), "z": float(z)}
 
-    for event_row in bomb.filter(
-        bomb[AwpyColumn.EVENT.value] == BombEvent.DEFUSE.value
-    ).iter_rows(named=True):
+    for event_row in bomb.filter(bomb[AwpyColumn.EVENT.value] == BombEvent.DEFUSE.value).iter_rows(
+        named=True
+    ):
         meta = rounds_by_num.get(int(event_row.get(AwpyColumn.ROUND_NUM.value) or 0))
         if meta is None:
             continue

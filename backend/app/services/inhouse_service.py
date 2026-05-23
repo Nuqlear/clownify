@@ -100,19 +100,21 @@ async def ratings_by_id(
     if not steam_ids:
         return {}
     rows = (
-        await db.execute(
-            select(PlayerInhouseRating).where(
-                PlayerInhouseRating.season_id == season_id,
-                PlayerInhouseRating.player_steam_id.in_(steam_ids),
+        (
+            await db.execute(
+                select(PlayerInhouseRating).where(
+                    PlayerInhouseRating.season_id == season_id,
+                    PlayerInhouseRating.player_steam_id.in_(steam_ids),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return {r.player_steam_id: r.rating for r in rows}
 
 
-async def premier_ranks_by_id(
-    db: AsyncSession, *, steam_ids: list[int]
-) -> dict[int, int]:
+async def premier_ranks_by_id(db: AsyncSession, *, steam_ids: list[int]) -> dict[int, int]:
     """Latest known Premier CS Rating per player across all Premier matches.
 
     One ``DISTINCT ON`` does the per-player tail in a single round-trip.
@@ -486,9 +488,7 @@ async def delete(db: AsyncSession, *, lobby_id: int) -> None:
         InhouseLobbyStatus.CANCELLED.value,
         InhouseLobbyStatus.COMPLETE.value,
     ):
-        raise LobbyNotTerminalError(
-            "lobby is still in flight — cancel it before deleting"
-        )
+        raise LobbyNotTerminalError("lobby is still in flight — cancel it before deleting")
     await db.execute(sa_delete(InhouseLobby).where(InhouseLobby.id == lobby_id))
     await db.commit()
 

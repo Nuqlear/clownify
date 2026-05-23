@@ -44,20 +44,41 @@ from app.analysis.stats.base import ComputeContext, StatComputer
 
 
 # Drop-worthy items — see purchases.py for the matching pickup-slug list.
-PRIMARY_WEAPONS: frozenset[str] = frozenset({
-    # Rifles
-    "ak47", "m4a1", "m4a4", "famas", "galilar", "sg553", "aug",
-    # Snipers
-    "awp", "ssg08", "scar20", "g3sg1",
-    # SMGs
-    "mp9", "mp7", "p90", "mac10", "ump45", "bizon", "mp5sd",
-    # Shotguns
-    "mag7", "sawedoff", "nova", "xm1014",
-    # LMGs
-    "m249", "negev",
-    # Heavy pistol that AWPers often drop
-    "deagle",
-})
+PRIMARY_WEAPONS: frozenset[str] = frozenset(
+    {
+        # Rifles
+        "ak47",
+        "m4a1",
+        "m4a4",
+        "famas",
+        "galilar",
+        "sg553",
+        "aug",
+        # Snipers
+        "awp",
+        "ssg08",
+        "scar20",
+        "g3sg1",
+        # SMGs
+        "mp9",
+        "mp7",
+        "p90",
+        "mac10",
+        "ump45",
+        "bizon",
+        "mp5sd",
+        # Shotguns
+        "mag7",
+        "sawedoff",
+        "nova",
+        "xm1014",
+        # LMGs
+        "m249",
+        "negev",
+        # Heavy pistol that AWPers often drop
+        "deagle",
+    }
+)
 
 # Bridge between ``item_purchase`` event's human-readable names and
 # ``item_pickup`` event's internal slugs. Pickups always use the
@@ -171,7 +192,7 @@ def compute_drops(
     credit: dict[int, int] = defaultdict(int)
     for rn, events in events_by_round.items():
         events.sort(key=lambda e: (e[0], 0 if e[3] == "purchase" else 1))
-        owner: dict[str, int] = {}   # slug -> current owner
+        owner: dict[str, int] = {}  # slug -> current owner
         transferred: set[str] = set()  # slugs already credited this round
         for _tick, slug, sid, kind in events:
             if kind == "purchase":
@@ -213,7 +234,7 @@ def _normalise_item(item: str) -> str:
     s = item.lower()
     for prefix in ("weapon_", "item_"):
         if s.startswith(prefix):
-            s = s[len(prefix):]
+            s = s[len(prefix) :]
     s = s.replace(" ", "").replace("-", "").replace("&", "").replace(".", "")
     return _PURCHASE_TO_PICKUP_SLUG.get(s, s)
 

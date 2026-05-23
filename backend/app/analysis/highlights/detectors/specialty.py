@@ -1,14 +1,14 @@
 """Specialty-kill + mechanical detectors.
 
-  * ``SpecialtyKillsDetector`` — one row per knife / grenade / smoke kill
-    (emits the relevant ``HighlightType`` per row).
-  * ``NoscopeKillDetector`` — one row per AWP/SSG no-scope kill.
-  * ``AwpCollatDetector`` — two AWP kills inside the same bullet's tick
-    window (pen double).
-  * ``MultiBlindDetector`` — one flash that blinded 2+ enemies for ≥ 1s
-    each.
-  * ``FlashAssistRoundDetector`` — friend set up 2+ flash-assisted kills
-    in one round.
+* ``SpecialtyKillsDetector`` — one row per knife / grenade / smoke kill
+  (emits the relevant ``HighlightType`` per row).
+* ``NoscopeKillDetector`` — one row per AWP/SSG no-scope kill.
+* ``AwpCollatDetector`` — two AWP kills inside the same bullet's tick
+  window (pen double).
+* ``MultiBlindDetector`` — one flash that blinded 2+ enemies for ≥ 1s
+  each.
+* ``FlashAssistRoundDetector`` — friend set up 2+ flash-assisted kills
+  in one round.
 """
 
 from __future__ import annotations

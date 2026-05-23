@@ -49,9 +49,7 @@ from app.settings import Settings, get_settings
 log = logging.getLogger(__name__)
 
 
-async def claim_one(
-    *, lease_ttl_seconds: int, max_attempts: int
-) -> InhouseLobby | None:
+async def claim_one(*, lease_ttl_seconds: int, max_attempts: int) -> InhouseLobby | None:
     """Single-shot claim against its own session. Returns the row or None."""
     async with async_session_maker() as db:
         return await inhouse_service.claim_pending_launch(
@@ -71,9 +69,7 @@ async def _heartbeat_loop(lobby_id: int, interval_seconds: float, stop: asyncio.
     while not stop.is_set():
         try:
             async with async_session_maker() as db:
-                still_owned = await inhouse_service.heartbeat_launch(
-                    db, lobby_id=lobby_id
-                )
+                still_owned = await inhouse_service.heartbeat_launch(db, lobby_id=lobby_id)
             if not still_owned:
                 log.warning(
                     "inhouse-worker: lobby %s no longer in_progress (cancelled?); "

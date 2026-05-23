@@ -389,9 +389,7 @@ async def process_match(match_id: int) -> None:
         # demoparser2's player_blind event has neither round_num nor
         # is_teammate. Backfill both now that we have rounds + rosters, so
         # both stat computation and flash persistence see correct values.
-        parsed.flashes = enrich_flashes(
-            parsed.flashes, parsed.rounds, rosters, parsed.grenades
-        )
+        parsed.flashes = enrich_flashes(parsed.flashes, parsed.rounds, rosters, parsed.grenades)
 
         ctx = ComputeContext(
             parsed=parsed,
@@ -437,9 +435,7 @@ async def process_match(match_id: int) -> None:
         if match_type == "inhouse":
             async with async_session_maker() as db:
                 lobby = (
-                    await db.execute(
-                        select(InhouseLobby).where(InhouseLobby.match_id == match_id)
-                    )
+                    await db.execute(select(InhouseLobby).where(InhouseLobby.match_id == match_id))
                 ).scalar_one_or_none()
             if lobby is not None:
                 roster = set(lobby.team_a_player_ids) | set(lobby.team_b_player_ids)
@@ -503,9 +499,7 @@ async def process_match(match_id: int) -> None:
             try:
                 await refresh_player_profiles(stale_player_ids)
             except Exception:
-                log.exception(
-                    "parser: post-commit profile refresh failed for match=%s", match_id
-                )
+                log.exception("parser: post-commit profile refresh failed for match=%s", match_id)
     except Exception as e:
         log.exception("parser: persist failed for match=%s", match_id)
         async with async_session_maker() as db:
@@ -544,9 +538,7 @@ def _apply_context_weights(
         actor_streak_broken = False
         actor_side = parse_side(h.actor_side)
         if actor_side is not None:
-            streak = team_losing_streak(
-                rounds, actor_side, up_to_round=round_meta.round_number
-            )
+            streak = team_losing_streak(rounds, actor_side, up_to_round=round_meta.round_number)
             actor_streak_broken = streak >= STREAK_BREAKER_THRESHOLD
         p_w = play_weight(
             round_meta,
@@ -615,9 +607,7 @@ async def main() -> None:
             # Both ``do_download`` and ``process_match`` already handle their
             # own DB writes on failure paths; this catches programming
             # errors that escape both. Don't leave the loop wedged.
-            log.exception(
-                "parser-worker: %s job for match=%s raised", claim.kind, claim.match_id
-            )
+            log.exception("parser-worker: %s job for match=%s raised", claim.kind, claim.match_id)
 
     log.info("parser-worker exiting")
 

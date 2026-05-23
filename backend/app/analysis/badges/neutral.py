@@ -25,14 +25,18 @@ def _q_c4_courier(i: BadgeInput) -> bool:
 
 RULES: dict[BadgeType, BadgeRule] = {
     BadgeType.ANCIENT_ONE: BadgeRule(
-        BadgeType.ANCIENT_ONE, "Ancient One",
+        BadgeType.ANCIENT_ONE,
+        "Ancient One",
         "Outlasts the action — alive for most of the round.",
-        "neutral", _q_ancient_one,
+        "neutral",
+        _q_ancient_one,
     ),
     BadgeType.C4_COURIER: BadgeRule(
-        BadgeType.C4_COURIER, "C4 courier",
+        BadgeType.C4_COURIER,
+        "C4 courier",
         "Often the one planting the bomb.",
-        "neutral", _q_c4_courier,
+        "neutral",
+        _q_c4_courier,
     ),
 }
 
