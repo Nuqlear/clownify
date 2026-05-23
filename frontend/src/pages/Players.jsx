@@ -197,17 +197,7 @@ export function Players() {
             borderRadius: "var(--radius-lg)",
           }}
         >
-          {source === "inhouse" ? (
-            <>
-              no inhouse matches yet — admins can create one from{" "}
-              <Link to="/admin/inhouse/lobbies/new" style={{ color: "var(--accent)" }}>
-                /admin/inhouse/lobbies/new
-              </Link>
-              .
-            </>
-          ) : (
-            "no one meets these filters yet. lower the bar."
-          )}
+          no one meets these filters yet. lower the bar.
         </div>
       )}
 

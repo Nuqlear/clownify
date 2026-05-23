@@ -4,7 +4,7 @@ CLUSTER    := clownify
 # against the developer's active kubectl context being something else
 # entirely (and against `make cluster` no longer switching it; see
 # scripts/cluster-up.sh's --kubeconfig-switch-context=false).
-KUBECTL    := kubectl --context=k3d-$(CLUSTER)
+KUBECTL    := HTTP_PROXY= kubectl --context=k3d-$(CLUSTER)
 KCTX_NS    := -n clownify
 TILT       := tilt
 # Tilt has no --context flag; instead we point it at a per-cluster

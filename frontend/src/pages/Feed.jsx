@@ -107,19 +107,9 @@ export function Feed() {
             borderRadius: "var(--radius-lg)",
           }}
         >
-          {source === "inhouse"
-            ? (
-              <>
-                no inhouse matches yet — admins can create one from{" "}
-                <a href="/admin/inhouse/lobbies/new" style={{ color: "var(--accent)" }}>
-                  /admin/inhouse/lobbies/new
-                </a>
-                .
-              </>
-            )
-            : friends.length === 0
-              ? "no matches yet. play one."
-              : "no matches include all of those friends. try fewer."}
+          {friends.length === 0
+            ? "no matches yet. play one."
+            : "no matches include all of those friends. try fewer."}
         </div>
       )}
 
