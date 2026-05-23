@@ -13,7 +13,12 @@
 #
 # Optional (defaults match the base image):
 #   CS2_PORT          — UDP game port (default 27015)
-#   CS2_MAXPLAYERS    — max concurrent players (default 10)
+#   CS2_MAXPLAYERS    — total connection slots (default 11 = 10 humans + 1
+#                       SourceTV bot). SourceTV registers as a client and
+#                       consumes a slot; sizing this at 10 makes the 10th
+#                       human player hit "server full". `sv_visiblemaxplayers`
+#                       is pinned to 10 below so the browser still reports
+#                       a 10-player lobby.
 #   CS2_STARTMAP      — boot map; matchzy overrides on loadmatch (default de_inferno)
 
 set -euo pipefail
@@ -28,7 +33,7 @@ STEAMCMDDIR="${STEAMCMDDIR:-/home/steam/steamcmd}"
 STEAMAPPVALIDATE="${STEAMAPPVALIDATE:-0}"
 
 CS2_PORT="${CS2_PORT:-27015}"
-CS2_MAXPLAYERS="${CS2_MAXPLAYERS:-10}"
+CS2_MAXPLAYERS="${CS2_MAXPLAYERS:-11}"
 CS2_STARTMAP="${CS2_STARTMAP:-de_inferno}"
 
 CSGO_DIR="${STEAMAPPDIR}/game/csgo"
