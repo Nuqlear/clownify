@@ -84,6 +84,37 @@ def test_ace_only_for_friend_actor() -> None:
     assert aces[0].round_number == 5
 
 
+def test_ace_excludes_team_kills() -> None:
+    """4 enemies + 1 teammate kill ≠ ace. Premier friendly-fire is reduced
+    but still possible (utility, knife), so the detector must filter.
+    """
+    parsed = ParsedDemo(
+        kills=_kills(
+            [
+                # friend (id=1) on T side: 4 CT kills + 1 teammate kill (id=2)
+                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 5, "tick": 110, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 5, "tick": 120, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {"round_num": 5, "tick": 130, "attacker_steamid": 1, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                # teammate kill — should NOT count toward the 5
+                {"round_num": 5, "tick": 140, "attacker_steamid": 1, "victim_steamid": 2, "victim_side": "T", "weapon": "hegrenade", "penetrated": False, "thrusmoke": False},
+            ]
+        )
+    )
+
+    highlights = detect_highlights(
+        parsed,
+        rounds=[RoundMeta(round_number=5)],
+        rosters={5: _roster([1, 2], [21, 22, 23, 24])},
+        friend_steam_ids={1, 2},
+    )
+
+    assert not any(h.type == "ace" for h in highlights)
+    # Multi-kill burst should also stop at 4, not 5.
+    bursts = [h for h in highlights if h.type.startswith("multi_kill_")]
+    assert all(h.type != "multi_kill_5_in_5s" for h in bursts)
+
+
 def test_base_scores_pinned_to_catalog() -> None:
     """Pin the new catalog's base scores. Changes here are intentional."""
     assert BASE_SCORES["ace"] == 100

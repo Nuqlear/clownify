@@ -115,6 +115,20 @@ def multi_kill_rounds_sum() -> ColumnElement[Any]:
     )
 
 
+def kd_ratio_pooled() -> ColumnElement[Any]:
+    """Pooled (round-weighted) K/D across the window.
+
+    ``SUM(kills) * 1.0 / SUM(deaths)``, NULL when SUM(deaths) is 0. Pooled
+    rather than ``AVG(kd_ratio)`` so the aggregate has a clean verbal
+    meaning ("X kills per Y deaths") and so per-side splits and the overall
+    number agree arithmetically — ``AVG`` of per-match ratios is biased
+    upward by the asymmetry of the ratio function.
+    """
+    deaths = func.sum(MatchPlayerStats.deaths)
+    kills = func.sum(MatchPlayerStats.kills)
+    return case((deaths > 0, kills * 1.0 / deaths), else_=None)
+
+
 # Time-window filters ------------------------------------------------------
 
 
@@ -258,6 +272,7 @@ __all__ = [
     "clutches_won_sum",
     "inhouse_season_filter",
     "inhouse_season_join_needed",
+    "kd_ratio_pooled",
     "losses_sum_expr",
     "match_type_filter",
     "match_window_filter",

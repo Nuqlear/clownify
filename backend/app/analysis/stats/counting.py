@@ -48,7 +48,7 @@ def compute_counting_stats(
 
     _count_kills_and_specialties(parsed, s, rosters)
     _count_damages(parsed, s, rosters)
-    _count_multi_kills(parsed, stats)
+    _count_multi_kills(parsed, stats, rosters)
     _count_mvp(mvp_steam_ids_per_round, s)
     _count_openings(opening_killer_per_round, opening_victim_per_round, s, rosters)
     if rosters is not None and round_winner_sides is not None:
@@ -143,7 +143,11 @@ def _count_damages(
             get(victim).damage_taken += amount
 
 
-def _count_multi_kills(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> None:
+def _count_multi_kills(
+    parsed: ParsedDemo,
+    stats: dict[int, PlayerStats],
+    rosters: Mapping[int, Mapping[int, str]] | None,
+) -> None:
     if parsed.kills is None:
         return
     per_round_kills: dict[int, Counter[int]] = defaultdict(Counter)
@@ -153,6 +157,13 @@ def _count_multi_kills(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> Non
         victim = to_int(row.get("victim_steamid"))
         if round_num is None or attacker is None or attacker == victim:
             continue
+        # Team kills don't count toward multi-kill tiers — a 4-enemies +
+        # 1-teammate round is not a "5K", same rule as AceDetector.
+        if rosters is not None and victim is not None:
+            attacker_side = _side_for(rosters, round_num, attacker)
+            victim_side = _side_for(rosters, round_num, victim)
+            if attacker_side is not None and attacker_side is victim_side:
+                continue
         per_round_kills[round_num][attacker] += 1
 
     for killer_counts in per_round_kills.values():

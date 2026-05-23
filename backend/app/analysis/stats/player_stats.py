@@ -147,6 +147,10 @@ class PlayerStats:
         rating = 0.0073 * KAST + 0.3591 * KPR - 0.5329 * DPR
                + 0.2372 * Impact + 0.0032 * ADR + 0.1587
         Impact = 2.13 * KPR + 0.42 * APR - 0.41
+
+        The published formula is a linear regression fit to HLTV.org pages,
+        so it can extrapolate below zero for tail performances (low kills,
+        high deaths). HLTV.org itself clamps the display at 0 — match that.
         """
         if num_rounds <= 0:
             return None
@@ -164,7 +168,7 @@ class PlayerStats:
             + 0.0032 * adr_val
             + 0.1587
         )
-        return round(rating, 3)
+        return max(0.0, round(rating, 3))
 
 
 def adr(rec: PlayerStats, num_rounds: int) -> float | None:

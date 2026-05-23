@@ -111,3 +111,13 @@ def test_hltv_rating_formula_smoke() -> None:
     # rating = 0.0073*75 + 0.3591*0.833 - 0.5329*0.625 + 0.2372*1.434 + 0.0032*70.83 + 0.1587
     #        ≈ 0.5475 + 0.299 - 0.333 + 0.340 + 0.227 + 0.159 ≈ 1.24
     assert 1.0 <= rating <= 1.5
+
+
+def test_hltv_rating_clamped_at_zero() -> None:
+    """The flashed.gg linear regression extrapolates below zero for tail
+    performances. We clamp at 0 to match HLTV.org's own display behaviour."""
+    rec = PlayerStats(steam_id=1, kills=1, deaths=18, assists=1, damage_dealt=80)
+    rec.kast_rounds = 5
+    rating = rec.hltv_rating(24)
+    # Raw formula value is ≈ -0.135 for these inputs; clamp pulls it to 0.
+    assert rating == 0.0

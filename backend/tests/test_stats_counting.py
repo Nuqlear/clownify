@@ -107,6 +107,33 @@ def test_multi_kill_counters() -> None:
     assert stats[2].multi_3k == 0
 
 
+def test_multi_kill_excludes_teammate_kills() -> None:
+    """4 enemy kills + 1 teammate kill counts as a 4K, not a 5K."""
+    parsed = ParsedDemo(
+        kills=_kills(
+            [
+                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "assister_steamid": None, "weapon": "ak47", "headshot": False},
+                {"round_num": 1, "tick": 110, "attacker_steamid": 1, "victim_steamid": 22, "assister_steamid": None, "weapon": "ak47", "headshot": False},
+                {"round_num": 1, "tick": 120, "attacker_steamid": 1, "victim_steamid": 23, "assister_steamid": None, "weapon": "ak47", "headshot": False},
+                {"round_num": 1, "tick": 130, "attacker_steamid": 1, "victim_steamid": 24, "assister_steamid": None, "weapon": "ak47", "headshot": False},
+                # teammate frag (player 2 is on T with player 1) — must not lift the tier to 5K
+                {"round_num": 1, "tick": 140, "attacker_steamid": 1, "victim_steamid": 2, "assister_steamid": None, "weapon": "hegrenade", "headshot": False},
+            ]
+        )
+    )
+    stats = compute_counting_stats(
+        parsed,
+        num_rounds=1,
+        mvp_steam_ids_per_round={},
+        opening_killer_per_round={},
+        opening_victim_per_round={},
+        rosters={1: {1: "T", 2: "T", 21: "CT", 22: "CT", 23: "CT", 24: "CT"}},
+        round_winner_sides={1: "T"},
+    )
+    assert stats[1].multi_4k == 1
+    assert stats[1].multi_5k == 0
+
+
 def test_damage_and_adr() -> None:
     parsed = ParsedDemo(
         damages=_damages(

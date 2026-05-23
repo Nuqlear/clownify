@@ -33,6 +33,7 @@ from app.services._sqlx import (
     clutches_won_sum,
     inhouse_season_filter,
     inhouse_season_join_needed,
+    kd_ratio_pooled,
     losses_sum_expr,
     match_type_filter,
     match_window_filter,
@@ -89,7 +90,7 @@ def _survival_percent() -> ColumnElement[Any]:
 
 _METRICS: dict[LeaderboardMetric, MetricBuilder] = {
     "rating_hltv":              lambda: func.avg(MatchPlayerStats.rating_hltv),
-    "kd_ratio":                 lambda: func.avg(MatchPlayerStats.kd_ratio),
+    "kd_ratio":                 kd_ratio_pooled,
     "adr":                      lambda: func.avg(MatchPlayerStats.adr),
     "kast_percent":             lambda: func.avg(MatchPlayerStats.kast_percent),
     "headshot_percent":         lambda: func.avg(MatchPlayerStats.headshot_percent),
@@ -155,7 +156,7 @@ async def get_leaderboard(
             func.count(func.distinct(Match.steam_match_id)).label("matches_played"),
             metric_expr.label("metric_value"),
             func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
-            func.avg(MatchPlayerStats.kd_ratio).label("kd_ratio"),
+            kd_ratio_pooled().label("kd_ratio"),
             func.avg(MatchPlayerStats.adr).label("adr"),
             func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
             func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),

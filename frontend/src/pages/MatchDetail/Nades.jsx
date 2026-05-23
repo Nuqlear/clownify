@@ -26,6 +26,12 @@ import { SortHeader, useSort } from "./_sort.jsx";
 
 const CANVAS = 520;
 
+// Players who died within this many ticks before the nade's detonation
+// still render on the radar, marked as dead — they explain damage rows
+// where the victim is no longer alive at the snapped tick. 3s at 64
+// tickrate; matches SELF_FLASH_DEATH_WINDOW_TICKS server-side.
+const RECENT_DEATH_GRACE_TICKS = 3 * 64;
+
 const GRENADE_COLORS = {
   smoke:      { dot: "var(--fg-muted)",      track: "rgba(180,180,180,0.7)",       land: "rgba(180,180,180,0.35)" },
   flashbang:  { dot: "rgb(255,242,150)",     track: "rgba(255,242,150,0.85)",      land: "rgba(255,242,150,0.4)" },
@@ -172,24 +178,23 @@ export function Nades({ match }) {
     focusTick,
   );
 
-  // Snapshot tick stride is 8 Hz so dead players "stick" at their last stored
-  // position — without this set they render as live dots that haven't moved
-  // since the moment they died. Mirrors MatchReplay.jsx: prefer the real
-  // is_alive flag, fall back to walking the kills table for matches parsed
-  // before tick_snapshots.is_alive was captured.
-  const deadByNow = useMemo(() => {
-    const set = new Set();
-    if (!focusGrenade || focusTick == null) return set;
+  // Walk the kills table to figure out who's dead at the nade's detonation,
+  // and how long ago they died. Players within the grace window still
+  // render — they're who took the damage on this nade row — but get a
+  // dead-marker style so they aren't mistaken for live witnesses. Players
+  // dead longer than the grace window are filtered out entirely.
+  const deathInfoByPlayer = useMemo(() => {
+    const map = new Map();  // steam_id (string) → death tick
+    if (!focusGrenade || focusTick == null) return map;
     for (const k of match.kills ?? []) {
-      if (k.round_number === focusGrenade.round_number && k.tick <= focusTick) {
-        set.add(k.victim_steam_id);
-      }
+      if (k.round_number !== focusGrenade.round_number) continue;
+      if (k.tick > focusTick) continue;
+      const sid = String(k.victim_steam_id);
+      const existing = map.get(sid);
+      if (existing == null || k.tick > existing) map.set(sid, k.tick);
     }
-    for (const p of snapshot?.players ?? []) {
-      if (p.is_alive === false) set.add(p.steam_id);
-    }
-    return set;
-  }, [focusGrenade, focusTick, match.kills, snapshot]);
+    return map;
+  }, [focusGrenade, focusTick, match.kills]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -400,24 +405,37 @@ export function Nades({ match }) {
               );
             })}
             {focusGrenade && snapshot && (snapshot.players ?? []).map((sp) => {
-              if (deadByNow.has(sp.steam_id)) return null;
+              const sid = String(sp.steam_id);
+              const deathTick = deathInfoByPlayer.get(sid);
+              // Filter out players who died longer ago than the grace window
+              // — they're not relevant to this nade's effect. The snapshot
+              // also carries an is_alive flag; trust the kills table only
+              // (it has the precise tick), so we never drop a player who's
+              // still genuinely alive due to a stale is_alive bit.
+              const isDead = deathTick != null;
+              if (isDead && focusTick - deathTick > RECENT_DEATH_GRACE_TICKS) {
+                return null;
+              }
               const playerMeta = players[sp.steam_id];
               const pt = project({ x: sp.x, y: sp.y });
               if (!pt) return null;
               const isThrower = sp.steam_id === focusGrenade.thrower_steam_id;
               const side = playerMeta?.side_start;
-              const color = isThrower
+              const liveColor = isThrower
                 ? "var(--positive)"
                 : side === "T"
                   ? "var(--orange-400)"
                   : side === "CT"
                     ? "var(--info)"
                     : "var(--fg-3)";
+              const color = isDead ? "var(--fg-muted)" : liveColor;
               // Only draw the sight arm when we have a real yaw — matches
               // written before the parser captured ``yaw`` store 0, which
               // would make every dot face east. The dot alone is still
               // useful for "where was X standing when this nade landed".
-              const hasYaw = Number.isFinite(sp.yaw) && sp.yaw !== 0;
+              // Skip the yaw line for dead players — they're not looking
+              // anywhere meaningful at this point.
+              const hasYaw = !isDead && Number.isFinite(sp.yaw) && sp.yaw !== 0;
               const yawRad = hasYaw ? (sp.yaw * Math.PI) / 180 : 0;
               const dx = hasYaw ? Math.cos(yawRad) * 9 * inv : 0;
               const dy = hasYaw ? -Math.sin(yawRad) * 9 * inv : 0;
@@ -426,7 +444,7 @@ export function Nades({ match }) {
                 ? (aliasTag(playerMeta) ?? displayName(playerMeta))
                 : sp.steam_id;
               return (
-                <g key={`pp-${sp.steam_id}`}>
+                <g key={`pp-${sp.steam_id}`} opacity={isDead ? 0.55 : 1}>
                   {hasYaw && (
                     <line
                       x1={pt[0]} y1={pt[1]}
@@ -445,8 +463,27 @@ export function Nades({ match }) {
                     <title>
                       {playerMeta ? displayName(playerMeta) : sp.steam_id}
                       {isThrower ? " (thrower)" : ""}
+                      {isDead ? " (dead)" : ""}
                     </title>
                   </circle>
+                  {/* Strike-through X for recently-dead players so they're
+                      visually distinct from live witnesses on the radar. */}
+                  {isDead && (
+                    <>
+                      <line
+                        x1={pt[0] - r} y1={pt[1] - r}
+                        x2={pt[0] + r} y2={pt[1] + r}
+                        stroke="var(--negative)"
+                        strokeWidth={1.5 * inv}
+                      />
+                      <line
+                        x1={pt[0] - r} y1={pt[1] + r}
+                        x2={pt[0] + r} y2={pt[1] - r}
+                        stroke="var(--negative)"
+                        strokeWidth={1.5 * inv}
+                      />
+                    </>
+                  )}
                   <text
                     x={pt[0]} y={pt[1] - r - 4 * inv}
                     fill={isThrower ? "var(--fg-0)" : playerMeta?.is_friend ? "var(--fg-1)" : "var(--fg-2)"}
@@ -522,6 +559,7 @@ export function Nades({ match }) {
             <>
               <span><span style={{ color: "var(--orange-400)" }}>●</span> T at detonation</span>
               <span><span style={{ color: "var(--info)" }}>●</span> CT at detonation</span>
+              <span><span style={{ color: "var(--negative)" }}>✕</span> killed within 3s</span>
             </>
           )}
         </div>

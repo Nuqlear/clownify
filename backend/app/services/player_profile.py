@@ -55,6 +55,7 @@ from app.models.inhouse_lobby import InhouseLobby
 from app.services._sqlx import (
     inhouse_season_filter,
     inhouse_season_join_needed,
+    kd_ratio_pooled,
     losses_sum_expr,
     match_type_filter,
     match_window_filter,
@@ -223,7 +224,7 @@ async def _player_key_stats(
             ).label("ties"),
             func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
             func.avg(MatchPlayerStats.adr).label("adr"),
-            func.avg(MatchPlayerStats.kd_ratio).label("kd_ratio"),
+            kd_ratio_pooled().label("kd_ratio"),
             func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
             func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),
             func.sum(
@@ -404,7 +405,7 @@ async def _player_map_breakdown(
             losses_sum_expr(win).label("losses"),
             func.avg(MatchPlayerStats.rating_hltv).label("rating_hltv"),
             func.avg(MatchPlayerStats.adr).label("adr"),
-            func.avg(MatchPlayerStats.kd_ratio).label("kd_ratio"),
+            kd_ratio_pooled().label("kd_ratio"),
             func.avg(MatchPlayerStats.kast_percent).label("kast_percent"),
             func.avg(MatchPlayerStats.headshot_percent).label("headshot_percent"),
             func.sum(MatchPlayerStats.util_damage_total).label("util_damage_total"),

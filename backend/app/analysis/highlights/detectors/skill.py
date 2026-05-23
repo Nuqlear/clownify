@@ -27,7 +27,11 @@ UTIL_HEAVY_DAMAGE_THRESHOLD = 50
 
 
 class AceDetector(Detector):
-    """5-kill rounds. Aces always emit; doubles/triples/quads don't."""
+    """5-kill rounds. Aces always emit; doubles/triples/quads don't.
+
+    Team-kills don't count toward the 5: a 4-enemies-plus-1-teammate round
+    is not an ace.
+    """
 
     key = HighlightType.ACE
 
@@ -35,6 +39,8 @@ class AceDetector(Detector):
         by_round: dict[int, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
         for k in ctx.iter_kills():
             if not ctx.is_friend(k.attacker) or k.attacker == k.victim:
+                continue
+            if ctx.are_teammates(k.round_num, k.attacker, k.victim):
                 continue
             assert k.attacker is not None  # narrowed by is_friend
             by_round[k.round_num][k.attacker].append(k.tick)
@@ -71,6 +77,8 @@ class MultiKillBurstDetector(Detector):
         by_player: dict[tuple[int, int], list[int]] = defaultdict(list)
         for k in ctx.iter_kills():
             if not ctx.is_friend(k.attacker) or k.attacker == k.victim:
+                continue
+            if ctx.are_teammates(k.round_num, k.attacker, k.victim):
                 continue
             assert k.attacker is not None
             by_player[(k.round_num, k.attacker)].append(k.tick)
