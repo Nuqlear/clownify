@@ -24,6 +24,8 @@ def parse_demo(path: str) -> ParsedDemo:
     from awpy import Demo
     from demoparser2 import DemoParser
 
+    _ensure_awpy_empty_grenade_patch()
+
     demo = Demo(path)
     demo.parse(player_props=EXTRA_PLAYER_PROPS)
 
@@ -107,6 +109,58 @@ def _attr_or_none(obj: Any, name: str) -> Any:
     except AttributeError:
         return df
     return df
+
+
+_AWPY_GRENADE_PATCHED = False
+
+
+def _ensure_awpy_empty_grenade_patch() -> None:
+    """Wrap ``awpy.Demo.parse_grenades`` for the zero-grenade demo case.
+
+    demoparser2's ``parse_grenades()`` returns a DataFrame with **zero
+    rows AND zero columns** when no grenades were thrown in the demo
+    (verified empirically on a 2-round CS2 demo with 20k+ ticks — the
+    demo itself is fine, demoparser2 just drops the schema). awpy 2.x's
+    ``Demo.parse_grenades`` then calls ``.select("thrower_steamid", ...)``
+    on the 0-column frame and raises ``ColumnNotFoundError``, which
+    aborts the entire ``Demo.parse()`` call. Even if we let parse_grenades
+    return an empty frame, awpy's ``parse()`` immediately runs
+    ``self.grenades.filter(pl.col("tick").is_in(self.in_play_ticks))``
+    and trips on the missing ``tick`` column.
+
+    The fix: return an empty Polars DataFrame **with the expected schema**
+    (matching awpy.Demo.parse_grenades' returned columns), so the
+    downstream ``.filter`` is a no-op instead of an exception.
+    ``_attr_or_none`` then maps the empty frame to ``None`` and the
+    persistence layer's existing "table absent" handling takes over.
+    """
+    global _AWPY_GRENADE_PATCHED
+    if _AWPY_GRENADE_PATCHED:
+        return
+    from awpy import Demo
+    import polars as pl
+
+    # Schema mirrors awpy.Demo.parse_grenades' final .select(...) list.
+    empty_schema = {
+        "thrower_steamid": pl.Utf8,
+        "thrower": pl.Utf8,
+        "grenade_type": pl.Utf8,
+        "tick": pl.Int64,
+        "X": pl.Float64,
+        "Y": pl.Float64,
+        "Z": pl.Float64,
+        "entity_id": pl.Int64,
+    }
+    original = Demo.parse_grenades
+
+    def _safe_parse_grenades(self: Any) -> Any:
+        try:
+            return original(self)
+        except pl.exceptions.ColumnNotFoundError:
+            return pl.DataFrame(schema=empty_schema)
+
+    Demo.parse_grenades = _safe_parse_grenades
+    _AWPY_GRENADE_PATCHED = True
 
 
 def _header_to_dict(header: Any) -> dict[str, Any]:

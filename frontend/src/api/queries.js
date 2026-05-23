@@ -258,7 +258,14 @@ export function useDeleteMatch() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (matchId) => api.del(`/api/admin/matches/${matchId}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-matches"] }),
+    onSuccess: (_, matchId) => {
+      qc.invalidateQueries({ queryKey: ["admin-matches"] });
+      qc.removeQueries({ queryKey: ["match", matchId] });
+      qc.invalidateQueries({ queryKey: ["feed"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-lobbies"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-lobby"] });
+      qc.invalidateQueries({ queryKey: ["matches"] });
+    },
   });
 }
 
@@ -450,6 +457,19 @@ export function useCancelInhouseLobby() {
       qc.invalidateQueries({ queryKey: ["inhouse-status"] });
       qc.invalidateQueries({ queryKey: ["inhouse-lobbies"] });
       qc.invalidateQueries({ queryKey: ["inhouse-lobby", lobbyId] });
+    },
+  });
+}
+
+export function useDeleteInhouseLobby() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lobbyId) => api.del(`/api/admin/inhouse/lobbies/${lobbyId}`),
+    onSuccess: (_, lobbyId) => {
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
+      qc.invalidateQueries({ queryKey: ["inhouse-lobbies"] });
+      qc.removeQueries({ queryKey: ["inhouse-lobby", lobbyId] });
+      qc.invalidateQueries({ queryKey: ["feed"] });
     },
   });
 }

@@ -3,7 +3,7 @@
 // the design-system kit (MatchDetail.jsx mockup), and the tab strip is the
 // underline-on-active variant from the same source.
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import {
   Link,
   NavLink,
@@ -11,10 +11,11 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useParams,
 } from "react-router-dom";
 
-import { useMatch } from "../../api/queries.js";
+import { useCurrentUser, useDeleteMatch, useMatch } from "../../api/queries.js";
 import { ErrorBox, Loading } from "../../components/Loading.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Icon } from "../../components/ui/Icon.jsx";
@@ -48,7 +49,11 @@ const TABS = [
 
 export function MatchDetail() {
   const { matchId } = useParams();
+  const navigate = useNavigate();
   const { data, isLoading, isError, error } = useMatch(matchId);
+  const me = useCurrentUser();
+  const deleteMut = useDeleteMatch();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const location = useLocation();
 
   if (isLoading) return <Loading label="loading match…" />;
@@ -57,18 +62,42 @@ export function MatchDetail() {
   const base = `/match/${matchId}`;
   const onBase = location.pathname === base || location.pathname === `${base}/`;
   const friendsInMatch = data.players.filter((p) => p.is_friend);
+  const isAdmin = me.data?.is_admin === true;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Button
-        variant="ghost"
-        size="sm"
-        as={Link}
-        to="/"
-        style={{ alignSelf: "flex-start", padding: "4px 8px", color: "var(--fg-3)" }}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
       >
-        <Icon name="arrowL" size={12} /> back to feed
-      </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          as={Link}
+          to="/"
+          style={{ padding: "4px 8px", color: "var(--fg-3)" }}
+        >
+          <Icon name="arrowL" size={12} /> back to feed
+        </Button>
+        {isAdmin && (
+          <AdminDeleteControl
+            confirmDelete={confirmDelete}
+            setConfirmDelete={setConfirmDelete}
+            onDelete={() =>
+              deleteMut.mutate(matchId, {
+                onSuccess: () => navigate("/"),
+              })
+            }
+            deletePending={deleteMut.isPending}
+            isInhouse={data.source === "inhouse"}
+          />
+        )}
+      </div>
+      {deleteMut.error && <ErrorBox error={deleteMut.error} />}
 
       <MatchHeader match={data} friendsInMatch={friendsInMatch} />
 
@@ -87,6 +116,52 @@ export function MatchDetail() {
           <Route path="head" element={<Head match={data} />} />
         </Routes>
       </Suspense>
+    </div>
+  );
+}
+
+// Admin-only "delete match" affordance with confirm step. For inhouse
+// matches the backend reverts player ratings before deletion, but only
+// when this is the latest rating event for every affected player —
+// otherwise it returns 409 and the ErrorBox above relays the message.
+function AdminDeleteControl({
+  confirmDelete,
+  setConfirmDelete,
+  onDelete,
+  deletePending,
+  isInhouse,
+}) {
+  if (!confirmDelete) {
+    return (
+      <Button variant="danger" size="sm" onClick={() => setConfirmDelete(true)}>
+        delete match
+      </Button>
+    );
+  }
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <span
+        style={{
+          fontFamily: "var(--font-mono)",
+          fontSize: 11,
+          color: "var(--fg-3)",
+        }}
+      >
+        {isInhouse
+          ? "ratings will be reverted (only if this is the latest inhouse match)"
+          : "this is permanent"}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => setConfirmDelete(false)}
+        disabled={deletePending}
+      >
+        back
+      </Button>
+      <Button variant="danger" size="sm" onClick={onDelete} disabled={deletePending}>
+        {deletePending ? "deleting…" : "confirm delete"}
+      </Button>
     </div>
   );
 }

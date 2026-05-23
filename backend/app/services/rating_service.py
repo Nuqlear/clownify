@@ -21,9 +21,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.inhouse.rating import TeamResult, compute_deltas
 from app.models.inhouse_lobby import InhouseLobby
@@ -232,4 +233,73 @@ async def _upsert_player_rating(
     await db.execute(stmt)
 
 
-__all__ = ["apply_inhouse_rating", "RatingApplyError"]
+async def players_with_later_inhouse_events(
+    db: AsyncSession, *, match_id: int
+) -> list[int]:
+    """Return steam_ids that have a newer rating event than this match's.
+
+    Used as the safety gate for ``revert_inhouse_rating``: reverting an
+    older match's deltas would clobber subsequent rating updates that
+    were computed against post-this-match state. Empty list = this match
+    is the latest rating event for every player it touched.
+
+    Ordering uses ``inhouse_rating_history.id`` (BIGSERIAL) rather than
+    ``created_at`` so two history rows with the same wall-clock timestamp
+    still order deterministically.
+    """
+    later = aliased(InhouseRatingHistory)
+    stmt = (
+        select(InhouseRatingHistory.player_steam_id)
+        .select_from(InhouseRatingHistory)
+        .join(
+            later,
+            (later.player_steam_id == InhouseRatingHistory.player_steam_id)
+            & (later.id > InhouseRatingHistory.id),
+        )
+        .where(InhouseRatingHistory.match_id == match_id)
+        .distinct()
+    )
+    return [int(sid) for (sid,) in (await db.execute(stmt)).all()]
+
+
+async def revert_inhouse_rating(db: AsyncSession, *, match_id: int) -> int:
+    """Undo the rating impact of an inhouse match on ``player_inhouse_rating``.
+
+    Resets each affected player's current rating to ``rating_before`` from
+    their history row for this match and decrements ``games_played`` by 1.
+    Does NOT delete the history rows — the caller's ``db.delete(match)``
+    cascade does (``inhouse_rating_history.match_id`` is ON DELETE CASCADE).
+    Does NOT commit.
+
+    Caller MUST verify ``players_with_later_inhouse_events(match_id)`` is
+    empty first — otherwise this clobbers later rating events with stale
+    pre-match values. Returns the number of player rows touched.
+    """
+    history_rows = (
+        await db.execute(
+            select(InhouseRatingHistory).where(InhouseRatingHistory.match_id == match_id)
+        )
+    ).scalars().all()
+    now = _now()
+    for row in history_rows:
+        await db.execute(
+            update(PlayerInhouseRating)
+            .where(
+                PlayerInhouseRating.season_id == row.season_id,
+                PlayerInhouseRating.player_steam_id == row.player_steam_id,
+            )
+            .values(
+                rating=row.rating_before,
+                games_played=PlayerInhouseRating.games_played - 1,
+                updated_at=now,
+            )
+        )
+    return len(history_rows)
+
+
+__all__ = [
+    "apply_inhouse_rating",
+    "players_with_later_inhouse_events",
+    "revert_inhouse_rating",
+    "RatingApplyError",
+]

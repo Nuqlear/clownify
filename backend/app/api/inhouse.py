@@ -27,7 +27,7 @@ import json
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -293,6 +293,29 @@ async def admin_cancel_lobby(
     )
 
 
+@router.delete(
+    "/api/admin/inhouse/lobbies/{lobby_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def admin_delete_lobby(
+    lobby_id: int,
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> Response:
+    """Hard-delete a terminal-status lobby (cancelled or complete).
+
+    Pending/live lobbies must be cancelled first — a 409 is returned so
+    the UI can prompt the admin to hit cancel before delete.
+    """
+    try:
+        await inhouse_service.delete(db, lobby_id=lobby_id)
+    except inhouse_service.LobbyNotTerminalError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    except inhouse_service.LobbyError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # ===========================================================================
 # Public: read views
 # ===========================================================================
@@ -491,42 +514,51 @@ async def matchzy_event_webhook(
 @router.post("/api/inhouse/webhooks/demo")
 async def matchzy_demo_webhook(
     request: Request,
-    file: UploadFile,
     db: AsyncSession = Depends(get_session),
 ) -> PlainTextResponse:
-    """matchzy POSTs a multipart body with the finished demo + matchid.
+    """matchzy POSTs the .dem as raw ``application/octet-stream`` bytes.
 
-    matchid is delivered as a form field by the upstream plugin. Auth
-    is the static ``X-Matchzy-Auth`` header (matchzy 0.8.15 cannot sign
-    bodies — multipart boundaries are randomised, and matchzy only
-    appends a single header KV per cvar pair). We delegate to
-    ``inhouse_service`` for the DB write; the S3 write lives here
-    because the route owns the upload stream.
+    matchzy 0.8.15's ``UploadFileAsync`` (Utility.cs:1855-1900) builds a
+    ``ByteArrayContent`` from the demo file and attaches metadata via
+    custom HTTP headers — NOT multipart. The matchid arrives as
+    ``MatchZy-MatchId`` (and a duplicate ``Get5-MatchId`` for the get5
+    panel ecosystem). Auth is the static ``X-Matchzy-Auth`` header set
+    via the ``matchzy_demo_upload_header_key/_value`` cvars.
+
+    The demo body is stored at the same S3 key the parser-worker reads
+    (``decompressed_key(synth_match_id)`` = ``{id}.dem``) so the
+    existing claim/parse loop picks it up with no extra plumbing.
     """
     _verify_matchzy_token(request)
 
-    form = await request.form()
-    matchid_raw = form.get("matchid")
-    matchid = matchid_raw if isinstance(matchid_raw, str) else None
+    matchid = request.headers.get("MatchZy-MatchId") or request.headers.get("Get5-MatchId")
     if not matchid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="missing matchid form field",
+            detail="missing MatchZy-MatchId header",
         )
-    demo_bytes = await file.read()
+
+    demo_bytes = await request.body()
+    if not demo_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="empty demo body",
+        )
+
+    # matches.steam_match_id is bigint; matchzy ids may not fit, so
+    # we synthesise one by hashing the matchid string (stable across
+    # duplicate webhook deliveries).
+    synth_match_id = int.from_bytes(matchid.encode("utf-8"), "big", signed=False) & ((1 << 63) - 1)
 
     settings = get_settings()
-    s3_key = f"demos/inhouse-{matchid}.dem.bz2"
-    from app.storage import s3_client
+    from app.storage import decompressed_key, s3_client
 
     async with s3_client() as s3:
-        await s3.put_object(Bucket=settings.s3_bucket, Key=s3_key, Body=demo_bytes)  # type: ignore[attr-defined]
-
-    # Build a factory that the service uses to insert the matches row.
-    # The matches.steam_match_id is uint64; matchzy ids aren't ints, so
-    # we synthesise one by hashing the matchid (stable, idempotent
-    # across duplicate webhook deliveries).
-    synth_match_id = int.from_bytes(matchid.encode("utf-8"), "big", signed=False) & ((1 << 63) - 1)
+        await s3.put_object(  # type: ignore[attr-defined]
+            Bucket=settings.s3_bucket,
+            Key=decompressed_key(synth_match_id),
+            Body=demo_bytes,
+        )
 
     def make_match() -> Match:
         return Match(

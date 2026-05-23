@@ -8,10 +8,11 @@
 // what the API gave us.
 
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   useCancelInhouseLobby,
   useCurrentUser,
+  useDeleteInhouseLobby,
   useInhouseLobby,
 } from "../../api/queries.js";
 import { Card } from "../../components/ui/Card.jsx";
@@ -54,10 +55,13 @@ const LAUNCH_LABEL = {
 
 export function LobbyDetail() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const lobby = useInhouseLobby(id);
   const me = useCurrentUser();
   const cancelMut = useCancelInhouseLobby();
+  const deleteMut = useDeleteInhouseLobby();
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (lobby.isLoading) return <Loading label="loading lobby…" />;
   if (lobby.isError) return <ErrorBox error={lobby.error} />;
@@ -97,8 +101,17 @@ export function LobbyDetail() {
           })
         }
         cancelPending={cancelMut.isPending}
+        confirmDelete={confirmDelete}
+        setConfirmDelete={setConfirmDelete}
+        onDelete={() =>
+          deleteMut.mutate(id, {
+            onSuccess: () => navigate("/"),
+          })
+        }
+        deletePending={deleteMut.isPending}
       />
       {cancelMut.error && <ErrorBox error={cancelMut.error} />}
+      {deleteMut.error && <ErrorBox error={deleteMut.error} />}
 
       <TeamCard label="Team A" players={data.team_a} sortParamKey="ta_sort" />
       <TeamCard label="Team B" players={data.team_b} sortParamKey="tb_sort" />
@@ -131,8 +144,17 @@ function HeroHeader({
   setConfirmCancel,
   onCancel,
   cancelPending,
+  confirmDelete,
+  setConfirmDelete,
+  onDelete,
+  deletePending,
 }) {
   const canCancel = isAdmin && lobby.status !== "complete" && !cancelled;
+  // Delete is the terminal-state counterpart of cancel: once the lobby
+  // is cancelled or complete, an admin can wipe the row. Pending/live
+  // lobbies must hit cancel first (the backend returns 409 otherwise).
+  const canDelete =
+    isAdmin && (lobby.status === "cancelled" || lobby.status === "complete");
   const launching =
     !cancelled &&
     (lobby.launch_status === "queued" || lobby.launch_status === "in_progress");
@@ -209,6 +231,22 @@ function HeroHeader({
             </div>
           )
         )}
+        {canDelete && (
+          !confirmDelete ? (
+            <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+              delete lobby
+            </Button>
+          ) : (
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button variant="ghost" onClick={() => setConfirmDelete(false)} disabled={deletePending}>
+                back
+              </Button>
+              <Button variant="danger" onClick={onDelete} disabled={deletePending}>
+                {deletePending ? "deleting…" : "confirm delete"}
+              </Button>
+            </div>
+          )
+        )}
       </div>
 
       <div
@@ -220,7 +258,11 @@ function HeroHeader({
           flexWrap: "wrap",
         }}
       >
-        <Chip tone={STATUS_TONE[lobby.status] || "neutral"}>{lobby.status}</Chip>
+        <Chip tone={STATUS_TONE[lobby.status] || "neutral"}>
+          {lobby.status === "complete" && !lobby.match_id
+            ? "awaiting parse"
+            : lobby.status}
+        </Chip>
         <span
           style={{
             fontFamily: "var(--font-mono)",

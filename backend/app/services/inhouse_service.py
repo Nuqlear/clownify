@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +56,10 @@ class LobbyError(Exception):
 
 class LobbyLockedError(LobbyError):
     """Another lobby is already in flight (partial unique index conflict)."""
+
+
+class LobbyNotTerminalError(LobbyError):
+    """Delete attempted on a lobby that is still pending or live."""
 
 
 class _LifecycleLike(Protocol):
@@ -461,6 +466,33 @@ async def cancel(
     return row
 
 
+async def delete(db: AsyncSession, *, lobby_id: int) -> None:
+    """Hard-delete a lobby row. Only allowed for terminal-status lobbies.
+
+    Pending/live lobbies must be cancelled first — deleting one mid-flight
+    would orphan the cs2-server Pod and leave the launch worker chasing a
+    row that no longer exists. The single-concurrency partial unique index
+    only fires on pending/live, so deleting a cancelled/complete row never
+    affects the in-flight gate.
+
+    ``inhouse_lobbies.match_id`` FK to ``matches`` is ``ON DELETE SET
+    NULL`` from the matches side and not the other way around — deleting
+    the lobby leaves the linked Match row + its rating history intact.
+    """
+    row = await db.get(InhouseLobby, lobby_id)
+    if row is None:
+        raise LobbyError(f"lobby {lobby_id} not found")
+    if row.status not in (
+        InhouseLobbyStatus.CANCELLED.value,
+        InhouseLobbyStatus.COMPLETE.value,
+    ):
+        raise LobbyNotTerminalError(
+            "lobby is still in flight — cancel it before deleting"
+        )
+    await db.execute(sa_delete(InhouseLobby).where(InhouseLobby.id == lobby_id))
+    await db.commit()
+
+
 async def on_series_start(
     db: AsyncSession,
     *,
@@ -576,9 +608,11 @@ __all__ = [
     "InhousePreview",
     "LobbyError",
     "LobbyLockedError",
+    "LobbyNotTerminalError",
     "preview",
     "create_lobby",
     "cancel",
+    "delete",
     "on_series_start",
     "on_series_end",
     "on_demo_upload",

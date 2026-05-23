@@ -82,20 +82,31 @@ tar -xzf /opt/cs2-plugins/metamod.tar.gz -C "${CSGO_DIR}/"
 unzip -qo /opt/cs2-plugins/cssharp.zip -d "${CSGO_DIR}/"
 unzip -qo /opt/cs2-plugins/matchzy.zip -d "${CSGO_DIR}/"
 
-# matchzy's warmup.cfg ships `bot_kick` as line 1. In CS2/Source 2,
-# `bot_kick` (no arg) kicks the SourceTV (GOTV) bot along with AI bots,
-# because SourceTV registers as a "bot" client. matchzy re-execs
-# warmup.cfg around the knife→live transition, killing SourceTV. Without
-# a SourceTV slot, `tv_record` is a silent no-op (matchzy's
-# DemoManagement doesn't check tv_enable/SourceTV state) and the .dem
-# file is never written — matchzy's MatchEnd upload then fails with
-# `File not found`. `bot_quota 0` (already on line 2 of warmup.cfg) is
-# enough to keep AI bots out on its own.
-WARMUP_CFG="${CSGO_DIR}/cfg/MatchZy/warmup.cfg"
-if [[ -f "${WARMUP_CFG}" ]]; then
-    sed -i '/^bot_kick[[:space:]]*$/d' "${WARMUP_CFG}"
-    echo "cs2-server: stripped bot_kick from ${WARMUP_CFG} (SourceTV preservation)"
-fi
+# matchzy's `warmup.cfg` and `live.cfg` evict the SourceTV (GOTV) bot
+# two ways, and we have to neutralise both:
+#
+#   1. `bot_kick` (no arg) kicks every bot client — and CS2 registers
+#      SourceTV as a bot client. → strip the line.
+#   2. `bot_quota 0` drops the quota below the current bot count. CS2's
+#      quota enumerator includes the SourceTV slot, so the engine evicts
+#      it on the next tick. → replace with team-targeted kicks
+#      (`bot_kick T;bot_kick CT`) so AI bots still get cleared but
+#      SourceTV stays (its team is `Unassigned`, not T/CT).
+#
+# Without both patches, matchzy re-execs these cfgs at the knife→live
+# transition, SourceTV is kicked and immediately re-spawns in
+# `STEAM_ID_PENDING`, then matchzy's `tv_record` (DemoManagement.cs:51,
+# no readiness gate, no retry) silently fails — `MatchZy/<name>.dem` is
+# never written, and the MatchEnd upload errors with `File not found`.
+for CFG in "${CSGO_DIR}/cfg/MatchZy/warmup.cfg" "${CSGO_DIR}/cfg/MatchZy/live.cfg"; do
+    if [[ -f "${CFG}" ]]; then
+        sed -i \
+            -e '/^bot_kick[[:space:]]*$/d' \
+            -e 's/^bot_quota[[:space:]]\+0[[:space:]]*$/bot_kick T;bot_kick CT/' \
+            "${CFG}"
+        echo "cs2-server: patched ${CFG} (SourceTV preservation)"
+    fi
+done
 
 # CSS expects a metaplugins.ini entry pointing at its api.
 mkdir -p "${CSGO_DIR}/addons/metamod"
