@@ -51,15 +51,48 @@ from app.schemas.players import (
     TopWeaponRow,
     TrendPoint,
 )
+from app.models.inhouse_lobby import InhouseLobby
 from app.services._sqlx import (
+    inhouse_season_filter,
+    inhouse_season_join_needed,
     losses_sum_expr,
+    match_type_filter,
     match_window_filter,
     percent,
     player_match_filter,
     win_expr,
     wins_sum_expr,
 )
+
+
 from app.settings import get_settings
+
+
+def _scope_match_query(
+    stmt: Any, *, match_type: str | None, season_id: int | None
+) -> Any:
+    """Apply the match-type + inhouse-season filters to a query that
+    already joins ``Match``.
+
+    Callers must have already joined ``Match``. When the season filter is
+    active and the scope can include inhouse rows, we add the
+    ``InhouseLobby`` outerjoin so the WHERE clause has a column to
+    constrain.
+
+    Returns the (possibly augmented) statement. Typed as ``Any`` because
+    SQLAlchemy ``Select`` / ``CompoundSelect`` / ``Subquery``-target
+    statements all flow through here; the helper doesn't care which
+    construct is in play, only that ``Match`` is reachable from it.
+    """
+    conditions = list(match_type_filter(match_type))
+    conditions.extend(inhouse_season_filter(season_id, match_type))
+    if inhouse_season_join_needed(season_id, match_type):
+        stmt = stmt.outerjoin(
+            InhouseLobby, InhouseLobby.match_id == Match.steam_match_id
+        )
+    if conditions:
+        stmt = stmt.where(*conditions)
+    return stmt
 
 
 RECENT_MATCHES_LIMIT = 10
@@ -76,6 +109,7 @@ async def get_player_profile(
     since: datetime | None,
     until: datetime | None,
     match_type: str | None = None,
+    season_id: int | None = None,
 ) -> PlayerProfile | None:
     """Build the full profile payload for one friend within a date range.
 
@@ -84,36 +118,55 @@ async def get_player_profile(
     that case).
 
     ``match_type`` (``all`` | ``premier`` | ``competitive`` | ``wingman``
-    | ``inhouse``) scopes the aggregates to matches of that type. ``None``
-    or ``"all"`` = no filter. The sub-aggregator helpers will pick up
-    ``match_type_filter(match_type)`` over time; until they do, this is
-    documented at the route layer so the contract is stable and only
-    the implementation lags. See task 4.9 / openspec/changes/add-inhouse-league.
+    | ``inhouse``) scopes the aggregates to matches of that type.
+    ``season_id`` further restricts inhouse rows to one season; for
+    ``match_type='all'`` the season filter applies only to inhouse rows
+    and leaves Premier rows alone (see ``_sqlx.inhouse_season_filter``).
+    Both ``None`` = no filter.
     """
-    _ = match_type  # consumed by sub-aggregator helpers (rollout pending — task 4.9)
     player = await db.get(Player, steam_id)
     if player is None or not player.is_friend:
         return None
 
-    # Date filter applies only to the aggregate-style sections (key_stats,
-    # map_breakdown, synergy). Trend, recent matches, and recent highlights
-    # are always all-time so the "recent" panels stay populated. Badges window
-    # the player's last N matches (Settings.badge_match_window) — current form,
-    # not a career epitaph — independent of the profile date filter.
-    key_stats = await _player_key_stats(db, steam_id, since, until)
-    side_split = await _player_side_split(db, steam_id, since, until)
-    personal_bests = await _player_personal_bests(db, steam_id, since, until)
-    entry_trade_clutch = await _player_entry_trade_clutch(db, steam_id, since, until)
-    top_weapons = await _player_top_weapons(db, steam_id, since, until)
-    hit_groups = await _player_hit_groups(db, steam_id, since, until)
-    highlight_tally = await _player_highlight_tally(db, steam_id, since, until)
-    trend = await _player_trend(db, steam_id)
-    map_breakdown = await _player_map_breakdown(db, steam_id, since, until)
-    recent_matches = await _player_recent_matches(db, steam_id)
-    top_highlights, top_lowlights = await _player_top_highlights(db, steam_id, since, until)
-    synergy = await _player_synergy(db, steam_id, since, until)
-    badges = await _player_badges(db, steam_id)
+    # Premier rank is intentionally NOT match-type-scoped — it's a
+    # standalone "latest known Premier CSR" lookup that surfaces in the
+    # hero regardless of which ladder the user is browsing.
     premier_rank_current = await _player_premier_rank_current(db, steam_id)
+
+    # Every aggregate / list sub-section honors match_type + season_id so
+    # the page reads coherently in whichever scope the user picked in the
+    # topbar. Date filter applies only to the aggregate-style sections;
+    # trend / recent matches / recent highlights stay always-on so the
+    # "recent" panels stay populated. Badges window the last N matches.
+    mt = match_type
+    sid = season_id
+    key_stats = await _player_key_stats(db, steam_id, since, until, match_type=mt, season_id=sid)
+    side_split = await _player_side_split(db, steam_id, since, until, match_type=mt, season_id=sid)
+    personal_bests = await _player_personal_bests(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    entry_trade_clutch = await _player_entry_trade_clutch(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    top_weapons = await _player_top_weapons(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    hit_groups = await _player_hit_groups(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    highlight_tally = await _player_highlight_tally(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    trend = await _player_trend(db, steam_id, match_type=mt, season_id=sid)
+    map_breakdown = await _player_map_breakdown(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    recent_matches = await _player_recent_matches(db, steam_id, match_type=mt, season_id=sid)
+    top_highlights, top_lowlights = await _player_top_highlights(
+        db, steam_id, since, until, match_type=mt, season_id=sid
+    )
+    synergy = await _player_synergy(db, steam_id, since, until, match_type=mt, season_id=sid)
+    badges = await _player_badges(db, steam_id, match_type=mt, season_id=sid)
 
     return PlayerProfile(
         steam_id=str(player.steam_id),
@@ -146,6 +199,9 @@ async def _player_key_stats(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> PlayerKeyStats:
     win = win_expr()
     stmt = (
@@ -202,6 +258,7 @@ async def _player_key_stats(
         )
         .where(*player_match_filter(steam_id, since, until))
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     row = (await db.execute(stmt)).one()
     wins = int(row.wins or 0)
     losses = int(row.losses or 0)
@@ -215,7 +272,9 @@ async def _player_key_stats(
     # Fallback for legacy data without per-side counters: count rounds from
     # the rounds table for this player's matches in the window.
     if rounds_played == 0 and (util_damage > 0 or enemies_flashed_total > 0):
-        rounds_played = await _count_rounds_in_window(db, steam_id, since, until)
+        rounds_played = await _count_rounds_in_window(
+            db, steam_id, since, until, match_type=match_type, season_id=season_id
+        )
     return PlayerKeyStats(
         matches_played=int(row.matches_played or 0),
         wins=wins,
@@ -241,6 +300,9 @@ async def _count_rounds_in_window(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> int:
     stmt = (
         select(func.count())
@@ -253,6 +315,7 @@ async def _count_rounds_in_window(
         )
         .where(*match_window_filter(since, until))
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     return int((await db.execute(stmt)).scalar() or 0)
 
 
@@ -283,6 +346,9 @@ async def _player_premier_rank_current(
 async def _player_trend(
     db: AsyncSession,
     steam_id: int,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[TrendPoint]:
     stmt = (
         select(
@@ -304,6 +370,7 @@ async def _player_trend(
         .order_by(Match.played_at.desc())
         .limit(TREND_POINTS_LIMIT)
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     # Trend chart reads left-to-right oldest-first.
     return [
@@ -324,6 +391,9 @@ async def _player_map_breakdown(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[MapBreakdownRow]:
     win = win_expr()
     stmt = (
@@ -357,6 +427,7 @@ async def _player_map_breakdown(
         .group_by(Match.map)
         .order_by(desc("matches_played"))
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     out: list[MapBreakdownRow] = []
     for r in rows:
@@ -391,6 +462,9 @@ async def _player_map_breakdown(
 async def _player_recent_matches(
     db: AsyncSession,
     steam_id: int,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[RecentMatchRow]:
     stmt = (
         select(
@@ -420,6 +494,7 @@ async def _player_recent_matches(
         .order_by(Match.played_at.desc())
         .limit(RECENT_MATCHES_LIMIT)
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     if not rows:
         return []
@@ -502,6 +577,9 @@ async def _player_top_highlights(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> tuple[list[TopHighlightRow], list[TopHighlightRow]]:
     """Return (positives_with_neutral, lowlights), each sorted by significance.
 
@@ -523,6 +601,7 @@ async def _player_top_highlights(
             Match.played_at.desc(),
         )
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     positives: list[TopHighlightRow] = []
     lowlights: list[TopHighlightRow] = []
@@ -589,6 +668,9 @@ async def _player_personal_bests(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> PersonalBests:
     """Compute per-window personal bests.
 
@@ -612,6 +694,7 @@ async def _player_personal_bests(
             .order_by(desc("v"))
             .limit(1)
         )
+        stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
         row = (await db.execute(stmt)).one_or_none()
         if row is None or row.v is None:
             rows.append(_empty_personal_best(key, label))
@@ -630,16 +713,22 @@ async def _player_personal_bests(
             )
 
     # Longest kill — joins via the kills table on killer_steam_id.
-    longest = await _longest_kill(db, steam_id, since, until)
+    longest = await _longest_kill(
+        db, steam_id, since, until, match_type=match_type, season_id=season_id
+    )
     rows.append(longest)
 
     # Highest damage in a single round — aggregates the damages table per
     # (match, round).
-    high_dmg = await _highest_damage_round(db, steam_id, since, until)
+    high_dmg = await _highest_damage_round(
+        db, steam_id, since, until, match_type=match_type, season_id=season_id
+    )
     rows.append(high_dmg)
 
     # Biggest clutch: highest 1vN bucket the player won at least once.
-    biggest = await _biggest_clutch(db, steam_id, since, until)
+    biggest = await _biggest_clutch(
+        db, steam_id, since, until, match_type=match_type, season_id=season_id
+    )
     rows.append(biggest)
 
     return PersonalBests(rows=rows)
@@ -682,6 +771,9 @@ async def _longest_kill(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> PersonalBestRow:
     stmt = (
         select(
@@ -701,6 +793,7 @@ async def _longest_kill(
         .order_by(Kill.distance.desc())
         .limit(1)
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     row = (await db.execute(stmt)).one_or_none()
     label = "Longest kill"
     if row is None or row.distance is None:
@@ -723,6 +816,9 @@ async def _highest_damage_round(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> PersonalBestRow:
     """Highest single-round damage dealt — `SUM(damage) GROUP BY match, round`."""
     label = "Highest damage in a round"
@@ -744,6 +840,7 @@ async def _highest_damage_round(
         .order_by(desc("dmg"))
         .limit(1)
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     row = (await db.execute(stmt)).one_or_none()
     if row is None or row.dmg is None:
         return _empty_personal_best("highest_damage_round", label)
@@ -764,6 +861,9 @@ async def _biggest_clutch(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> PersonalBestRow:
     """Highest 1vN bucket the player has ever won in the window.
 
@@ -787,6 +887,7 @@ async def _biggest_clutch(
             .order_by(Match.played_at.desc())
             .limit(1)
         )
+        stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
         fb = (await db.execute(stmt)).one_or_none()
         if fb is not None:
             return PersonalBestRow(
@@ -809,6 +910,9 @@ async def _player_side_split(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> SideSplit | None:
     """Aggregate per-side counters over the window.
 
@@ -855,6 +959,7 @@ async def _player_side_split(
             *match_window_filter(since, until),
         )
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     row = (await db.execute(stmt)).one()
     t_rounds = int(row.t_rounds or 0)
     ct_rounds = int(row.ct_rounds or 0)
@@ -902,6 +1007,9 @@ async def _player_entry_trade_clutch(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> EntryTradeClutch:
     stmt = (
         select(
@@ -931,6 +1039,7 @@ async def _player_entry_trade_clutch(
             *match_window_filter(since, until),
         )
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     row = (await db.execute(stmt)).one()
 
     opening_kills = int(row.opening_kills or 0)
@@ -941,7 +1050,9 @@ async def _player_entry_trade_clutch(
     kills = int(row.kills or 0)
     deaths = int(row.deaths or 0)
 
-    entry_to_win = await _entry_to_round_win_percent(db, steam_id, since, until)
+    entry_to_win = await _entry_to_round_win_percent(
+        db, steam_id, since, until, match_type=match_type, season_id=season_id
+    )
 
     clutch_grid = [
         ClutchBucketRow(
@@ -973,6 +1084,9 @@ async def _entry_to_round_win_percent(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> float | None:
     """Of rounds where the player got the opening kill, what fraction did
     their team go on to win? Side attribution uses
@@ -1003,6 +1117,7 @@ async def _entry_to_round_win_percent(
             *match_window_filter(since, until),
         )
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     row = (await db.execute(stmt)).one()
     entries = int(row.entries or 0)
     wins = int(row.wins or 0)
@@ -1017,6 +1132,9 @@ async def _player_top_weapons(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[TopWeaponRow]:
     """Top weapons by kill count, with HS% and avg damage per kill.
 
@@ -1032,7 +1150,7 @@ async def _player_top_weapons(
     # to the victim of that kill, in the same round, on or before the kill
     # tick. LEFT JOIN so kills with no recorded damages (e.g. knife) still
     # appear with damage_chain = 0.
-    kill_damage = (
+    kill_damage_stmt = (
         select(
             Kill.id.label("kill_id"),
             Kill.weapon.label("weapon"),
@@ -1056,8 +1174,11 @@ async def _player_top_weapons(
             *match_window_filter(since, until),
         )
         .group_by(Kill.id, Kill.weapon, Kill.headshot)
-        .subquery()
     )
+    kill_damage_stmt = _scope_match_query(
+        kill_damage_stmt, match_type=match_type, season_id=season_id
+    )
+    kill_damage = kill_damage_stmt.subquery()
 
     stmt = (
         select(
@@ -1102,6 +1223,9 @@ async def _player_hit_groups(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[HitGroupRow]:
     stmt = (
         select(
@@ -1117,6 +1241,7 @@ async def _player_hit_groups(
         )
         .group_by(Damage.hitgroup)
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     by_raw: dict[str, int] = {r.hitgroup: int(r.damage or 0) for r in rows}
     bucket_totals: list[tuple[str, int]] = [
@@ -1141,6 +1266,9 @@ async def _player_highlight_tally(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> HighlightTally:
     stmt = (
         select(
@@ -1157,6 +1285,7 @@ async def _player_highlight_tally(
         .group_by(HighlightCandidate.type, HighlightCandidate.polarity)
         .order_by(desc("n"))
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     positive_rows: list[HighlightTallyRow] = []
     lowlight_rows: list[HighlightTallyRow] = []
@@ -1199,6 +1328,9 @@ def _highlight_label(type_key: str) -> str | None:
 async def _player_badges(
     db: AsyncSession,
     steam_id: int,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[str]:
     """Aggregate this player's stats + highlight counts over their most recent
     matches (Settings.badge_match_window) and run the badge classifier.
@@ -1207,12 +1339,18 @@ async def _player_badges(
 
     # Window the player's last N matches by played_at desc — badges describe
     # current form, so they ignore the profile's date filter but cap on count.
+    # When the user has a match-type / season filter on, restrict the
+    # window to matches matching that scope so badges describe form within
+    # that ladder rather than overall.
     recent_ids_stmt = (
         select(MatchPlayerStats.match_id)
         .join(Match, Match.steam_match_id == MatchPlayerStats.match_id)
         .where(MatchPlayerStats.steam_id == steam_id)
         .order_by(Match.played_at.desc())
         .limit(settings.badge_match_window)
+    )
+    recent_ids_stmt = _scope_match_query(
+        recent_ids_stmt, match_type=match_type, season_id=season_id
     )
     recent_match_ids = [r[0] for r in (await db.execute(recent_ids_stmt)).all()]
     if not recent_match_ids:
@@ -1404,6 +1542,9 @@ async def _player_synergy(
     steam_id: int,
     since: datetime | None,
     until: datetime | None,
+    *,
+    match_type: str | None = None,
+    season_id: int | None = None,
 ) -> list[SynergyRow]:
     """For every other friend, count matches-together and wins-together.
 
@@ -1452,6 +1593,7 @@ async def _player_synergy(
         .order_by(desc("matches_together"))
         .limit(SYNERGY_LIMIT)
     )
+    stmt = _scope_match_query(stmt, match_type=match_type, season_id=season_id)
     rows = (await db.execute(stmt)).all()
     out: list[SynergyRow] = []
     for r in rows:

@@ -139,10 +139,11 @@ export function usePlayers() {
   });
 }
 
-export function usePlayerProfile(steamId, { since, until, match_type } = {}) {
+export function usePlayerProfile(steamId, { since, until, match_type, season_id } = {}) {
   return useQuery({
-    queryKey: ["player", steamId, { since, until, match_type }],
-    queryFn: () => api.get(`/api/players/${steamId}`, { since, until, match_type }),
+    queryKey: ["player", steamId, { since, until, match_type, season_id }],
+    queryFn: () =>
+      api.get(`/api/players/${steamId}`, { since, until, match_type, season_id }),
     enabled: !!steamId,
     staleTime: 5_000,
     refetchOnWindowFocus: true,

@@ -34,10 +34,16 @@ async def player_profile(
     since: datetime | None = Query(default=None, description="ISO timestamp; matches with played_at >= since"),
     until: datetime | None = Query(default=None, description="ISO timestamp; matches with played_at < until"),
     match_type: str | None = Query(default=None, description="all|premier|competitive|wingman|inhouse; defaults to all"),
+    season_id: int | None = Query(default=None, description="Restrict inhouse rows to one season; premier rows unaffected"),
     db: AsyncSession = Depends(get_session),
 ) -> PlayerProfile:
     profile = await get_player_profile(
-        db, steam_id, since=since, until=until, match_type=match_type
+        db,
+        steam_id,
+        since=since,
+        until=until,
+        match_type=match_type,
+        season_id=season_id,
     )
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="player not found")

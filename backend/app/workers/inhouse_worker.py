@@ -111,7 +111,9 @@ def _push_match_config(lobby: InhouseLobby, settings: Settings) -> None:
         settings.cs2_rcon_port,
         settings.cs2_rcon_password,
     ) as rcon:
-        rcon.exec(f"matchzy_loadmatch_url {url}")
+        # Quote the URL: Source engine console parses // as a comment-to-end-of-line,
+        # which truncates an unquoted http:// URL to just "http:" before matchzy sees it.
+        rcon.exec(f'matchzy_loadmatch_url "{url}"')
 
 
 def _run_launch_blocking(

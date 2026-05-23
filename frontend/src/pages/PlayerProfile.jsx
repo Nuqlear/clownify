@@ -28,7 +28,15 @@ export function PlayerProfile() {
   const { steamId } = useParams();
   const [range, setRange] = useUrlDateRange();
   const [source] = useMatchTypeFilter();
-  const q = usePlayerProfile(steamId, { ...range, match_type: source });
+  const [seasonId] = useSeasonFilter();
+  // Premier matches have no season; pass the season filter only when the
+  // active scope can include inhouse rows (mirrors Feed/Leaderboard).
+  const seasonArg = source === "premier" ? undefined : seasonId ?? undefined;
+  const q = usePlayerProfile(steamId, {
+    ...range,
+    match_type: source,
+    season_id: seasonArg,
+  });
 
   if (q.isLoading) return <Loading label="loading profile…" />;
   if (q.isError) return <ErrorBox error={q.error} />;

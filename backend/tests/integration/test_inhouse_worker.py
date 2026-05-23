@@ -228,3 +228,51 @@ async def test_process_launch_handles_build_lifecycle_failure(
         assert row.launch_status == InhouseLobbyLaunchStatus.QUEUED.value
         assert row.launch_error is not None
         assert "build_lifecycle" in row.launch_error
+
+
+def test_push_match_config_quotes_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Source console treats // as a comment-to-end-of-line, so an unquoted
+    # http:// URL gets truncated to "http:" before matchzy sees it. Pin the
+    # quoted shape so we don't regress.
+    settings = get_settings().model_copy(
+        update={
+            "cs2_namespace": "clownify",
+            "cs2_rcon_service_host": "cs2-server-rcon.clownify.svc.cluster.local",
+            "cs2_rcon_port": 27015,
+            "cs2_rcon_password": "irrelevant",
+            "matchzy_config_auth_secret": "irrelevant",
+            "matchzy_config_auth_ttl_seconds": 900,
+        }
+    )
+
+    captured: list[str] = []
+
+    class _RecorderRcon:
+        def __init__(self, host: str, port: int, password: str) -> None:
+            pass
+
+        def __enter__(self) -> "_RecorderRcon":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def exec(self, command: str) -> str:
+            captured.append(command)
+            return ""
+
+    monkeypatch.setattr(inhouse_worker, "RconClient", _RecorderRcon)
+    monkeypatch.setattr(
+        inhouse_worker.config_token,
+        "issue",
+        lambda lobby_id, *, secret, ttl_seconds: "STUBTOKEN",
+    )
+
+    lobby = InhouseLobby(id=42)
+
+    inhouse_worker._push_match_config(lobby, settings)
+
+    assert captured == [
+        'matchzy_loadmatch_url "http://api.clownify.svc.cluster.local:8000'
+        '/api/inhouse/lobbies/42/matchzy-config?token=STUBTOKEN"'
+    ]

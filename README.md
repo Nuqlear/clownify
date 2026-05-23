@@ -233,6 +233,21 @@ for the full design.
    parser-worker just like a Premier demo and becomes a `match_type =
    "inhouse"` row in the `matches` table.
 
+### Tilt UI shows cs2-server as "Runtime Pending" — that's normal
+
+`cs2-server` idles at `replicas: 0`, so there is no Pod for Tilt to
+read runtime status from. The resource stays in **Runtime Pending**
+between lobbies and briefly flips to **Runtime Error** when a lobby
+ends (Tilt catches the Pod mid-Terminating). The Deployment itself is
+healthy — `kubectl --context=k3d-clownify -n clownify describe deploy
+cs2-server` will show `Available=True, Progressing=True` at `0/0`.
+
+Triggering an update from the Tilt UI in this state hangs forever
+because there is no Pod template change to roll out and no Pod to
+observe. To clear the UI noise, click the `cs2-prewarm` button — it
+does a controlled 0→1→0 cycle (and warms the CS2 install on the PVC
+as a bonus, cutting the next real launch from minutes to ~30–60s).
+
 ### Security notes
 
 The api Pod runs under a dedicated `clownify-api` ServiceAccount bound
