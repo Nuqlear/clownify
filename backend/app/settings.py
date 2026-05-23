@@ -101,6 +101,15 @@ class Settings(BaseSettings):
     badge_min_matches: int = 2
 
     # --- Inhouse league: cs2-server lifecycle + matchzy + ELO ---
+    # In-cluster base URL of the api Service. Used to build the URLs we hand
+    # to matchzy: the `matchzy_loadmatch_url` config-fetch endpoint and the
+    # event/demo webhook callbacks stamped into the config payload. cs2-server
+    # resolves this name from inside the pod network, so it MUST be the
+    # in-cluster Service DNS — never the public ingress (matchzy would
+    # otherwise re-enter via cluster ingress + TLS for every request).
+    # Default targets dev's `api` Service in the clownify namespace; the
+    # prod deploy overrides it because there the Service is `clownify-api`.
+    api_internal_base_url: str = "http://api.clownify.svc.cluster.local:8000"
     # The kubernetes namespace that hosts the cs2-server Deployment (lives
     # alongside api/parser-worker/etc).
     cs2_namespace: str = "clownify"

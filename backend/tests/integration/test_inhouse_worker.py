@@ -237,6 +237,7 @@ def test_push_match_config_quotes_url(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = get_settings().model_copy(
         update={
             "cs2_namespace": "clownify",
+            "api_internal_base_url": "http://api.clownify.svc.cluster.local:8000",
             "cs2_rcon_service_host": "cs2-server-rcon.clownify.svc.cluster.local",
             "cs2_rcon_port": 27015,
             "cs2_rcon_password": "irrelevant",

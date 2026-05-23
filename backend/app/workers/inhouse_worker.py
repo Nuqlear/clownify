@@ -103,7 +103,7 @@ def _push_match_config(lobby: InhouseLobby, settings: Settings) -> None:
         ttl_seconds=settings.matchzy_config_auth_ttl_seconds,
     )
     url = (
-        f"http://api.{settings.cs2_namespace}.svc.cluster.local:8000"
+        f"{settings.api_internal_base_url.rstrip('/')}"
         f"/api/inhouse/lobbies/{lobby.id}/matchzy-config?token={token}"
     )
     with RconClient(

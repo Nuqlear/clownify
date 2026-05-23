@@ -436,9 +436,9 @@ async def matchzy_config_fetch(
     names = {
         sid: (p.display_name or str(sid)) for sid, p in players.items()
     }
-    api_host = f"api.{settings.cs2_namespace}.svc.cluster.local"
-    event_url = f"http://{api_host}:8000/api/inhouse/webhooks/match-event"
-    demo_url = f"http://{api_host}:8000/api/inhouse/webhooks/demo"
+    api_base = settings.api_internal_base_url.rstrip("/")
+    event_url = f"{api_base}/api/inhouse/webhooks/match-event"
+    demo_url = f"{api_base}/api/inhouse/webhooks/demo"
 
     cfg = build_matchzy_config(
         matchzy_matchid=lobby.matchzy_matchid,
