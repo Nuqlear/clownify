@@ -18,8 +18,13 @@ import {
   prettyHighlightType,
 } from "../MatchCard.jsx";
 import { useHighlightTypeLookup } from "../../api/queries.js";
+import { SortHeader, useSort } from "../../pages/MatchDetail/_sort.jsx";
 import { fmtNumber, fmtRelativeTime } from "../../lib/format.js";
 import { mapMeta } from "../../lib/maps.js";
+
+// Compact header style so the shared SortHeader matches the tight feed-card
+// table (the page-level default padding would squish the narrow stat columns).
+const HEADER_STYLE = { padding: "4px 8px", fontSize: 10, letterSpacing: "0.06em" };
 
 function scoreLabel(status, a, b) {
   if (status === "complete" && a != null && b != null) return `${a}–${b}`;
@@ -52,6 +57,10 @@ export function InhouseMatchCard({ item }) {
     (pl) => pl.kills != null,
   );
   const columns = anyHasResults ? RESULT_COLUMNS : PREVIEW_COLUMNS;
+  // Default sort mirrors the canonical roster view: best player on top.
+  const defaultSort = anyHasResults
+    ? { key: "rating_hltv", direction: "desc" }
+    : { key: "ihr", direction: "desc" };
 
   // Route gating: link to the lobby for live/cancelled (so selected
   // players can grab connect-string); link to the match detail page
@@ -100,6 +109,7 @@ export function InhouseMatchCard({ item }) {
           players={p.team_a}
           score={p.team_a_score}
           columns={columns}
+          defaultSort={defaultSort}
         />
         <div
           aria-hidden
@@ -120,6 +130,7 @@ export function InhouseMatchCard({ item }) {
           players={p.team_b}
           score={p.team_b_score}
           columns={columns}
+          defaultSort={defaultSort}
         />
       </div>
 
@@ -159,7 +170,11 @@ function MapTile({ map }) {
 // Markup matches the LobbyDetail page's table style (compact <table>
 // with tabular-nums cells) so the feed card visually rhymes with the
 // canonical roster view a click away.
-function RosterTable({ label, players, score, columns }) {
+function RosterTable({ label, players, score, columns, defaultSort }) {
+  // Each team table sorts independently (local state — the feed can show
+  // many cards, so URL-backed sort would collide across them).
+  const sort = useSort(defaultSort);
+  const rows = sort.apply(players, columns);
   return (
     <div style={{ padding: "0 14px", minWidth: 0 }}>
       <div
@@ -209,29 +224,19 @@ function RosterTable({ label, players, score, columns }) {
         <thead>
           <tr>
             {columns.map((c) => (
-              <th
+              <SortHeader
                 key={c.key}
-                title={c.title}
-                style={{
-                  padding: "4px 8px",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 10,
-                  fontWeight: 500,
-                  color: "var(--fg-3)",
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                  textAlign: c.align === "left" ? "left" : "right",
-                  borderBottom: "1px solid var(--border)",
-                }}
-              >
-                {c.label}
-              </th>
+                column={c}
+                sort={sort}
+                align={c.align === "left" ? "left" : "right"}
+                style={HEADER_STYLE}
+              />
             ))}
           </tr>
         </thead>
         <tbody>
-          {players.map((pl, i) => {
-            const last = i === players.length - 1;
+          {rows.map((pl, i) => {
+            const last = i === rows.length - 1;
             const bb = last ? "none" : "1px solid var(--border)";
             return (
               <tr key={pl.steam_id}>
@@ -252,12 +257,15 @@ function RosterTable({ label, players, score, columns }) {
   );
 }
 
+const playerSortKey = (p) => (p.display_name || p.alias || "").toLowerCase();
+
 const PREVIEW_COLUMNS = [
   {
     key: "player",
     label: "player",
     align: "left",
     title: "rostered player",
+    valueOf: playerSortKey,
     fmt: (p) => <PlayerCell player={p} />,
   },
   {
@@ -265,6 +273,7 @@ const PREVIEW_COLUMNS = [
     label: "IHR",
     width: 64,
     title: "current inhouse rating (this season)",
+    valueOf: (p) => p.rating ?? -1,
     fmt: (p) => <InhouseRatingBadge rating={p.rating} />,
   },
   {
@@ -272,6 +281,7 @@ const PREVIEW_COLUMNS = [
     label: "M",
     width: 36,
     title: "lifetime inhouse matches",
+    valueOf: (p) => p.inhouse_matches_count ?? 0,
     fmt: (p) => p.inhouse_matches_count ?? 0,
   },
   {
@@ -279,6 +289,7 @@ const PREVIEW_COLUMNS = [
     label: "W%",
     width: 44,
     title: "lifetime inhouse win rate (ties excluded)",
+    valueOf: (p) => p.inhouse_winrate ?? -1,
     fmt: (p) => (p.inhouse_winrate == null ? "—" : `${Math.round(p.inhouse_winrate)}%`),
   },
 ];
@@ -289,6 +300,7 @@ const RESULT_COLUMNS = [
     label: "player",
     align: "left",
     title: "match player",
+    valueOf: playerSortKey,
     fmt: (p) => <PlayerCell player={p} />,
   },
   {
@@ -296,6 +308,7 @@ const RESULT_COLUMNS = [
     label: "IHR",
     width: 56,
     title: "inhouse rating for the lobby's season",
+    valueOf: (p) => p.rating ?? -1,
     fmt: (p) => <InhouseRatingBadge rating={p.rating} />,
   },
   {
@@ -303,6 +316,7 @@ const RESULT_COLUMNS = [
     label: "Δ",
     width: 44,
     title: "IHR change applied by this match",
+    valueOf: (p) => p.rating_delta ?? 0,
     fmt: (p) => <RatingDelta delta={p.rating_delta} />,
   },
   {
@@ -310,6 +324,7 @@ const RESULT_COLUMNS = [
     label: "K/D",
     width: 54,
     title: "kills / deaths",
+    valueOf: (p) => p.kills ?? -1,
     fmt: (p) => (
       <>
         {p.kills ?? "—"}
@@ -323,6 +338,7 @@ const RESULT_COLUMNS = [
     label: "ADR",
     width: 44,
     title: "average damage per round",
+    valueOf: (p) => p.adr ?? -1,
     fmt: (p) => fmtNumber(p.adr, 0),
   },
   {
@@ -330,6 +346,7 @@ const RESULT_COLUMNS = [
     label: "HLTV",
     width: 50,
     title: "HLTV 2.1 rating",
+    valueOf: (p) => p.rating_hltv ?? -1,
     fmt: (p) => <RatingCell player={p} />,
   },
   {
@@ -337,6 +354,7 @@ const RESULT_COLUMNS = [
     label: "top",
     width: 28,
     title: "top highlight type",
+    sortable: false,
     fmt: (p) => <TopHighlightCell type={p.top_highlight_type} />,
   },
 ];

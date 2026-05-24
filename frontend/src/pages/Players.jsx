@@ -65,6 +65,7 @@ const COLUMNS = [
 ];
 
 const DEFAULT_SORT = "rating_hltv";
+const INHOUSE_DEFAULT_SORT = "inhouse_rating_current";
 const DEFAULT_DIR = "desc";
 
 export function Players() {
@@ -74,7 +75,11 @@ export function Players() {
   const since = search.get("since") || null;
   const until = search.get("until") || null;
   const friends = parseCsv(search.get("friends"));
-  const sortKey = search.get("sort") || DEFAULT_SORT;
+  // Default sort follows the match-type filter: inhouse → inhouse rating,
+  // all/premier → HLTV. An explicit ?sort= (user clicked a header) wins.
+  const [source] = useMatchTypeFilter();
+  const defaultSort = source === "inhouse" ? INHOUSE_DEFAULT_SORT : DEFAULT_SORT;
+  const sortKey = search.get("sort") || defaultSort;
   const sortDir = search.get("dir") === "asc" ? "asc" : "desc";
 
   const setParam = (key, value) => {
@@ -105,7 +110,6 @@ export function Players() {
   // Always fetch with a stable backend metric; we re-sort on the client so
   // any column header is clickable without round-tripping. The response
   // already carries the strip stats per row.
-  const [source] = useMatchTypeFilter();
   const [seasonId] = useSeasonFilter();
   // Always forward the topbar season — backend ignores it for row filtering
   // when source=premier (no inhouse rows in play), but the IHR column needs

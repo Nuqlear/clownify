@@ -652,9 +652,9 @@ function InhouseRatingCell({ row }) {
         fontSize: 11,
         fontVariantNumeric: "tabular-nums",
       }}
-      title="Inhouse rating after this match (Δ from before)"
+      title="Inhouse rating entering this match (Δ applied by this match)"
     >
-      <InhouseRatingBadge rating={row.inhouse_rating_after} />
+      <InhouseRatingBadge rating={row.inhouse_rating_before} />
       <RatingDelta delta={row.inhouse_rating_delta} />
     </div>
   );

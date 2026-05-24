@@ -93,7 +93,7 @@ function compare(a, b) {
   return String(a).localeCompare(String(b));
 }
 
-export function SortHeader({ column, sort, align = "left" }) {
+export function SortHeader({ column, sort, align = "left", style = {} }) {
   const sortable = column.sortable !== false;
   const isActive = sortable && sort.key === column.key;
   const arrow = isActive ? (sort.direction === "asc" ? " ▲" : " ▼") : "";
@@ -120,6 +120,7 @@ export function SortHeader({ column, sort, align = "left" }) {
         cursor: sortable ? "pointer" : "default",
         userSelect: "none",
         whiteSpace: "nowrap",
+        ...style,
       }}
       title={title}
     >
