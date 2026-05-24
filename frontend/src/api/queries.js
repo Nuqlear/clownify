@@ -175,6 +175,30 @@ export function useLeaderboard({ metric, since, until, map, min_matches, friends
   });
 }
 
+// ---------- Records ----------
+//
+// One payload carries every record section (hall of fame, side splits,
+// lowlights, streaks, lifetime totals, inhouse rating). Same filter axes as
+// the leaderboard — match_type + season_id come from the topbar hooks, the
+// rest from in-page URL state.
+
+export function useRecords({ since, until, map, friends, match_type, season_id } = {}) {
+  return useQuery({
+    queryKey: ["records", { since, until, map, friends, match_type, season_id }],
+    queryFn: () =>
+      api.get("/api/records", {
+        since,
+        until,
+        map,
+        friends: friends && friends.length ? friends.join(",") : undefined,
+        match_type,
+        season_id,
+      }),
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
+}
+
 // ---------- Admin ----------
 
 export function useAdminPlayers(params = {}) {

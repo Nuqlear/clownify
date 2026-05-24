@@ -78,6 +78,8 @@ def _count_kills_and_specialties(
 
         if victim is not None:
             get(victim).deaths += 1
+            if attacker is not None and attacker != victim and is_knife(row.get("weapon")):
+                get(victim).got_knifed += 1
             if rosters is not None:
                 _bump_for_side(
                     get(victim),

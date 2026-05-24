@@ -664,6 +664,7 @@ async def _insert_player_stats(
             "wallbang_kills": rec.wallbang_kills,
             "no_scope_kills": rec.no_scope_kills,
             "knife_kills": rec.knife_kills,
+            "got_knifed": rec.got_knifed,
             "smoke_kills": rec.smoke_kills,
             # Openings + trades
             "opening_kills": rec.opening_kills,
@@ -688,6 +689,7 @@ async def _insert_player_stats(
             "flashes_thrown": rec.flashes_thrown,
             "flash_assist_count": rec.flash_assist_count,
             "flash_duration_delivered_sec": rec.flash_duration_delivered_sec,
+            "teammate_flash_duration_sec": rec.teammate_flash_duration_sec,
             "enemies_flashed": rec.enemies_flashed,
             "teammates_flashed": rec.teammates_flashed,
             "self_flashes": rec.self_flashes,

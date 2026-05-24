@@ -47,6 +47,7 @@ class MatchPlayerStats(Base):
     wallbang_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
     no_scope_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
     knife_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    got_knifed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     smoke_kills: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Openings & trades
@@ -74,6 +75,7 @@ class MatchPlayerStats(Base):
     flashes_thrown: Mapped[int | None] = mapped_column(Integer, nullable=True)
     flash_assist_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     flash_duration_delivered_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+    teammate_flash_duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
     enemies_flashed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     teammates_flashed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     self_flashes: Mapped[int | None] = mapped_column(Integer, nullable=True)

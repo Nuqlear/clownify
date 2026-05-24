@@ -111,6 +111,8 @@ def _count_flash_effects(
         victim_side = roster.get(victim)
         if thrower_side and victim_side and thrower_side == victim_side:
             rec.teammates_flashed += 1
+            if duration:
+                rec.teammate_flash_duration_sec += duration
         else:
             rec.enemies_flashed += 1
 

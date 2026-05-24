@@ -25,6 +25,7 @@ class PlayerStats:
     wallbang_kills: int = 0
     no_scope_kills: int = 0
     knife_kills: int = 0
+    got_knifed: int = 0  # times this player was the victim of a knife kill
     smoke_kills: int = 0
     mvp_rounds: int = 0
 
@@ -79,6 +80,9 @@ class PlayerStats:
     flashes_thrown: int = 0
     flash_assist_count: int = 0
     flash_duration_delivered_sec: float = 0.0
+    # Blind duration dealt specifically to teammates — the "team-flash" version
+    # of flash_duration_delivered_sec (which lumps all victims together).
+    teammate_flash_duration_sec: float = 0.0
     enemies_flashed: int = 0
     teammates_flashed: int = 0
     self_flashes: int = 0

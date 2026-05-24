@@ -8,8 +8,9 @@ import { Icon } from "./ui/Icon.jsx";
 import { usePlayers } from "../api/queries.js";
 
 const NAV = [
-  { to: "/",        icon: "list",  label: "feed",    end: true },
-  { to: "/players", icon: "users", label: "players" },
+  { to: "/",        icon: "list",   label: "feed",    end: true },
+  { to: "/records", icon: "trophy", label: "records" },
+  { to: "/players", icon: "users",  label: "players" },
 ];
 
 export function Sidebar() {
