@@ -3,9 +3,10 @@
 // Top-level route (NOT under /admin/) because non-admin selected players
 // need to see the connect string. Cancel is admin-only.
 //
-// Connect-info gating happens at the API layer (server_password is null
-// in the response unless viewer is admin OR selected). We just render
-// what the API gave us.
+// Connect-info gating happens at the API layer (the connect string is
+// null in the response unless viewer is admin OR selected). There is no
+// join password — matchzy gates access by SteamID roster. We just
+// render what the API gave us.
 
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";

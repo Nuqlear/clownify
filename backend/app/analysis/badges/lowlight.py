@@ -60,17 +60,18 @@ def _q_money_burner(i: BadgeInput) -> bool:
 
 
 def _q_no_kit(i: BadgeInput) -> bool:
-    """CT side, low kit-purchase rate.
+    """CT side, rarely holds a defuse kit.
 
-    Needs enough CT rounds AND some evidence kit data exists for this
-    player. If both purchases and defuses are zero, we're likely missing
-    the data, not observing a real "no kit" pattern.
+    The ratio is genuine kit-ownership rate now: rounds entered holding a
+    kit over CT rounds played. Needs enough CT rounds AND some evidence kit
+    data exists for this player. If both kit-rounds and defuses are zero,
+    we're likely missing the data, not observing a real "no kit" pattern.
     """
     if i.ct_rounds < NO_KIT_MIN_CT_ROUNDS:
         return False
-    if i.total_defuse_kits_purchased == 0 and i.total_defuses == 0:
+    if i.total_defuse_kit_rounds == 0 and i.total_defuses == 0:
         return False
-    return (i.total_defuse_kits_purchased / i.ct_rounds) < NO_KIT_RATIO
+    return (i.total_defuse_kit_rounds / i.ct_rounds) < NO_KIT_RATIO
 
 
 RULES: dict[BadgeType, BadgeRule] = {
@@ -119,7 +120,7 @@ RULES: dict[BadgeType, BadgeRule] = {
     BadgeType.NO_KIT: BadgeRule(
         BadgeType.NO_KIT,
         "No Kit",
-        "Rarely buys a defuse kit on CT.",
+        "Rarely has a defuse kit on CT.",
         "lowlight",
         _q_no_kit,
     ),

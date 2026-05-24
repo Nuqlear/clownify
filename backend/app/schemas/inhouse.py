@@ -92,10 +92,10 @@ class LobbyDetail(BaseModel):
     ended_at: datetime | None
     matchzy_matchid: str
     match_id: str | None
-    # Connect string + password are gated to (admin || selected player) at
-    # the route layer; null otherwise.
+    # Connect string (host:port) is gated to (admin || selected player) at
+    # the route layer; null otherwise. There is no join password — matchzy
+    # gates access by SteamID roster (see InhouseLobby / entrypoint.sh).
     connect: str | None
-    server_password: str | None
     # Pod-state badge: absent / scaling / pending / running / terminating.
     server_status: str
     # Background-launch state driven by inhouse-worker. The frontend

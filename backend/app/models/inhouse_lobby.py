@@ -104,9 +104,6 @@ class InhouseLobby(Base):
     # matchzy-assigned id (UNIQUE so duplicate webhook posts can be detected).
     matchzy_matchid: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
 
-    # Connect-string password (gated to selected players + admin by the API).
-    server_password: Mapped[str] = mapped_column(String(64), nullable=False)
-
     # ----- background-launch state (drained by inhouse-worker) -----
     # See InhouseLobbyLaunchStatus + the lease-and-reclaim docstring on
     # ``app.workers.inhouse_worker``. ``launch_status`` defaults to

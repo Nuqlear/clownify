@@ -48,7 +48,7 @@ export default function App() {
         />
         {/* `/inhouse/lobbies/:id` is intentionally NOT under /admin/ — the ten
             selected players (non-admin) need access to read the connect
-            string. The API gates server_password to admin || selected. */}
+            string. The API gates the connect string to admin || selected. */}
         <Route path="/inhouse/lobbies/:id" element={<InhouseLobbyDetail />} />
         <Route path="*" element={<NotFound />} />
       </Route>

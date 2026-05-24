@@ -274,7 +274,6 @@ async def create_lobby(
         created_by_steam_id=created_by_steam_id,
         created_at=_now(),
         matchzy_matchid=str(matchid),
-        server_password=secrets.token_urlsafe(8),
         launch_status=InhouseLobbyLaunchStatus.QUEUED.value,
     )
     db.add(row)

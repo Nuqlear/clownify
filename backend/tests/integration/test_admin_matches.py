@@ -231,7 +231,6 @@ async def _seed_inhouse_match() -> tuple[int, int, int, int]:
             created_by_steam_id=p_a,
             match_id=_IH_MATCH,
             matchzy_matchid="mz-admin-del",
-            server_password="pw",
         )
         db.add(lobby)
         await db.commit()

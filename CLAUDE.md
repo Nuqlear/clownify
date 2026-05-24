@@ -408,6 +408,22 @@ fetch time. No ReadWriteMany PVC required. The token is signed with
 `MATCHZY_CONFIG_AUTH_SECRET` (different key from the webhook secret —
 design D5 prevents privilege escalation if one leaks).
 
+**Server access control is identity-based, NOT a password.** The
+cs2-server is public (LoadBalancer on UDP 27015), so anyone who knows
+`<CS2_PUBLIC_HOST>:27015` can reach it. The engine's `sv_password` is
+never set — matchzy gates by SteamID: once `matchzy_loadmatch_url` lands,
+matchzy kicks any connecting player not in the loaded roster
+(`team1`/`team2`), and `matchzy_kick_when_no_match_loaded 1` (pinned in
+`cs2-server/entrypoint.sh` via `cfg/MatchZy/config.cfg`, the only place
+the FakeConVar is registered in time) blocks all joins during the
+idle/teardown windows when no match is loaded. The lobby connect string
+is therefore just `connect HOST:PORT` with no password — the API still
+gates *who sees* it (admin || selected player). Do NOT reintroduce
+`sv_password`; matchzy does not manage it, so we'd own its lifecycle
+across every map change. (There used to be an `inhouse_lobbies.
+server_password` column built on the false premise that "matchzy sets
+sv_password from the config" — it protected nothing and was dropped.)
+
 **Cs2-server image is opt-in.** `tilt up` does NOT build it (the
 Tiltfile registers `cs2-server` with `auto_init=False` +
 `TRIGGER_MODE_MANUAL`). Run `make inhouse-image` to pre-build,

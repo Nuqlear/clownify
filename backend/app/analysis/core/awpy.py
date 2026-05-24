@@ -64,6 +64,7 @@ class AwpyColumn(StrEnum):
     ARMOR_VALUE = "armor_value"
 
     IS_ALIVE = "is_alive"
+    HAS_DEFUSER = "has_defuser"
     YAW = "yaw"
     PITCH = "pitch"
     ITEM = "item"

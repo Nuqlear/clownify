@@ -403,28 +403,28 @@ def test_sugar_daddy_skipped_below_rate() -> None:
     assert not _earns(inp, BadgeType.SUGAR_DADDY)
 
 
-def test_no_kit_fires_for_low_purchase_rate() -> None:
-    # 1 kit in 20 CT rounds = 5% (< 10%). At least one defuse signals
-    # that kit data is being tracked for this player.
-    inp = replace(BASE, total_defuse_kits_purchased=1, ct_rounds=20, total_defuses=2)
+def test_no_kit_fires_for_low_ownership_rate() -> None:
+    # Held a kit in 1 of 20 CT rounds = 5% (< 10%). At least one defuse
+    # signals that kit data is being tracked for this player.
+    inp = replace(BASE, total_defuse_kit_rounds=1, ct_rounds=20, total_defuses=2)
     assert _earns(inp, BadgeType.NO_KIT)
 
 
 def test_no_kit_skipped_below_min_ct_rounds() -> None:
     # Only 5 CT rounds — not enough sample.
-    inp = replace(BASE, total_defuse_kits_purchased=0, ct_rounds=5)
+    inp = replace(BASE, total_defuse_kit_rounds=0, ct_rounds=5)
     assert not _earns(inp, BadgeType.NO_KIT)
 
 
 def test_no_kit_skipped_when_no_evidence_of_kit_data() -> None:
-    # 0 kits + 0 defuses = likely data missing, not a real pattern.
-    inp = replace(BASE, total_defuse_kits_purchased=0, ct_rounds=20, total_defuses=0)
+    # 0 kit-rounds + 0 defuses = likely data missing, not a real pattern.
+    inp = replace(BASE, total_defuse_kit_rounds=0, ct_rounds=20, total_defuses=0)
     assert not _earns(inp, BadgeType.NO_KIT)
 
 
-def test_no_kit_skipped_for_frequent_buyer() -> None:
-    # 5 kits in 20 CT rounds = 25%.
-    inp = replace(BASE, total_defuse_kits_purchased=5, ct_rounds=20, total_defuses=2)
+def test_no_kit_skipped_for_frequent_holder() -> None:
+    # Held a kit in 5 of 20 CT rounds = 25%.
+    inp = replace(BASE, total_defuse_kit_rounds=5, ct_rounds=20, total_defuses=2)
     assert not _earns(inp, BadgeType.NO_KIT)
 
 

@@ -197,7 +197,12 @@ HALL_OF_FAME: list[MatchRecordDef] = [
         _S.weapons_dropped_to_teammates,
         unit="drops",
     ),
-    MatchRecordDef("most_defuse_kits", "Most defuse kits", _S.defuse_kits_purchased, unit="kits"),
+    MatchRecordDef(
+        "most_defuse_kits",
+        "Most rounds with a kit",
+        _S.defuse_kit_rounds,
+        unit="rounds",
+    ),
 ]
 
 SIDE_SPLITS: list[MatchRecordDef] = [

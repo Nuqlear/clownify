@@ -117,8 +117,9 @@ class PlayerStats:
     seconds_alive: int = 0
     # Count of weapon-drop events where the picker-up was a teammate. Sugar Daddy badge.
     weapons_dropped_to_teammates: int = 0
-    # Count of item_purchase events with item == "item_defuser". No Kit badge.
-    defuse_kits_purchased: int = 0
+    # Count of rounds the player held a defuse kit during live play (max
+    # has_defuser over [freeze-end, round-end]). No Kit badge + record.
+    defuse_kit_rounds: int = 0
 
     @property
     def kd_ratio(self) -> float | None:

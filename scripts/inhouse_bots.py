@@ -69,7 +69,8 @@ def main() -> None:
 
     print(
         f"\ndone — added {args.t} T-side + {args.ct} CT-side bots. "
-        f"Connect with `connect <CS2_PUBLIC_HOST>:27015;password \"<lobby.server_password>\"`."
+        f"Connect with `connect <CS2_PUBLIC_HOST>:27015` (no password — matchzy "
+        f"gates by SteamID roster; you must be on the loaded match roster)."
     )
 
 

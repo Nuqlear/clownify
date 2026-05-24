@@ -135,6 +135,30 @@ for CFG in "${CSGO_DIR}/cfg/gamemode_competitive.cfg" "${CSGO_DIR}/cfg/MatchZy/l
     fi
 done
 
+# Server access control is identity-based, NOT password-based. matchzy
+# does not use sv_password — once a match config is loaded,
+# EventPlayerConnectFullHandler kicks any SteamID not in the roster
+# (team1/team2 of the loadmatch config). But BEFORE loadmatch — the idle
+# window between Pod-ready and the api's `matchzy_loadmatch_url` RCON,
+# plus the post-match teardown gap and any launch that never pushes a
+# config — the roster check is dormant and anyone who knows host:27015
+# can join. `matchzy_kick_when_no_match_loaded 1` closes that window:
+# matchzy then kicks/blocks all clients whenever no match is loaded, so
+# the per-lobby roster is the *only* way onto the server.
+#
+# Home is `cfg/MatchZy/config.cfg`: matchzy execs `execifexists
+# MatchZy/config.cfg` in MatchZy.cs::Load — i.e. AFTER its FakeConVar is
+# registered. server.cfg / a `+`-arg run before the plugin loads, so the
+# convar wouldn't exist yet and the command would no-op. We make our
+# line the last writer: drop any prior occurrence (matchzy ships a
+# default), then append. Re-applied every boot (runs after the unzip).
+MATCHZY_CONFIG="${CSGO_DIR}/cfg/MatchZy/config.cfg"
+mkdir -p "${CSGO_DIR}/cfg/MatchZy"
+touch "${MATCHZY_CONFIG}"
+sed -i '/^matchzy_kick_when_no_match_loaded[[:space:]]/d' "${MATCHZY_CONFIG}"
+echo "matchzy_kick_when_no_match_loaded 1" >> "${MATCHZY_CONFIG}"
+echo "cs2-server: pinned matchzy_kick_when_no_match_loaded 1 in ${MATCHZY_CONFIG}"
+
 # CSS expects a metaplugins.ini entry pointing at its api.
 mkdir -p "${CSGO_DIR}/addons/metamod"
 META_PLUGINS="${CSGO_DIR}/addons/metamod/metaplugins.ini"

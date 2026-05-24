@@ -721,7 +721,7 @@ async def _insert_player_stats(
             # v2 badge signals
             "seconds_alive": rec.seconds_alive,
             "weapons_dropped_to_teammates": rec.weapons_dropped_to_teammates,
-            "defuse_kits_purchased": rec.defuse_kits_purchased,
+            "defuse_kit_rounds": rec.defuse_kit_rounds,
             # Per-side counters. None when rosters weren't available; the
             # API surfaces null as "—".
             "t_rounds": rec.t_rounds,

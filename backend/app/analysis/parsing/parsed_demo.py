@@ -24,6 +24,10 @@ EXTRA_PLAYER_PROPS: list[str] = [
     AwpyColumn.YAW.value,
     AwpyColumn.PITCH.value,
     AwpyColumn.IS_ALIVE.value,
+    # Per-tick defuse-kit ownership — source for "rounds with a kit" + No Kit
+    # badge. We read whether the kit is *held* during live play rather than
+    # counting item_purchase events, which over-count refund/rebuy churn.
+    AwpyColumn.HAS_DEFUSER.value,
 ]
 
 
@@ -47,8 +51,9 @@ class ParsedDemo:
     rounds: Any = None
     ticks: Any = None  # carries current_equip_value / round_start_equip_value / balance / armor
     bomb: Any = None
-    # demoparser2 ``item_purchase`` events — source for No Kit badge.
-    # Columns: tick, user_steamid, item.
+    # demoparser2 ``item_purchase`` events — paired with item_pickups for the
+    # Sugar Daddy badge (weapons dropped to teammates). Columns: tick,
+    # user_steamid, item.
     item_purchases: Any = None
     # demoparser2 ``item_pickup`` events filtered to non-throwables — source
     # for the Sugar Daddy badge (count of weapons dropped to teammates).

@@ -7,7 +7,7 @@ Endpoint families:
 
 * ``/api/admin/inhouse/seasons`` — start / close / list seasons (admin).
 * ``/api/admin/inhouse/lobbies`` — preview, create, cancel (admin).
-* ``/api/inhouse/lobbies``       — public read views (server_password
+* ``/api/inhouse/lobbies``       — public read views (connect string
                                    gated to admin || selected player).
 * ``/api/inhouse/seasons``       — public read-only list.
 * ``/api/inhouse/maps``          — current map pool.
@@ -688,7 +688,6 @@ async def _build_lobby_detail(
     can_see_connect = is_admin or is_selected
 
     connect: str | None = None
-    server_password: str | None = None
     # Only expose the connect string once the worker has confirmed Pod
     # Ready → RCON up → matchzy `status` answers (launch_status=done) AND
     # the lobby hasn't ended (status not in complete/cancelled, where the
@@ -699,12 +698,10 @@ async def _build_lobby_detail(
         InhouseLobbyStatus.LIVE.value,
     )
     if can_see_connect and settings.cs2_public_host and server_ready:
-        # Source-engine connect strings: connect HOST:PORT;password PASS
-        connect = (
-            f"connect {settings.cs2_public_host}:{settings.cs2_game_port}"
-            f';password "{lobby.server_password}"'
-        )
-        server_password = lobby.server_password
+        # No join password: matchzy gates by SteamID roster, so the connect
+        # string is just host:port (see entrypoint.sh
+        # matchzy_kick_when_no_match_loaded + the per-lobby roster).
+        connect = f"connect {settings.cs2_public_host}:{settings.cs2_game_port}"
 
     server_status: str = "absent"
     if lifecycle is not None:
@@ -743,7 +740,6 @@ async def _build_lobby_detail(
         matchzy_matchid=lobby.matchzy_matchid,
         match_id=str(lobby.match_id) if lobby.match_id is not None else None,
         connect=connect,
-        server_password=server_password,
         server_status=server_status,
         launch_status=lobby.launch_status,
         launch_attempts=lobby.launch_attempts,

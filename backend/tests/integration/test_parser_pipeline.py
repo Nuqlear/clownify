@@ -375,7 +375,6 @@ async def test_inhouse_filters_bots_from_aggregates_but_keeps_events(
             team_b_player_ids=team_b,
             created_by_steam_id=team_a[0],
             matchzy_matchid=f"test-{match_id}",
-            server_password="x",
             match_id=match_id,
         )
         db.add(lobby)

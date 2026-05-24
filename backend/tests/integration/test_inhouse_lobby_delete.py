@@ -75,7 +75,6 @@ async def _seed_scenario() -> tuple[int, int, int]:
             created_by_steam_id=p_a,
             match_id=_MATCH,
             matchzy_matchid="mz-del-1",
-            server_password="pw",
         )
         db.add(lobby)
         await db.commit()
@@ -214,7 +213,6 @@ async def test_delete_lobby_without_match_deletes_outright(clean_db: None) -> No
             created_by_steam_id=p,
             match_id=None,
             matchzy_matchid="mz-del-nomatch",
-            server_password="pw",
         )
         db.add(lobby)
         await db.commit()

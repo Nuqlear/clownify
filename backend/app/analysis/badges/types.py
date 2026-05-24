@@ -97,7 +97,9 @@ class BadgeInput:
     shotgun_kills: int = 0
     total_seconds_alive: int = 0
     total_weapons_dropped_to_teammates: int = 0
-    total_defuse_kits_purchased: int = 0
+    # Rounds the player held a defuse kit during live play (summed across
+    # matches). Denominator-paired with ct_rounds for the No Kit badge.
+    total_defuse_kit_rounds: int = 0
     # Bomb-event attribution.
     total_plants: int = 0  # rounds where this player planted
     total_defuses: int = 0  # rounds where this player defused

@@ -5,9 +5,9 @@
 // see it.
 //
 // The viewer-authorization check is "admin || steam_id in either
-// roster" — but the lobby page itself gates server_password at the API
-// layer, so the link can be shown to everyone (the page will just hide
-// the connect-string for non-authorized viewers).
+// roster" — but the lobby page itself gates the connect string at the
+// API layer, so the link can be shown to everyone (the page will just
+// hide the connect-string for non-authorized viewers).
 
 import { Link } from "react-router-dom";
 import { Avatar } from "../ui/Avatar.jsx";

@@ -1449,9 +1449,9 @@ async def _player_badges(
             0,
         ).label("weapons_dropped"),
         func.coalesce(
-            func.sum(MatchPlayerStats.defuse_kits_purchased),
+            func.sum(MatchPlayerStats.defuse_kit_rounds),
             0,
-        ).label("kits_purchased"),
+        ).label("kit_rounds"),
         # Per-side round counts. Authoritative — populated by the stats
         # compute via the rosters with the halftime + OT swap applied
         # (see analysis/stats.py::_count_per_side_rounds). Older rows may
@@ -1577,7 +1577,7 @@ async def _player_badges(
         shotgun_kills=shotgun_kills,
         total_seconds_alive=int(row.seconds_alive or 0),
         total_weapons_dropped_to_teammates=int(row.weapons_dropped or 0),
-        total_defuse_kits_purchased=int(row.kits_purchased or 0),
+        total_defuse_kit_rounds=int(row.kit_rounds or 0),
         total_plants=total_plants,
         total_defuses=total_defuses,
         t_rounds=t_rounds,

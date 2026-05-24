@@ -282,6 +282,24 @@ async def test_real_demo_parses_to_plausible_db_state(
             if s.ct_rounds is not None and s.ct_round_wins is not None:
                 assert s.ct_round_wins <= s.ct_rounds
 
+        # 7b. Defuse-kit ownership --------------------------------------------
+        # Derived from has_defuser per round (max over [freeze-end, end]), so
+        # it can NEVER exceed a player's CT rounds — only CT can hold a kit.
+        # This is exactly the invariant the old item_purchase counting broke
+        # (it logged 17 in a 24-round match, ceiling 12). The match-wide total
+        # being > 0 is the canary that the has_defuser prop is populated.
+        for s in stats_rows:
+            if s.ct_rounds is not None:
+                assert (s.defuse_kit_rounds or 0) <= s.ct_rounds, (
+                    f"defuse_kit_rounds={s.defuse_kit_rounds} exceeds ct_rounds="
+                    f"{s.ct_rounds} — has_defuser sampling or window bound broken"
+                )
+        total_kit_rounds = sum((s.defuse_kit_rounds or 0) for s in stats_rows)
+        assert total_kit_rounds > 0, (
+            "no defuse-kit rounds across the match — has_defuser prop probably "
+            "not populated (awpy schema drift)"
+        )
+
         # 8. Highlights present for the friend -------------------------------
         friend_highlights = (
             await db.execute(

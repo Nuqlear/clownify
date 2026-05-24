@@ -101,7 +101,7 @@ class MatchPlayerStats(Base):
     weapons_dropped_to_teammates: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
-    defuse_kits_purchased: Mapped[int] = mapped_column(
+    defuse_kit_rounds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
 

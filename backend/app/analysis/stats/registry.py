@@ -16,8 +16,8 @@ from app.analysis.stats.counting import CountingStatsComputer
 from app.analysis.stats.drops import DropsComputer
 from app.analysis.stats.economy import EconomyComputer
 from app.analysis.stats.kast import KastComputer
+from app.analysis.stats.kit import KitOwnershipComputer
 from app.analysis.stats.player_stats import PlayerStats
-from app.analysis.stats.purchases import PurchasesComputer
 from app.analysis.stats.trades import TradesComputer
 from app.analysis.stats.utility import UtilityComputer
 
@@ -29,7 +29,7 @@ ALL_COMPUTERS: list[StatComputer] = [
     UtilityComputer(),
     EconomyComputer(),
     AliveTimeComputer(),
-    PurchasesComputer(),
+    KitOwnershipComputer(),
     DropsComputer(),
 ]
 

@@ -43,7 +43,7 @@ from app.analysis.stats.player_stats import PlayerStats
 from app.analysis.stats.base import ComputeContext, StatComputer
 
 
-# Drop-worthy items — see purchases.py for the matching pickup-slug list.
+# Drop-worthy items — matched against the pickup slugs below.
 PRIMARY_WEAPONS: frozenset[str] = frozenset(
     {
         # Rifles
