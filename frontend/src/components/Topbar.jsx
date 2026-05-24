@@ -396,6 +396,10 @@ function crumbsForPath(pathname) {
       return ["feed", parts[1] ? `match · ${parts[1].slice(0, 8)}` : "match"];
     case "players":
       return parts[1] ? ["players", parts[1]] : ["players"];
+    case "records":
+      return ["records"];
+    case "synergy":
+      return ["synergy"];
     case "admin":
       return ["admin"];
     case "me":

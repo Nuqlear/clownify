@@ -199,6 +199,23 @@ export function useRecords({ since, until, map, friends, match_type, season_id }
   });
 }
 
+export function useSynergy({ since, until, map, friends, match_type, season_id } = {}) {
+  return useQuery({
+    queryKey: ["synergy", { since, until, map, friends, match_type, season_id }],
+    queryFn: () =>
+      api.get("/api/synergy", {
+        since,
+        until,
+        map,
+        friends: friends && friends.length ? friends.join(",") : undefined,
+        match_type,
+        season_id,
+      }),
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+  });
+}
+
 // ---------- Admin ----------
 
 export function useAdminPlayers(params = {}) {

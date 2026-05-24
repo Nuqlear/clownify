@@ -10,6 +10,7 @@ import { usePlayers } from "../api/queries.js";
 const NAV = [
   { to: "/",        icon: "list",   label: "feed",    end: true },
   { to: "/records", icon: "trophy", label: "records" },
+  { to: "/synergy", icon: "link",   label: "synergy" },
   { to: "/players", icon: "users",  label: "players" },
 ];
 
