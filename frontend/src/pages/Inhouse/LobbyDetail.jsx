@@ -237,7 +237,18 @@ function HeroHeader({
               delete lobby
             </Button>
           ) : (
-            <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span
+                style={{
+                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
+                  color: "var(--fg-3)",
+                }}
+              >
+                {lobby.match_id
+                  ? "the parsed match is deleted and its ratings reverted (only if this is the latest inhouse match)"
+                  : "this is permanent"}
+              </span>
               <Button variant="ghost" onClick={() => setConfirmDelete(false)} disabled={deletePending}>
                 back
               </Button>

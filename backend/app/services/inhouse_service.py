@@ -44,6 +44,7 @@ from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player_inhouse_rating import PlayerInhouseRating
+from app.services import rating_service
 from app.services._sqlx import losses_sum_expr, wins_sum_expr
 from app.services.inhouse_season_service import get_active_season
 
@@ -60,6 +61,14 @@ class LobbyLockedError(LobbyError):
 
 class LobbyNotTerminalError(LobbyError):
     """Delete attempted on a lobby that is still pending or live."""
+
+
+class LobbyHasLaterRatingError(LobbyError):
+    """Delete blocked: a player in the linked match has a later rating event.
+
+    Reverting this lobby's match would clobber newer rating values; the
+    admin must delete the more-recent matches first.
+    """
 
 
 class _LifecycleLike(Protocol):
@@ -468,18 +477,60 @@ async def cancel(
     return row
 
 
+async def teardown_inhouse_match(
+    db: AsyncSession, *, match_id: int, match: Match | None = None
+) -> int:
+    """Revert an inhouse match's ELO impact and delete the match + its lobby.
+
+    Shared by both delete paths (match-delete in ``app.api.admin`` and
+    lobby-delete below) so an inhouse unit tears down identically whichever
+    end the admin pulls: the rating impact is reverted on
+    ``player_inhouse_rating``, the linked ``inhouse_lobbies`` row is
+    deleted, and the ``Match`` row is dropped (cascading
+    ``inhouse_rating_history``).
+
+    Raises ``LobbyHasLaterRatingError`` when any player already has a
+    *later* inhouse rating event — reverting would overwrite their newer
+    values, so the admin must drop the more-recent matches first. Does NOT
+    commit. Returns the number of player ratings reverted.
+
+    ``match`` may be passed when the caller already loaded it (avoids a
+    redundant fetch); otherwise it is looked up by ``match_id``.
+    """
+    later = await rating_service.players_with_later_inhouse_events(db, match_id=match_id)
+    if later:
+        raise LobbyHasLaterRatingError(
+            f"cannot delete: {len(later)} player(s) have a later inhouse "
+            "rating event — delete those matches first"
+        )
+    reverted = await rating_service.revert_inhouse_rating(db, match_id=match_id)
+    lobby = (
+        await db.execute(select(InhouseLobby).where(InhouseLobby.match_id == match_id))
+    ).scalar_one_or_none()
+    if lobby is not None:
+        await db.delete(lobby)
+    if match is None:
+        match = await db.get(Match, match_id)
+    if match is not None:
+        await db.delete(match)
+    return reverted
+
+
 async def delete(db: AsyncSession, *, lobby_id: int) -> None:
-    """Hard-delete a lobby row. Only allowed for terminal-status lobbies.
+    """Hard-delete a lobby row + the parsed match it produced (if any).
 
-    Pending/live lobbies must be cancelled first — deleting one mid-flight
-    would orphan the cs2-server Pod and leave the launch worker chasing a
-    row that no longer exists. The single-concurrency partial unique index
-    only fires on pending/live, so deleting a cancelled/complete row never
-    affects the in-flight gate.
+    Only allowed for terminal-status lobbies. Pending/live lobbies must be
+    cancelled first — deleting one mid-flight would orphan the cs2-server
+    Pod and leave the launch worker chasing a row that no longer exists.
+    The single-concurrency partial unique index only fires on
+    pending/live, so deleting a cancelled/complete row never affects the
+    in-flight gate.
 
-    ``inhouse_lobbies.match_id`` FK to ``matches`` is ``ON DELETE SET
-    NULL`` from the matches side and not the other way around — deleting
-    the lobby leaves the linked Match row + its rating history intact.
+    If the lobby produced a parsed match (``match_id`` set), the match is
+    torn down with it via ``teardown_inhouse_match`` — ratings reverted,
+    match + lobby deleted, guarded by the later-rating-event gate
+    (``LobbyHasLaterRatingError``). Without a linked match the lobby row
+    deletes outright.
     """
     row = await db.get(InhouseLobby, lobby_id)
     if row is None:
@@ -489,7 +540,10 @@ async def delete(db: AsyncSession, *, lobby_id: int) -> None:
         InhouseLobbyStatus.COMPLETE.value,
     ):
         raise LobbyNotTerminalError("lobby is still in flight — cancel it before deleting")
-    await db.execute(sa_delete(InhouseLobby).where(InhouseLobby.id == lobby_id))
+    if row.match_id is not None:
+        await teardown_inhouse_match(db, match_id=row.match_id)
+    else:
+        await db.execute(sa_delete(InhouseLobby).where(InhouseLobby.id == lobby_id))
     await db.commit()
 
 

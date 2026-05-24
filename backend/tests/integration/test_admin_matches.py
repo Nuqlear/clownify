@@ -12,8 +12,12 @@ from httpx import ASGITransport, AsyncClient
 from app.auth.dependencies import require_admin
 from app.db import async_session_maker
 from app.main import app
+from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyStatus
+from app.models.inhouse_rating_history import InhouseRatingHistory
+from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.player import Player
+from app.models.player_inhouse_rating import PlayerInhouseRating
 from tests.integration.conftest import TEST_MATCH_ID_BASE
 
 ADMIN_STEAM_ID = TEST_MATCH_ID_BASE + 1  # unique throwaway id
@@ -187,3 +191,132 @@ async def test_delete_match_cascades(client_with_admin: AsyncClient) -> None:
 async def test_delete_match_404(client_with_admin: AsyncClient) -> None:
     resp = await client_with_admin.delete(f"/api/admin/matches/{TEST_MATCH_ID_BASE + 999}")
     assert resp.status_code == 404
+
+
+# --- inhouse match delete: removes the lobby + reverts ratings ----------------
+
+_IH_BASE = 76561198_700_000_000
+_IH_MATCH = TEST_MATCH_ID_BASE + 300
+_IH_LATER_MATCH = TEST_MATCH_ID_BASE + 301
+
+
+async def _seed_inhouse_match() -> tuple[int, int, int, int]:
+    """Seed an inhouse match + a complete linked lobby + rating history
+    (+12 / -12) + the resulting player ratings.
+
+    Returns (lobby_id, season_id, p_a, p_b). season_id is threaded back
+    rather than assumed — ``clean_db`` truncates with DELETE (no sequence
+    reset), so ids carry across tests.
+    """
+    p_a, p_b = _IH_BASE + 1, _IH_BASE + 2
+    async with async_session_maker() as db:
+        db.add_all([Player(steam_id=p_a, is_friend=True), Player(steam_id=p_b, is_friend=True)])
+        await db.commit()
+    async with async_session_maker() as db:
+        season = InhouseSeason(started_at=datetime.now(timezone.utc), created_by_steam_id=p_a)
+        db.add(season)
+        await db.commit()
+        await db.refresh(season)
+        season_id = season.id
+    await _insert_match(
+        _IH_MATCH, match_type="inhouse", download_status="complete", analysis_status="complete"
+    )
+    async with async_session_maker() as db:
+        lobby = InhouseLobby(
+            season_id=season_id,
+            status=InhouseLobbyStatus.COMPLETE.value,
+            map="de_mirage",
+            team_a_player_ids=[p_a],
+            team_b_player_ids=[p_b],
+            created_by_steam_id=p_a,
+            match_id=_IH_MATCH,
+            matchzy_matchid="mz-admin-del",
+            server_password="pw",
+        )
+        db.add(lobby)
+        await db.commit()
+        await db.refresh(lobby)
+        lobby_id = lobby.id
+    now = datetime.now(timezone.utc)
+    async with async_session_maker() as db:
+        db.add_all(
+            [
+                InhouseRatingHistory(
+                    season_id=season_id,
+                    player_steam_id=p_a,
+                    match_id=_IH_MATCH,
+                    rating_before=1000,
+                    rating_after=1012,
+                    delta=12,
+                    created_at=now,
+                ),
+                InhouseRatingHistory(
+                    season_id=season_id,
+                    player_steam_id=p_b,
+                    match_id=_IH_MATCH,
+                    rating_before=1000,
+                    rating_after=988,
+                    delta=-12,
+                    created_at=now,
+                ),
+                PlayerInhouseRating(
+                    season_id=season_id, player_steam_id=p_a, rating=1012, games_played=1
+                ),
+                PlayerInhouseRating(
+                    season_id=season_id, player_steam_id=p_b, rating=988, games_played=1
+                ),
+            ]
+        )
+        await db.commit()
+    return lobby_id, season_id, p_a, p_b
+
+
+@pytest.mark.asyncio
+async def test_delete_inhouse_match_removes_lobby_and_reverts(
+    client_with_admin: AsyncClient,
+) -> None:
+    lobby_id, season_id, p_a, p_b = await _seed_inhouse_match()
+    resp = await client_with_admin.delete(f"/api/admin/matches/{_IH_MATCH}")
+    assert resp.status_code == 200
+    assert resp.json()["reverted_player_ratings"] == 2
+    async with async_session_maker() as db:
+        assert await db.get(Match, _IH_MATCH) is None
+        # The linked lobby is torn down with the match.
+        assert await db.get(InhouseLobby, lobby_id) is None
+        ra = await db.get(PlayerInhouseRating, (season_id, p_a))
+        rb = await db.get(PlayerInhouseRating, (season_id, p_b))
+        assert ra is not None and ra.rating == 1000 and ra.games_played == 0
+        assert rb is not None and rb.rating == 1000 and rb.games_played == 0
+
+
+@pytest.mark.asyncio
+async def test_delete_inhouse_match_blocked_by_later_event(
+    client_with_admin: AsyncClient,
+) -> None:
+    lobby_id, season_id, p_a, _ = await _seed_inhouse_match()
+    await _insert_match(
+        _IH_LATER_MATCH,
+        match_type="inhouse",
+        share_code=None,
+        download_status="complete",
+        analysis_status="complete",
+    )
+    async with async_session_maker() as db:
+        db.add(
+            InhouseRatingHistory(
+                season_id=season_id,
+                player_steam_id=p_a,
+                match_id=_IH_LATER_MATCH,
+                rating_before=1012,
+                rating_after=1020,
+                delta=8,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+        await db.commit()
+    resp = await client_with_admin.delete(f"/api/admin/matches/{_IH_MATCH}")
+    assert resp.status_code == 409
+    # Nothing torn down.
+    async with async_session_maker() as db:
+        assert await db.get(Match, _IH_MATCH) is not None
+        assert await db.get(InhouseLobby, lobby_id) is not None

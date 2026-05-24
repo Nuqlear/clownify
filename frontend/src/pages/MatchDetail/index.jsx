@@ -135,9 +135,10 @@ export function MatchDetail() {
 }
 
 // Admin-only "delete match" affordance with confirm step. For inhouse
-// matches the backend reverts player ratings before deletion, but only
-// when this is the latest rating event for every affected player —
-// otherwise it returns 409 and the ErrorBox above relays the message.
+// matches the backend reverts player ratings and deletes the linked lobby
+// before deletion, but only when this is the latest rating event for every
+// affected player — otherwise it returns 409 and the ErrorBox above relays
+// the message.
 function AdminDeleteControl({
   confirmDelete,
   setConfirmDelete,
@@ -162,7 +163,7 @@ function AdminDeleteControl({
         }}
       >
         {isInhouse
-          ? "ratings will be reverted (only if this is the latest inhouse match)"
+          ? "the lobby is deleted and ratings reverted (only if this is the latest inhouse match)"
           : "this is permanent"}
       </span>
       <Button

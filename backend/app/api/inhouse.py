@@ -310,11 +310,17 @@ async def admin_delete_lobby(
     """Hard-delete a terminal-status lobby (cancelled or complete).
 
     Pending/live lobbies must be cancelled first — a 409 is returned so
-    the UI can prompt the admin to hit cancel before delete.
+    the UI can prompt the admin to hit cancel before delete. If the lobby
+    produced a parsed match, its rating impact is reverted and the match
+    is deleted too; a 409 is returned when a player has a later inhouse
+    rating event (delete the newer matches first).
     """
     try:
         await inhouse_service.delete(db, lobby_id=lobby_id)
-    except inhouse_service.LobbyNotTerminalError as e:
+    except (
+        inhouse_service.LobbyNotTerminalError,
+        inhouse_service.LobbyHasLaterRatingError,
+    ) as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     except inhouse_service.LobbyError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e

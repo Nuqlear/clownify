@@ -44,7 +44,7 @@ from app.schemas.admin import (
     FriendPollSummary,
     PatchPlayerRequest,
 )
-from app.services import rating_service
+from app.services import inhouse_service
 from app.services.config import get_match_fetch_interval, set_match_fetch_interval
 from app.services.players import ensure_player
 
@@ -421,35 +421,33 @@ async def delete_match(
     """Cascade-delete a match and every related event/stat row.
 
     For inhouse matches: the rating impact is reverted on
-    ``player_inhouse_rating`` before the row is dropped, but only when
-    this is the latest rating event for every affected player. If any
-    player has a newer inhouse match in their history, deletion is
-    refused (409) — reverting would replace post-this-match rating
-    values with stale pre-this-match ones. Premier matches have no
-    rating impact and delete unconditionally.
+    ``player_inhouse_rating`` and the linked ``inhouse_lobbies`` row is
+    deleted alongside the match, but only when this is the latest rating
+    event for every affected player. If any player has a newer inhouse
+    match in their history, deletion is refused (409) — reverting would
+    replace post-this-match rating values with stale pre-this-match ones.
+    Premier matches have no rating impact and delete unconditionally.
 
-    Cascade handles ``inhouse_rating_history`` (ON DELETE CASCADE) and
-    every per-match event/stat table. The linked ``inhouse_lobbies``
-    row's ``match_id`` FK is SET NULL, so the lobby row survives.
-    Does NOT delete the demo objects from S3 — those live independently
-    and can be GC'd separately if needed.
+    Match + lobby teardown is shared with the lobby-delete path
+    (``inhouse_service.teardown_inhouse_match``) so either end tears the
+    inhouse unit down identically. Cascade handles
+    ``inhouse_rating_history`` (ON DELETE CASCADE) and every per-match
+    event/stat table. Does NOT delete the demo objects from S3 — those
+    live independently and can be GC'd separately if needed.
     """
     match = await db.get(Match, match_id)
     if match is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
     reverted_players = 0
     if match.match_type == "inhouse":
-        later = await rating_service.players_with_later_inhouse_events(db, match_id=match_id)
-        if later:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"cannot delete: {len(later)} player(s) have a later inhouse "
-                    "rating event — delete those matches first"
-                ),
+        try:
+            reverted_players = await inhouse_service.teardown_inhouse_match(
+                db, match_id=match_id, match=match
             )
-        reverted_players = await rating_service.revert_inhouse_rating(db, match_id=match_id)
-    await db.delete(match)
+        except inhouse_service.LobbyHasLaterRatingError as e:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    else:
+        await db.delete(match)
     await db.commit()
     return {
         "status": "deleted",
