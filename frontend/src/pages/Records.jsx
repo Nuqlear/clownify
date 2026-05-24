@@ -82,7 +82,7 @@ const LAYOUT = [
   { section: "lowlights", tone: "negative" },
   { section: "streaks" },
   { section: "lifetime_totals" },
-  { section: "inhouse_elo", tone: "accent", marquee: ["highest_peak_elo", "biggest_elo_gain"] },
+  { section: "inhouse_elo", tone: "accent", marquee: ["highest_peak_elo", "lowest_trough_elo"] },
 ];
 
 const isClaimed = (rec) => {
@@ -337,7 +337,8 @@ function Block({ block }) {
     const leftover = block.records.filter((r) => !usedKeys.has(r.key));
     if (leftover.length) groups.push({ label: "More", records: leftover });
   } else {
-    groups = [{ label: null, records: block.records.filter((r) => !usedKeys.has(r.key)) }];
+    const rest = block.records.filter((r) => !usedKeys.has(r.key));
+    groups = rest.length ? [{ label: null, records: rest }] : [];
   }
 
   return (

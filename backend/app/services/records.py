@@ -71,10 +71,6 @@ def _fmt_clutch(value: float) -> str:
     return f"1v{int(value)} clutch"
 
 
-def _fmt_elo_signed(value: float) -> str:
-    return f"{int(value):+d} elo"
-
-
 def _fmt_elo(value: float) -> str:
     return f"{int(value)} elo"
 
@@ -421,8 +417,8 @@ async def _inhouse_section(
 ) -> RecordSection:
     """Inhouse rating extremes from ``inhouse_rating_history``.
 
-    Per-match deltas (gain/loss) point at a match; per-player aggregates
-    (peak/trough/swing) don't, so their holders carry no match context.
+    Per-player aggregates (highest peak, lowest trough) are computed across
+    each player's whole history, so their holders carry no match context.
     """
     conds: list[ColumnElement[bool]] = [Player.is_friend.is_(True)]
     conds.extend(match_window_filter(since, until))
@@ -435,62 +431,12 @@ async def _inhouse_section(
 
     records: list[Record] = []
 
-    # --- per-match delta records (biggest single-match gain / loss) ---
-    for key, label, direction in (
-        ("biggest_elo_gain", "Biggest rating gain", "max"),
-        ("biggest_elo_loss", "Biggest rating loss", "min"),
-    ):
-        order = (
-            InhouseRatingHistory.delta.asc()
-            if direction == "min"
-            else InhouseRatingHistory.delta.desc()
-        )
-        stmt = (
-            select(
-                InhouseRatingHistory.delta.label("value"),
-                Player.steam_id,
-                Player.display_name,
-                Player.alias,
-                Player.avatar_url,
-                Match.steam_match_id.label("match_id"),
-                Match.map,
-                Match.played_at,
-            )
-            .select_from(InhouseRatingHistory)
-            .join(Player, Player.steam_id == InhouseRatingHistory.player_steam_id)
-            .join(Match, Match.steam_match_id == InhouseRatingHistory.match_id)
-            .where(*conds)
-            .order_by(order)
-            .limit(3)
-        )
-        rows = (await db.execute(stmt)).all()
-        holders = [
-            RecordHolder(
-                rank=i + 1,
-                steam_id=str(r.steam_id),
-                display_name=r.display_name,
-                alias=r.alias,
-                avatar_url=r.avatar_url,
-                value=float(r.value),
-                value_display=_fmt_elo_signed(float(r.value)),
-                match_id=str(r.match_id),
-                map=r.map,
-                played_at=r.played_at,
-            )
-            for i, r in enumerate(rows)
-        ]
-        if holders:
-            records.append(
-                Record(key=key, label=label, unit="elo", direction=direction, holders=holders)
-            )
-
-    # --- per-player aggregates (peak / trough / swing) ---
+    # --- per-player aggregates (highest peak / lowest trough) ---
     peak = func.max(InhouseRatingHistory.rating_after)
     trough = func.min(InhouseRatingHistory.rating_after)
     for key, label, agg, direction in (
         ("highest_peak_elo", "Highest peak rating", peak, "max"),
         ("lowest_trough_elo", "Lowest rating", trough, "min"),
-        ("biggest_swing", "Biggest peak-to-trough swing", peak - trough, "max"),
     ):
         order_col = agg.asc() if direction == "min" else agg.desc()
         stmt2 = (
