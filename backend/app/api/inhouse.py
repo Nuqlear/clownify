@@ -50,6 +50,7 @@ from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.player import Player
 from app.schemas.inhouse import (
+    ConnectOption,
     CreateLobbyRequest,
     CreateSeasonRequest,
     InhouseStatusResponse,
@@ -684,24 +685,58 @@ async def _build_lobby_detail(
     # post-parse pre-rating-write window) keep the current value.
     ratings = {**ratings, **ratings_at_match}
 
-    is_selected = viewer_steam_id is not None and viewer_steam_id in all_ids
-    can_see_connect = is_admin or is_selected
-
-    connect: str | None = None
-    # Only expose the connect string once the worker has confirmed Pod
+    connect_options: list[ConnectOption] = []
+    # Only expose the connect info once the worker has confirmed Pod
     # Ready → RCON up → matchzy `status` answers (launch_status=done) AND
     # the lobby hasn't ended (status not in complete/cancelled, where the
-    # server is being torn down). Otherwise the string is unusable and
+    # server is being torn down). Otherwise the address is unusable and
     # players would copy it and bounce off a non-existent endpoint.
+    #
+    # NOT auth-gated: matchzy gates access by SteamID roster (see
+    # entrypoint.sh matchzy_kick_when_no_match_loaded + the per-lobby
+    # roster), so the public address grants nothing on its own — there's
+    # no point hiding it from non-selected viewers. One option per
+    # configured domain: geo/auto is always offered; ru / global appear
+    # only when set. `connect` is the console string; `connect_url` is the
+    # steam:// deep link Steam routes to CS2 and auto-connects.
     server_ready = lobby.launch_status == InhouseLobbyLaunchStatus.DONE.value and lobby.status in (
         InhouseLobbyStatus.PENDING.value,
         InhouseLobbyStatus.LIVE.value,
     )
-    if can_see_connect and settings.cs2_public_host and server_ready:
-        # No join password: matchzy gates by SteamID roster, so the connect
-        # string is just host:port (see entrypoint.sh
-        # matchzy_kick_when_no_match_loaded + the per-lobby roster).
-        connect = f"connect {settings.cs2_public_host}:{settings.cs2_game_port}"
+    if server_ready and settings.cs2_public_host:
+        # Primary host first (labelled CS2_PUBLIC_HOST_LABEL), then each entry
+        # of the comma-separated CS2_PUBLIC_HOSTS_EXTRA. Each entry is
+        # `Label=host`; a bare `host` (no `=`) uses the host as its own label.
+        # Key == host so the frontend's persisted choice survives across
+        # lobbies; dedupe in case an alt repeats the primary.
+        default_label = settings.cs2_public_host_label or "auto"
+        candidates: list[tuple[str, str]] = [(default_label, settings.cs2_public_host)]
+        for entry in settings.cs2_public_hosts_extra.split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            label, sep, host = entry.partition("=")
+            if sep:
+                label, host = label.strip(), host.strip()
+                label = label or host
+            else:
+                label = host = entry
+            if host:
+                candidates.append((label, host))
+        seen: set[str] = set()
+        for label, host in candidates:
+            if host in seen:
+                continue
+            seen.add(host)
+            addr = f"{host}:{settings.cs2_game_port}"
+            connect_options.append(
+                ConnectOption(
+                    key=host,
+                    label=label,
+                    connect=f"connect {addr}",
+                    connect_url=f"steam://connect/{addr}",
+                )
+            )
 
     server_status: str = "absent"
     if lifecycle is not None:
@@ -739,7 +774,7 @@ async def _build_lobby_detail(
         ended_at=lobby.ended_at,
         matchzy_matchid=lobby.matchzy_matchid,
         match_id=str(lobby.match_id) if lobby.match_id is not None else None,
-        connect=connect,
+        connect_options=connect_options,
         server_status=server_status,
         launch_status=lobby.launch_status,
         launch_attempts=lobby.launch_attempts,

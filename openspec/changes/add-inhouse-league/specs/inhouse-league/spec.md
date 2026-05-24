@@ -158,11 +158,11 @@ Instead of a shared filesystem, the backend SHALL serve the matchzy match config
 
 ### Requirement: Lobby connect information
 
-While an inhouse lobby is in `pending` or `live` status, the backend SHALL return a connect string (`connect <public-host>:<game-port>`) on the lobby detail endpoint for any signed-in user who is one of the ten selected players or an admin. There SHALL be no join password: access to the server is gated by SteamID, not by a shared secret. matchzy kicks any connecting player whose SteamID is not in the loaded match roster, and `matchzy_kick_when_no_match_loaded` blocks all joins while no match is loaded (the engine's `sv_password` is never set). Anonymous users and signed-in users who are not selected SHALL NOT see the connect string.
+While an inhouse lobby is in `pending` or `live` status, the backend SHALL return connect info for any signed-in user who is one of the ten selected players or an admin: a console connect string (`connect <public-host>:<game-port>`) and a `steam://connect/<public-host>:<game-port>` deep link for one-click join. There SHALL be no join password: access to the server is gated by SteamID, not by a shared secret. matchzy kicks any connecting player whose SteamID is not in the loaded match roster, and `matchzy_kick_when_no_match_loaded` blocks all joins while no match is loaded (the engine's `sv_password` is never set). Anonymous users and signed-in users who are not selected SHALL NOT see the connect info.
 
 #### Scenario: Selected player sees connect info
 - **WHEN** a signed-in friend who is one of the ten selected players requests the lobby detail
-- **THEN** the response includes the connect string (host and port, no password)
+- **THEN** the response includes the console connect string and the `steam://connect` deep link (host and port, no password)
 
 #### Scenario: Outsider hidden from connect info
 - **WHEN** a signed-in friend who is NOT one of the ten selected players requests the lobby detail

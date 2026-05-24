@@ -417,12 +417,22 @@ matchzy kicks any connecting player not in the loaded roster
 `cs2-server/entrypoint.sh` via `cfg/MatchZy/config.cfg`, the only place
 the FakeConVar is registered in time) blocks all joins during the
 idle/teardown windows when no match is loaded. The lobby connect string
-is therefore just `connect HOST:PORT` with no password — the API still
-gates *who sees* it (admin || selected player). Do NOT reintroduce
+is therefore just `connect HOST:PORT` with no password. Because the
+roster (not address secrecy) is the gate, the lobby detail endpoint
+returns the connect info to *everyone* viewing a ready lobby — it is NOT
+auth-gated (a non-rostered clicker just gets kicked). Do NOT reintroduce
 `sv_password`; matchzy does not manage it, so we'd own its lifecycle
 across every map change. (There used to be an `inhouse_lobbies.
 server_password` column built on the false premise that "matchzy sets
 sv_password from the config" — it protected nothing and was dropped.)
+The endpoint emits one `ConnectOption` per configured host —
+`CS2_PUBLIC_HOST` (the default, labelled "Auto (geo)") plus each entry in
+the comma-separated `CS2_PUBLIC_HOSTS_EXTRA` (labelled by hostname) — and
+the frontend's `ConnectStrip` lets the player pick which (default first,
+choice persisted in `localStorage` under `clownify.connectRegion`; the
+select only renders when >1 host is configured). Each option carries both
+the console string and a `steam://connect/HOST:PORT` deep link (the
+"join" button).
 
 **Cs2-server image is opt-in.** `tilt up` does NOT build it (the
 Tiltfile registers `cs2-server` with `auto_init=False` +

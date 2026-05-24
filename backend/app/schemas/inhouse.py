@@ -79,6 +79,15 @@ class LobbyPlayerRef(BaseModel):
     rating_delta: int | None = None
 
 
+class ConnectOption(BaseModel):
+    """One selectable connect endpoint (region/domain) for the lobby server."""
+
+    key: str  # stable id: "geo" | "ru" | "global"
+    label: str  # human label shown in the region select
+    connect: str  # console string: `connect host:port`
+    connect_url: str  # `steam://connect/host:port` deep link for one-click join
+
+
 class LobbyDetail(BaseModel):
     id: int
     season_id: int
@@ -92,10 +101,12 @@ class LobbyDetail(BaseModel):
     ended_at: datetime | None
     matchzy_matchid: str
     match_id: str | None
-    # Connect string (host:port) is gated to (admin || selected player) at
-    # the route layer; null otherwise. There is no join password — matchzy
-    # gates access by SteamID roster (see InhouseLobby / entrypoint.sh).
-    connect: str | None
+    # Selectable connect endpoints, one per configured domain (geo/auto
+    # default, plus optional ru / global). Empty until the server is ready.
+    # NOT auth-gated: access is enforced server-side by matchzy's SteamID
+    # roster (see InhouseLobby / entrypoint.sh), so hiding the public
+    # address would add no protection. There is no join password.
+    connect_options: list[ConnectOption]
     # Pod-state badge: absent / scaling / pending / running / terminating.
     server_status: str
     # Background-launch state driven by inhouse-worker. The frontend

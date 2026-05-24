@@ -122,8 +122,17 @@ class Settings(BaseSettings):
     cs2_rcon_port: int = 27015
     cs2_rcon_password: str = ""
     # Externally reachable host friends connect to (e.g. the host IP for
-    # k3d-via-klipper-lb). Stamped into the lobby connect string.
+    # k3d-via-klipper-lb). Stamped into the lobby connect string. This is
+    # the default endpoint in the UI selector.
     cs2_public_host: str = ""
+    # Label shown for the default endpoint (``cs2_public_host``) in the UI
+    # selector.
+    cs2_public_host_label: str = "auto"
+    # Optional comma-separated list of additional hosts offered as
+    # alternative connect endpoints in the lobby UI (e.g. region-specific
+    # domains). Each entry is ``Label=host``; a bare ``host`` uses the host
+    # as its own label. Same ``cs2_game_port`` is assumed for all.
+    cs2_public_hosts_extra: str = ""
     cs2_game_port: int = 27015
     # Time we wait for the cs2-server Pod + matchzy to become healthy after
     # scaling up before giving up and tearing down. Generous default

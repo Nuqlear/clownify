@@ -71,12 +71,6 @@ export function LobbyDetail() {
   const data = lobby.data;
   const isAdmin = me.data?.is_admin === true;
   const cancelled = data.status === "cancelled";
-  const viewerSteamId = me.data?.steam_id ?? null;
-  const isSelected =
-    viewerSteamId != null &&
-    (data.team_a.some((p) => p.steam_id === viewerSteamId) ||
-      data.team_b.some((p) => p.steam_id === viewerSteamId));
-  const canSeeConnect = isAdmin || isSelected;
   // Hide launch-progress chatter once the lobby is cancelled — the
   // launch state freezes at whatever it was at cancellation time and
   // displaying "queued" or "in_progress" then is misleading.
@@ -92,7 +86,6 @@ export function LobbyDetail() {
         lobby={data}
         isAdmin={isAdmin}
         cancelled={cancelled}
-        canSeeConnect={canSeeConnect}
         showLaunchProgress={showLaunchProgress}
         confirmCancel={confirmCancel}
         setConfirmCancel={setConfirmCancel}
@@ -139,7 +132,6 @@ function HeroHeader({
   lobby,
   isAdmin,
   cancelled,
-  canSeeConnect,
   showLaunchProgress,
   confirmCancel,
   setConfirmCancel,
@@ -320,9 +312,9 @@ function HeroHeader({
         </div>
       )}
 
-      {lobby.connect && !cancelled ? (
-        <ConnectStrip connect={lobby.connect} />
-      ) : launching && canSeeConnect ? (
+      {lobby.connect_options?.length > 0 && !cancelled ? (
+        <ConnectStrip options={lobby.connect_options} />
+      ) : launching ? (
         <ConnectPlaceholder />
       ) : null}
     </Card>
@@ -336,11 +328,11 @@ function ConnectPlaceholder() {
         marginTop: 14,
         display: "flex",
         alignItems: "center",
-        gap: 8,
-        padding: "8px 10px",
+        gap: 10,
+        padding: "12px 14px",
         background: "var(--surface-1)",
         border: "1px dashed var(--border)",
-        borderRadius: "var(--radius-sm)",
+        borderRadius: "var(--radius-md)",
       }}
     >
       <span
@@ -353,7 +345,7 @@ function ConnectPlaceholder() {
           flexShrink: 0,
         }}
       >
-        connect
+        connect to server
       </span>
       <span
         style={{
@@ -371,11 +363,33 @@ function ConnectPlaceholder() {
   );
 }
 
-function ConnectStrip({ connect }) {
+// Region preference is sticky across lobbies — a player in RU always wants
+// the RU endpoint — so we persist the choice in localStorage.
+const CONNECT_REGION_KEY = "clownify.connectRegion";
+
+function ConnectStrip({ options }) {
   const [copied, setCopied] = useState(false);
+  const [region, setRegion] = useState(() => {
+    try {
+      return localStorage.getItem(CONNECT_REGION_KEY) || options[0].key;
+    } catch {
+      return options[0].key;
+    }
+  });
+  // Fall back to the first option (geo/auto) when the saved region isn't
+  // offered for this lobby (e.g. saved "ru" but only geo is configured).
+  const selected = options.find((o) => o.key === region) ?? options[0];
+  const chooseRegion = (key) => {
+    setRegion(key);
+    try {
+      localStorage.setItem(CONNECT_REGION_KEY, key);
+    } catch {
+      /* storage may be denied — selection still works for this view */
+    }
+  };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(connect);
+      await navigator.clipboard.writeText(selected.connect);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -387,45 +401,123 @@ function ConnectStrip({ connect }) {
       style={{
         marginTop: 14,
         display: "flex",
-        alignItems: "center",
-        gap: 8,
-        padding: "8px 10px",
+        flexDirection: "column",
+        gap: 12,
+        padding: "12px 14px",
         background: "var(--surface-1)",
         border: "1px solid var(--border)",
-        borderRadius: "var(--radius-sm)",
+        borderRadius: "var(--radius-md)",
       }}
     >
-      <span
+      {/* Header: label + region segmented control (only when >1 endpoint). */}
+      <div
         style={{
-          fontFamily: "var(--font-mono)",
-          fontSize: 10,
-          color: "var(--fg-3)",
-          textTransform: "uppercase",
-          letterSpacing: "0.08em",
-          flexShrink: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
         }}
       >
-        connect
-      </span>
-      <code
-        style={{
-          flex: 1,
-          minWidth: 0,
-          fontFamily: "var(--font-mono)",
-          fontSize: 12,
-          color: "var(--fg-1)",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-        title={connect}
-      >
-        {connect}
-      </code>
-      <Button variant="secondary" size="sm" onClick={copy}>
-        {copied ? "copied" : "copy"}
-      </Button>
+        <span
+          style={{
+            fontFamily: "var(--font-mono)",
+            fontSize: 10,
+            color: "var(--fg-3)",
+            textTransform: "uppercase",
+            letterSpacing: "0.08em",
+          }}
+        >
+          connect to server
+        </span>
+        {options.length > 1 && (
+          // Segmented control — mirrors the global match-type filter
+          // (components/MatchTypeFilter.jsx) so region selection reads the
+          // same as every other pill row in the app.
+          <div
+            role="tablist"
+            aria-label="connect endpoint"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              padding: 2,
+              background: "var(--surface-1)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-md)",
+            }}
+          >
+            {options.map((o) => (
+              <RegionPill
+                key={o.key}
+                label={o.label}
+                active={o.key === selected.key}
+                onClick={() => chooseRegion(o.key)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Body: the console connect string + matching join / copy actions.
+          `join` is the steam://connect deep link (Steam launches CS2 and
+          auto-connects); `copy` is the reliable fallback for setups where
+          the protocol handler misbehaves. */}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <code
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontFamily: "var(--font-mono)",
+            fontSize: 12,
+            color: "var(--fg-1)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+          title={selected.connect}
+        >
+          {selected.connect}
+        </code>
+        <Button
+          as="a"
+          href={selected.connect_url}
+          variant="secondary"
+          size="sm"
+          title="open in Steam and connect"
+          style={{ textDecoration: "none", flexShrink: 0 }}
+        >
+          join
+        </Button>
+        <Button variant="secondary" size="sm" onClick={copy} style={{ flexShrink: 0 }}>
+          {copied ? "copied" : "copy"}
+        </Button>
+      </div>
     </div>
+  );
+}
+
+function RegionPill({ label, active, onClick }) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      style={{
+        fontFamily: "var(--font-mono)",
+        fontSize: 11,
+        padding: "5px 10px",
+        border: "none",
+        borderRadius: "var(--radius-sm)",
+        background: active ? "var(--surface-3)" : "transparent",
+        color: active ? "var(--fg-1)" : "var(--fg-3)",
+        cursor: "pointer",
+        transition: "background var(--dur-fast) var(--ease-out)",
+      }}
+    >
+      {label}
+    </button>
   );
 }
 
