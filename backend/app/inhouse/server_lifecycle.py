@@ -29,7 +29,7 @@ import logging
 import socket
 import time
 from dataclasses import dataclass
-from typing import Literal, Mapping, Protocol
+from typing import Callable, Literal, Mapping, Protocol
 
 from app.inhouse.rcon import RconClient, RconError
 
@@ -37,6 +37,19 @@ log = logging.getLogger(__name__)
 
 
 PodStatus = Literal["absent", "scaling", "pending", "running", "terminating"]
+
+
+class LaunchAborted(Exception):
+    """An in-flight launch was aborted externally before the Pod was healthy.
+
+    ``start_and_wait_healthy`` polls a ``should_abort`` predicate on every
+    wait iteration; the worker wires it to "the lobby is no longer
+    in_progress" (i.e. an admin cancelled it mid-launch and scaled the
+    Deployment back to 0, so the Pod will never become Ready). Distinct
+    from ``TimeoutError`` so the worker can let go cleanly instead of
+    grinding the full ``cs2_start_timeout_seconds`` and then requeueing —
+    see ``app.workers.inhouse_worker.process_launch``.
+    """
 
 
 class _CoreV1Like(Protocol):
@@ -106,12 +119,18 @@ class ServerLifecycle:
             return "running"
         return "pending"
 
-    def start_and_wait_healthy(self, *, timeout: int) -> None:
+    def start_and_wait_healthy(
+        self, *, timeout: int, should_abort: Callable[[], bool] | None = None
+    ) -> None:
         """Scale to 1 and block until matchzy answers ``status`` over RCON.
 
-        Raises ``TimeoutError`` if the Pod never reports Ready, or
-        ``RconError`` if matchzy doesn't respond before ``timeout``
-        elapses.
+        Raises ``TimeoutError`` if the Pod never reports Ready, ``RconError``
+        if matchzy doesn't respond before ``timeout`` elapses, or
+        ``LaunchAborted`` if ``should_abort()`` returns true on any wait
+        iteration. The worker wires ``should_abort`` to "the lobby left
+        in_progress" so an admin cancel mid-launch unblocks this wait in
+        ≤ one poll cycle instead of grinding the full ``timeout`` against
+        a Deployment that cancel just scaled back to 0.
         """
         self._patch_scale(1)
 
@@ -119,6 +138,7 @@ class ServerLifecycle:
 
         # Phase 1: Deployment.status.ready_replicas ≥ 1
         while True:
+            _check_abort(should_abort)
             if time.monotonic() > deadline:
                 raise TimeoutError("cs2-server pod did not become Ready in time")
             dep = self.apps_v1.read_namespaced_deployment(
@@ -132,6 +152,7 @@ class ServerLifecycle:
 
         # Phase 2: RCON port accepts a TCP connection.
         while True:
+            _check_abort(should_abort)
             if time.monotonic() > deadline:
                 raise TimeoutError("cs2-server RCON did not accept connections in time")
             if self._rcon_port_open():
@@ -142,6 +163,7 @@ class ServerLifecycle:
         # We don't parse the response — any non-error reply means
         # matchzy is loaded and answering.
         while True:
+            _check_abort(should_abort)
             if time.monotonic() > deadline:
                 raise RconError("matchzy did not answer RCON status in time")
             try:
@@ -224,6 +246,17 @@ def build_default() -> ServerLifecycle:
     )
 
 
+def _check_abort(should_abort: Callable[[], bool] | None) -> None:
+    """Raise ``LaunchAborted`` if the abort predicate is wired and tripped.
+
+    Called from a worker thread (``asyncio.to_thread``); the predicate is
+    typically ``asyncio.Event.is_set`` — a plain bool read that is safe to
+    call off the event loop.
+    """
+    if should_abort is not None and should_abort():
+        raise LaunchAborted("launch aborted: lobby no longer in flight")
+
+
 def _read_attr(obj: object, path: tuple[str, ...], default: object = None) -> object:
     """Read a dotted attribute path from a kubernetes-client model OR dict.
 
@@ -250,4 +283,4 @@ def _read_int_attr(obj: object, path: tuple[str, ...], *, default: int) -> int:
     return default
 
 
-__all__ = ["ServerLifecycle", "PodStatus", "build_default"]
+__all__ = ["ServerLifecycle", "PodStatus", "LaunchAborted", "build_default"]

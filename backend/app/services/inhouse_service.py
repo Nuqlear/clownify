@@ -380,15 +380,38 @@ async def heartbeat_launch(db: AsyncSession, *, lobby_id: int) -> bool:
 
 
 async def mark_launch_done(db: AsyncSession, *, lobby_id: int) -> None:
-    """Successful launch: row stays ``status='pending'``, launch terminal."""
+    """Successful launch: row stays ``status='pending'``, launch terminal.
+
+    Guarded on ``launch_status='in_progress'`` so a launch that completes
+    in the narrow window *after* an admin cancel (which flipped the row to
+    ``failed``) but before the worker's abort check fires can't resurrect
+    it to ``done`` and wipe the cancel's ``launch_error``.
+    """
     await db.execute(
         update(InhouseLobby)
-        .where(InhouseLobby.id == lobby_id)
+        .where(
+            InhouseLobby.id == lobby_id,
+            InhouseLobby.launch_status == InhouseLobbyLaunchStatus.IN_PROGRESS.value,
+        )
         .values(
             launch_status=InhouseLobbyLaunchStatus.DONE.value,
             launch_error=None,
             launch_claimed_at=None,
         )
+    )
+    await db.commit()
+
+
+async def release_launch_claim(db: AsyncSession, *, lobby_id: int) -> None:
+    """Drop the launch lease without changing ``launch_status``.
+
+    Used by the worker's abort path: the lobby was cancelled mid-launch
+    (``cancel()`` already set ``status`` + ``launch_status='failed'`` +
+    ``launch_error``), so all the worker owes is clearing the stale
+    ``launch_claimed_at`` it stamped at claim time.
+    """
+    await db.execute(
+        update(InhouseLobby).where(InhouseLobby.id == lobby_id).values(launch_claimed_at=None)
     )
     await db.commit()
 
@@ -673,5 +696,6 @@ __all__ = [
     "claim_pending_launch",
     "heartbeat_launch",
     "mark_launch_done",
+    "release_launch_claim",
     "mark_launch_failed_or_requeue",
 ]

@@ -23,14 +23,16 @@ What this covers (and why)
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
 from app.db import async_session_maker
+from app.inhouse.server_lifecycle import LaunchAborted
 from app.models.inhouse_lobby import (
     InhouseLobby,
     InhouseLobbyLaunchStatus,
+    InhouseLobbyStatus,
 )
 from app.models.inhouse_season import InhouseSeason
 from app.models.player import Player
@@ -45,13 +47,20 @@ pytestmark = pytest.mark.asyncio
 class _FakeLifecycle:
     """Records calls so the test can assert the worker's ordering."""
 
-    def __init__(self, *, fail_start: bool = False) -> None:
+    def __init__(self, *, fail_start: bool = False, abort_start: bool = False) -> None:
         self.starts: int = 0
         self.stops: int = 0
         self.fail_start = fail_start
+        self.abort_start = abort_start
+        self.captured_should_abort: Callable[[], bool] | None = None
 
-    def start_and_wait_healthy(self, *, timeout: int) -> None:
+    def start_and_wait_healthy(
+        self, *, timeout: int, should_abort: Callable[[], bool] | None = None
+    ) -> None:
         self.starts += 1
+        self.captured_should_abort = should_abort
+        if self.abort_start:
+            raise LaunchAborted("simulated mid-launch abort")
         if self.fail_start:
             raise RuntimeError(f"simulated start failure (timeout={timeout})")
 
@@ -228,6 +237,52 @@ async def test_process_launch_handles_build_lifecycle_failure(
         assert row.launch_status == InhouseLobbyLaunchStatus.QUEUED.value
         assert row.launch_error is not None
         assert "build_lifecycle" in row.launch_error
+
+
+async def test_process_launch_aborted_does_not_requeue_or_complete(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Admin cancel mid-launch → LaunchAborted → row left terminal, lease dropped.
+
+    Mirrors the prod wedge: the worker is mid health-wait when ``cancel()``
+    (in the api pod) flips the lobby to cancelled/failed and scales the
+    Deployment to 0. The health-wait's abort check trips and raises
+    LaunchAborted. The worker must NOT requeue (not a failure) and NOT
+    mark done (the lobby is cancelled) — it just releases the lease so the
+    next lobby can be claimed immediately.
+    """
+    _, player_ids = await _seed()
+    claimed = await _create_and_claim(player_ids)
+
+    # Simulate the admin cancel that the abort is reacting to: status +
+    # launch_status already flipped, launch_error stamped, lease still set.
+    async with async_session_maker() as db:
+        row = await db.get(InhouseLobby, claimed.id)
+        assert row is not None
+        row.status = InhouseLobbyStatus.CANCELLED.value
+        row.launch_status = InhouseLobbyLaunchStatus.FAILED.value
+        row.launch_error = "lobby cancelled by admin during launch"
+        await db.commit()
+
+    fake = _FakeLifecycle(abort_start=True)
+    monkeypatch.setattr(inhouse_worker, "build_lifecycle", lambda: fake)
+
+    await inhouse_worker.process_launch(claimed, get_settings())
+
+    assert fake.starts == 1
+    # The worker wired the heartbeat's stop-event into the health-wait.
+    assert callable(fake.captured_should_abort)
+    # Abort is not a failure: no teardown (cancel already scaled down).
+    assert fake.stops == 0
+
+    async with async_session_maker() as db:
+        row = await db.get(InhouseLobby, claimed.id)
+        assert row is not None
+        # Left exactly as cancel() set it — NOT resurrected to done, NOT requeued.
+        assert row.launch_status == InhouseLobbyLaunchStatus.FAILED.value
+        assert row.launch_error == "lobby cancelled by admin during launch"
+        # Lease dropped so a future claim query isn't confused by a stale stamp.
+        assert row.launch_claimed_at is None
 
 
 def test_push_match_config_quotes_url(monkeypatch: pytest.MonkeyPatch) -> None:

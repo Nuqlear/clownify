@@ -37,11 +37,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from typing import Callable
 
 from app.db import async_session_maker
 from app.inhouse import config_token
 from app.inhouse.rcon import RconClient
-from app.inhouse.server_lifecycle import ServerLifecycle, build_default as build_lifecycle
+from app.inhouse.server_lifecycle import (
+    LaunchAborted,
+    ServerLifecycle,
+    build_default as build_lifecycle,
+)
 from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyLaunchStatus
 from app.services import inhouse_service
 from app.settings import Settings, get_settings
@@ -113,15 +118,26 @@ def _push_match_config(lobby: InhouseLobby, settings: Settings) -> None:
 
 
 def _run_launch_blocking(
-    *, lobby: InhouseLobby, lifecycle: ServerLifecycle, settings: Settings
+    *,
+    lobby: InhouseLobby,
+    lifecycle: ServerLifecycle,
+    settings: Settings,
+    should_abort: "Callable[[], bool] | None" = None,
 ) -> None:
     """Synchronous launch dance — runs inside ``asyncio.to_thread``.
 
     Both ``start_and_wait_healthy`` and the RCON client are blocking
     socket / kubernetes-client calls; we keep them off the event loop
     so the heartbeat task can refresh the lease in parallel.
+
+    ``should_abort`` is polled by the health-wait so an admin cancel
+    mid-launch raises ``LaunchAborted`` within one poll cycle rather than
+    blocking the (single-replica) worker for the full start timeout.
     """
-    lifecycle.start_and_wait_healthy(timeout=settings.cs2_start_timeout_seconds)
+    lifecycle.start_and_wait_healthy(
+        timeout=settings.cs2_start_timeout_seconds,
+        should_abort=should_abort,
+    )
     _push_match_config(lobby, settings)
 
 
@@ -168,7 +184,24 @@ async def process_launch(lobby: InhouseLobby, settings: Settings) -> None:
             lobby=lobby,
             lifecycle=lifecycle,
             settings=settings,
+            should_abort=stop_heartbeat.is_set,
         )
+    except LaunchAborted:
+        # The heartbeat detected the lobby left in_progress (admin cancel)
+        # and set stop_heartbeat; the health-wait saw it and bailed. The
+        # lobby is already terminal (cancel set status + launch_status),
+        # so don't requeue and don't mark done — just drop the lease and
+        # let the loop pick up the next lobby. cancel() already fired the
+        # scale-down, so there's nothing to tear down here.
+        log.warning(
+            "inhouse-worker: launch aborted (lobby cancelled mid-flight) lobby=%s",
+            lobby_id,
+        )
+        stop_heartbeat.set()
+        await heartbeat_task
+        async with async_session_maker() as db:
+            await inhouse_service.release_launch_claim(db, lobby_id=lobby_id)
+        return
     except Exception as e:
         log.exception("inhouse-worker: launch failed lobby=%s", lobby_id)
         stop_heartbeat.set()
