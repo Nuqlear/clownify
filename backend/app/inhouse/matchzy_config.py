@@ -63,17 +63,12 @@ def build_matchzy_config(
             "matchzy_demo_upload_url": demo_webhook_url,
             "matchzy_demo_upload_header_key": webhook_auth_header,
             "matchzy_demo_upload_header_value": webhook_secret,
-            # Voice policy: all-talk while alive; the dead talk to their own
-            # team only. Living players hear both teams (sv_talk_enemy_living).
-            # A dead player still reaches his own living teammates (sv_deadtalk)
-            # and dead teammates (always), but never the enemy
-            # (sv_talk_enemy_dead 0 — voice doesn't relay, so even with living
-            # all-talk on, the enemy can't hear a dead player). sv_full_alltalk
-            # is deliberately left at its 0 default — it overrides all three
-            # and would let the dead talk to everyone.
-            "sv_talk_enemy_living": "1",
-            "sv_talk_enemy_dead": "0",
-            "sv_deadtalk": "1",
+            # NOTE: voice convars (sv_talk_enemy_living etc.) are deliberately
+            # NOT set here. The engine re-execs gamemode_competitive.cfg on the
+            # map change that matchzy triggers during loadmatch — i.e. AFTER
+            # this cvars block is applied — which resets sv_talk_enemy_living to
+            # 0 for the whole warmup/knife window. The voice policy is pinned in
+            # the cfg layer instead; see cs2-server/entrypoint.sh.
         },
         # Side assignment: matchzy defaults team1 → CT and team2 → T
         # (Utility.cs:464-465 + :729 in matchzy 0.8.15). We pack Team A's

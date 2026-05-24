@@ -113,6 +113,28 @@ for CFG in "${CSGO_DIR}/cfg/MatchZy/warmup.cfg" "${CSGO_DIR}/cfg/MatchZy/live.cf
     fi
 done
 
+# Voice policy: alive players hear BOTH teams; the dead reach only their own
+# team, never the enemy. The only convar that needs flipping is
+# `sv_talk_enemy_living` (1) — `sv_talk_enemy_dead 0` and `sv_deadtalk 1`
+# already match our policy in the stock/matchzy cfgs.
+#
+# Why patch the cfg files instead of the matchzy per-match `cvars` block:
+# Valve's stock `gamemode_competitive.cfg` hard-sets `sv_talk_enemy_living 0`,
+# and the engine re-execs it on EVERY map load. matchzy's loadmatch changes
+# the map, so the sequence is: matchzy applies the `cvars` block (would set 1)
+# → map loads → gamemode_competitive.cfg resets it to 0 → warmup + knife run
+# at 0. matchzy only re-asserts the cvars block ~1s after live.cfg at the LIVE
+# transition, so the per-match cvars approach silently fails for the entire
+# warmup/knife window. Patching the convar at its source in the two files that
+# set it — the stock gamemode config (boot/warmup/knife) and matchzy's
+# live.cfg (LIVE) — makes it the last writer in every phase.
+for CFG in "${CSGO_DIR}/cfg/gamemode_competitive.cfg" "${CSGO_DIR}/cfg/MatchZy/live.cfg"; do
+    if [[ -f "${CFG}" ]]; then
+        sed -i -e 's/^sv_talk_enemy_living[[:space:]].*/sv_talk_enemy_living 1/' "${CFG}"
+        echo "cs2-server: patched ${CFG} (alive all-talk: sv_talk_enemy_living 1)"
+    fi
+done
+
 # CSS expects a metaplugins.ini entry pointing at its api.
 mkdir -p "${CSGO_DIR}/addons/metamod"
 META_PLUGINS="${CSGO_DIR}/addons/metamod/metaplugins.ini"
