@@ -8,7 +8,7 @@
 // join password — matchzy gates access by SteamID roster. We just
 // render what the API gave us.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   useCancelInhouseLobby,
@@ -18,6 +18,7 @@ import {
 } from "../../api/queries.js";
 import { Card } from "../../components/ui/Card.jsx";
 import { Button } from "../../components/ui/Button.jsx";
+import { resolveHostToIp } from "../../lib/doh.js";
 import { Chip } from "../../components/ui/Chip.jsx";
 import { CsRatingBadge, InhouseRatingBadge } from "../../components/ui/CsRatingBadge.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
@@ -367,6 +368,15 @@ function ConnectPlaceholder() {
 // the RU endpoint — so we persist the choice in localStorage.
 const CONNECT_REGION_KEY = "clownify.connectRegion";
 
+// Split `steam://connect/HOST:PORT` back into its parts so we can rebuild the
+// deep link against a DoH-resolved IP. Returns null if it doesn't match.
+function parseConnectUrl(connectUrl) {
+  const addr = connectUrl?.replace(/^steam:\/\/connect\//, "");
+  const idx = addr?.lastIndexOf(":");
+  if (!addr || idx <= 0) return null;
+  return { host: addr.slice(0, idx), port: addr.slice(idx + 1) };
+}
+
 function ConnectStrip({ options }) {
   const [copied, setCopied] = useState(false);
   const [region, setRegion] = useState(() => {
@@ -396,6 +406,28 @@ function ConnectStrip({ options }) {
       /* clipboard may be denied — user can still select manually */
     }
   };
+
+  // Steam's `steam://connect/` deep link needs an IP, not a hostname, so we
+  // DoH-resolve the selected host client-side and rebuild the link. Results
+  // are cached per host (keyed by selected.key, which is the host); a stored
+  // null means "tried, failed" so we don't refetch — we just fall back to the
+  // original domain `connect_url`. The console `connect` string is left as the
+  // domain (the engine resolves DNS for it).
+  const [resolved, setResolved] = useState({});
+  const parsed = useMemo(() => parseConnectUrl(selected.connect_url), [selected.connect_url]);
+  useEffect(() => {
+    if (!parsed || selected.key in resolved) return;
+    let cancelled = false;
+    resolveHostToIp(parsed.host).then((ip) => {
+      if (!cancelled) setResolved((prev) => ({ ...prev, [selected.key]: ip }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected.key, parsed, resolved]);
+  const ip = resolved[selected.key];
+  const joinUrl = ip && parsed ? `steam://connect/${ip}:${parsed.port}` : selected.connect_url;
+
   return (
     <div
       style={{
@@ -481,7 +513,7 @@ function ConnectStrip({ options }) {
         </code>
         <Button
           as="a"
-          href={selected.connect_url}
+          href={joinUrl}
           variant="secondary"
           size="sm"
           title="open in Steam and connect"
