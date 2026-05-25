@@ -131,6 +131,12 @@ class LobbyListResponse(BaseModel):
     items: list[LobbyListItem]
 
 
+class LastRosterResponse(BaseModel):
+    """Roster of the most recent lobby — prefills the create form."""
+
+    player_steam_ids: list[str]  # 10 SteamID64s, or [] if no prior lobby
+
+
 # ---------- Status ----------
 
 
@@ -193,6 +199,7 @@ __all__ = [
     "LobbyDetail",
     "LobbyListItem",
     "LobbyListResponse",
+    "LastRosterResponse",
     "InhouseStatusResponse",
     "MapPoolResponse",
     "MatchzyEventPayload",

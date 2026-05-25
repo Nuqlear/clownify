@@ -11,6 +11,7 @@ import {
   useCreateInhouseLobby,
   useInhouseMaps,
   useInhouseStatus,
+  useLastLobbyRoster,
   usePlayers,
   usePreviewInhouseLobby,
 } from "../../api/queries.js";
@@ -31,6 +32,7 @@ export function CreateLobby() {
   const maps = useInhouseMaps();
   const previewMut = usePreviewInhouseLobby();
   const createMut = useCreateInhouseLobby();
+  const lastRoster = useLastLobbyRoster();
 
   const [selected, setSelected] = useState([]); // SteamID64 strings
   const [map, setMap] = useState("");
@@ -46,6 +48,14 @@ export function CreateLobby() {
     () => new Map(friends.map((p) => [p.steam_id, p])),
     [friends],
   );
+
+  // Previous lobby's roster, intersected with the current friends list so a
+  // since-un-friended player is dropped rather than injected as an id the
+  // picker can't render. Capped defensively at MAX_PLAYERS.
+  const lastRosterIds = useMemo(() => {
+    const ids = lastRoster.data?.player_steam_ids ?? [];
+    return ids.filter((id) => playersById.has(id)).slice(0, MAX_PLAYERS);
+  }, [lastRoster.data, playersById]);
 
   const activeSeason = status.data?.active_season ?? null;
   const isRunnable = status.data?.is_inhouse_runnable === true;
@@ -113,13 +123,25 @@ export function CreateLobby() {
           <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
             players ({selected.length}/{MAX_PLAYERS})
           </span>
-          <PlayerMultiSelect
-            players={friends}
-            selected={selected}
-            onChange={(next) => setSelected(next.slice(0, MAX_PLAYERS))}
-            emptyLabel="pick ten friends"
-            popoverHeader="friends (ten max)"
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <PlayerMultiSelect
+                players={friends}
+                selected={selected}
+                onChange={(next) => setSelected(next.slice(0, MAX_PLAYERS))}
+                emptyLabel="pick ten friends"
+                popoverHeader="friends (ten max)"
+              />
+            </div>
+            <Button
+              variant="secondary"
+              disabled={lastRosterIds.length === 0}
+              onClick={() => setSelected(lastRosterIds)}
+              title="fill from the previous lobby's roster"
+            >
+              use last roster
+            </Button>
+          </div>
 
           <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
             map

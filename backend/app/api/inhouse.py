@@ -55,6 +55,7 @@ from app.schemas.inhouse import (
     CreateLobbyRequest,
     CreateSeasonRequest,
     InhouseStatusResponse,
+    LastRosterResponse,
     LobbyDetail,
     LobbyListItem,
     LobbyListResponse,
@@ -229,6 +230,23 @@ async def admin_lobby_preview(
         team_a_avg_rating=preview.team_a_avg_rating,
         team_b_avg_rating=preview.team_b_avg_rating,
     )
+
+
+@router.get(
+    "/api/admin/inhouse/lobbies/last-roster",
+    response_model=LastRosterResponse,
+)
+async def admin_last_lobby_roster(
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> LastRosterResponse:
+    """Roster of the most recent lobby, to prefill the create form.
+
+    Admin-gated to match the create form's access. Returns ``[]`` when no
+    lobby exists yet.
+    """
+    ids = await inhouse_service.get_last_lobby_roster(db)
+    return LastRosterResponse(player_steam_ids=[str(s) for s in ids])
 
 
 @router.post(

@@ -295,6 +295,21 @@ async def create_lobby(
     return row
 
 
+async def get_last_lobby_roster(db: AsyncSession) -> list[int]:
+    """SteamIDs of the most recent lobby's 10 players (team_a + team_b).
+
+    Returns ``[]`` when no lobby exists yet. Lobbies are single-concurrency
+    (the ``inhouse_one_active_lobby`` partial unique index), so the newest
+    row is always the last actual game — a reliable source to prefill the
+    create form's roster.
+    """
+    stmt = select(InhouseLobby).order_by(InhouseLobby.created_at.desc()).limit(1)
+    lobby = (await db.execute(stmt)).scalars().first()
+    if lobby is None:
+        return []
+    return [*lobby.team_a_player_ids, *lobby.team_b_player_ids]
+
+
 # ---------------------------------------------------------------------------
 # Worker-facing launch helpers
 # ---------------------------------------------------------------------------

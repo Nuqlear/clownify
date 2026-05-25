@@ -97,6 +97,31 @@ async def test_create_lobby_inserts_queued_row(clean_db: None) -> None:
 
 
 # ---------------------------------------------------------------------------
+# get_last_lobby_roster
+# ---------------------------------------------------------------------------
+
+
+async def test_last_roster_empty_when_no_lobby(clean_db: None) -> None:
+    async with async_session_maker() as db:
+        roster = await inhouse_service.get_last_lobby_roster(db)
+    assert roster == []
+
+
+async def test_last_roster_returns_created_roster(clean_db: None) -> None:
+    _, player_ids = await _seed_players_and_season()
+    await _create_lobby(player_ids)
+
+    async with async_session_maker() as db:
+        roster = await inhouse_service.get_last_lobby_roster(db)
+
+    # team_a + team_b is a balanced split of the ten players — order may
+    # differ from the input but the set is exactly the created roster.
+    assert len(roster) == 10
+    assert set(roster) == set(player_ids)
+    assert all(isinstance(sid, int) for sid in roster)
+
+
+# ---------------------------------------------------------------------------
 # claim_pending_launch
 # ---------------------------------------------------------------------------
 

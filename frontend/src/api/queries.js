@@ -476,6 +476,14 @@ export function useCloseActiveInhouseSeason() {
   });
 }
 
+export function useLastLobbyRoster() {
+  return useQuery({
+    queryKey: ["inhouse-last-roster"],
+    queryFn: () => api.get("/api/admin/inhouse/lobbies/last-roster"),
+    staleTime: 30_000,
+  });
+}
+
 export function usePreviewInhouseLobby() {
   return useMutation({
     mutationFn: (payload) => api.post("/api/admin/inhouse/lobbies/preview", payload),
