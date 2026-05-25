@@ -13,7 +13,7 @@ const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 // Public DoH JSON endpoints (the application/dns-json form). Both send CORS
 // headers for browser fetches and follow CNAME chains, returning the final A
 // record in `Answer`. Tried in order; first IP wins.
-const RESOLVERS = ["https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"];
+const RESOLVERS = ["https://1.1.1.1/dns-query", "https://dns.google/resolve"];
 
 async function queryA(resolver, host) {
   const url = `${resolver}?name=${encodeURIComponent(host)}&type=A`;
