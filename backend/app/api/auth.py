@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import is_admin_steam_id
+from app.auth.dependencies import is_bootstrap_admin, player_is_admin
 from app.auth.session import (
     COOKIE_NAME,
     clear_session_cookie,
@@ -52,8 +52,16 @@ async def steam_callback(
         params = urlencode({"error": "openid_invalid"})
         return RedirectResponse(f"{settings.app_base_url}/?{params}", status_code=303)
 
-    is_admin = is_admin_steam_id(steam_id)
-    player = await ensure_player(db, steam_id, is_friend=True if is_admin else None)
+    # The break-glass bootstrap admin is self-healed on every login: it's
+    # always promoted to friend + admin so the env var alone can recover
+    # access even if the DB admin flag was cleared.
+    is_bootstrap = is_bootstrap_admin(steam_id)
+    player = await ensure_player(
+        db,
+        steam_id,
+        is_friend=True if is_bootstrap else None,
+        is_admin=True if is_bootstrap else None,
+    )
 
     if not player.is_friend:
         # Not on the allow-list (and not admin) — surface the error + SteamID on
@@ -68,7 +76,7 @@ async def steam_callback(
     # Admins skip onboarding. Friends who haven't pasted credentials yet land
     # on /onboarding; everyone else lands on the feed.
     target = "/"
-    if not is_admin:
+    if not player_is_admin(player):
         creds = await db.get(PlayerCredentials, steam_id)
         if creds is None or not creds.is_active:
             target = "/onboarding"

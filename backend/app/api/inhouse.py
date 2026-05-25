@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import (
     get_current_steam_id,
+    player_is_admin,
     require_admin,
 )
 from app.db import get_session
@@ -381,8 +382,10 @@ async def public_get_lobby(
     lobby = await db.get(InhouseLobby, lobby_id)
     if lobby is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="lobby not found")
-    settings = get_settings()
-    is_admin = viewer_steam_id is not None and str(viewer_steam_id) == str(settings.admin_steamid)
+    is_admin = False
+    if viewer_steam_id is not None:
+        viewer = await db.get(Player, viewer_steam_id)
+        is_admin = viewer is not None and player_is_admin(viewer)
     lifecycle: ServerLifecycle | None
     try:
         lifecycle = build_lifecycle()

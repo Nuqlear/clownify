@@ -19,6 +19,7 @@ class PatchPlayerRequest(BaseModel):
 
     alias: str | None = Field(default=None, max_length=64)
     is_friend: bool | None = None
+    is_admin: bool | None = None
 
 
 class AdminPlayerRead(BaseModel):
@@ -29,6 +30,7 @@ class AdminPlayerRead(BaseModel):
     avatar_url: str | None
     alias: str | None
     is_friend: bool
+    is_admin: bool
     is_active: bool
     onboarded_at: datetime | None
     last_seen_at: datetime

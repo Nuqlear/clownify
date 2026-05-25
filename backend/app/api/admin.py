@@ -2,7 +2,7 @@
 
   GET   /api/admin/players                     — list every registered player
   POST  /api/admin/players                     — add by SteamID64 or profile URL
-  PATCH /api/admin/players/:steam_id           — set alias, mark/unmark friend
+  PATCH /api/admin/players/:steam_id           — set alias, toggle friend / admin
   GET   /api/admin/config                      — current match-fetch interval
   PATCH /api/admin/config                      — change match-fetch interval
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import require_admin
+from app.auth.dependencies import player_is_admin, require_admin
 from app.auth.session import delete_sessions_for_player
 from app.auth.steam_api import resolve_steam_id
 from app.db import get_session
@@ -108,6 +108,7 @@ async def list_players(
                 avatar_url=player.avatar_url,
                 alias=player.alias,
                 is_friend=player.is_friend,
+                is_admin=player_is_admin(player),
                 is_active=bool(is_active),
                 onboarded_at=onboarded_at,
                 last_seen_at=player.last_seen_at,
@@ -144,6 +145,7 @@ async def add_player(
         avatar_url=player.avatar_url,
         alias=player.alias,
         is_friend=player.is_friend,
+        is_admin=player_is_admin(player),
         is_active=bool(creds and creds.is_active),
         onboarded_at=creds.onboarded_at if creds else None,
         last_seen_at=player.last_seen_at,
@@ -157,7 +159,13 @@ async def patch_player(
     _admin: Player = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ) -> AdminPlayerRead:
-    """Edit alias and/or toggle is_friend."""
+    """Edit alias and/or toggle is_friend / is_admin.
+
+    The admin and friend flags are kept consistent (admin ⊆ friend):
+    granting admin implies friend; dropping friend also drops admin. A
+    last-admin guard refuses to remove the final remaining admin so the
+    deployment can't be left without one through the UI.
+    """
     player = await db.get(Player, steam_id)
     if player is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="player not found")
@@ -165,13 +173,35 @@ async def patch_player(
     if payload.alias is not None:
         player.alias = payload.alias.strip() or None
 
-    if payload.is_friend is not None:
-        was_friend = player.is_friend
-        player.is_friend = payload.is_friend
-        # If we're un-marking, kill all their active sessions so access is
-        # removed immediately rather than at next request.
-        if was_friend and not payload.is_friend:
-            await delete_sessions_for_player(db, steam_id)
+    was_friend = player.is_friend
+    new_is_friend = player.is_friend if payload.is_friend is None else payload.is_friend
+    new_is_admin = player.is_admin if payload.is_admin is None else payload.is_admin
+    # Keep admin ⊆ friend. Explicitly un-friending strips admin (removing
+    # access wins); otherwise granting or keeping admin implies friend.
+    if payload.is_friend is False:
+        new_is_admin = False
+    elif new_is_admin:
+        new_is_friend = True
+
+    # Last-admin guard: refuse to demote the only remaining admin.
+    if player.is_admin and not new_is_admin:
+        other_admins = await db.scalar(
+            select(func.count())
+            .select_from(Player)
+            .where(Player.is_admin.is_(True), Player.steam_id != steam_id)
+        )
+        if not other_admins:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="cannot remove the last admin",
+            )
+
+    player.is_friend = new_is_friend
+    player.is_admin = new_is_admin
+    # If we're un-marking the friend flag, kill all their active sessions so
+    # access is removed immediately rather than at next request.
+    if was_friend and not new_is_friend:
+        await delete_sessions_for_player(db, steam_id)
 
     await db.commit()
     await db.refresh(player)
@@ -183,6 +213,7 @@ async def patch_player(
         avatar_url=player.avatar_url,
         alias=player.alias,
         is_friend=player.is_friend,
+        is_admin=player_is_admin(player),
         is_active=bool(creds and creds.is_active),
         onboarded_at=creds.onboarded_at if creds else None,
         last_seen_at=player.last_seen_at,

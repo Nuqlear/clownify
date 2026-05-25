@@ -261,6 +261,9 @@ export function usePatchPlayer() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin-players"] });
       qc.invalidateQueries({ queryKey: ["players"] });
+      // An admin can grant/revoke their own admin role here; refetch /me so
+      // the topbar link + route guard re-evaluate immediately.
+      qc.invalidateQueries({ queryKey: ["me"] });
     },
   });
 }

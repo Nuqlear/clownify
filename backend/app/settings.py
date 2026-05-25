@@ -56,8 +56,13 @@ class Settings(BaseSettings):
         default="postgresql+psycopg://clownify:clownify@postgres:5432/clownify"
     )
 
-    # Admin & Steam Web API
-    admin_steamid: str
+    # Break-glass bootstrap admin (optional). Admins are DB-backed
+    # (`players.is_admin`) and managed through the UI; this single SteamID is
+    # always treated as admin and self-healed to `is_admin=True` on login, so
+    # you can never lock yourself out of the admin list. Leave empty to rely
+    # solely on the database.
+    admin_steamid: str = ""
+    # Steam Web API
     steam_web_api_key: str
 
     # Throwaway Steam bot credentials for GC polling

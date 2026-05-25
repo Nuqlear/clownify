@@ -33,14 +33,15 @@ async def ensure_player(
     steam_id: int,
     *,
     is_friend: bool | None = None,
+    is_admin: bool | None = None,
     refresh: bool = True,
 ) -> Player:
     """Insert-if-absent the player row and (optionally) refresh Steam profile.
 
-    `is_friend` is sticky: if you pass `True` and the existing row is
-    `False`, we promote it. If you pass `False` we DO NOT demote — admin
-    actions explicitly drive demotion in their own code path. `None` leaves
-    the flag alone.
+    `is_friend` and `is_admin` are sticky: if you pass `True` and the existing
+    row is `False`, we promote it. If you pass `False` we DO NOT demote — admin
+    actions explicitly drive demotion in their own code path. `None` leaves the
+    flag alone.
     """
     now = _now()
 
@@ -49,6 +50,7 @@ async def ensure_player(
         .values(
             steam_id=steam_id,
             is_friend=False if is_friend is None else is_friend,
+            is_admin=False if is_admin is None else is_admin,
             first_seen_at=now,
             last_seen_at=now,
         )
@@ -62,6 +64,9 @@ async def ensure_player(
 
     if is_friend is True and not row.is_friend:
         row.is_friend = True
+
+    if is_admin is True and not row.is_admin:
+        row.is_admin = True
 
     if refresh and _profile_is_stale(row):
         try:

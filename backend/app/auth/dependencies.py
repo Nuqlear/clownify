@@ -10,8 +10,10 @@ Three layers:
   friend allow-list. Onboarding, `/me`, and friend-scoped write endpoints
   use this.
 
-* `require_admin` — additionally enforces that the caller's SteamID matches
-  the configured `ADMIN_STEAMID`. The `/admin` family uses this.
+* `require_admin` — additionally enforces the admin role. Admin is DB-backed
+  (`players.is_admin`); the optional `ADMIN_STEAMID` env var is a break-glass
+  bootstrap admin that is always treated as admin regardless of the flag. The
+  `/admin` family uses this.
 """
 
 from __future__ import annotations
@@ -66,18 +68,27 @@ async def require_friend(
 async def require_admin(
     player: Player = Depends(require_friend),
 ) -> Player:
-    """Enforce: caller is signed in AND on allow-list AND is the admin."""
-    if str(player.steam_id) != str(get_settings().admin_steamid):
+    """Enforce: caller is signed in AND on allow-list AND has the admin role."""
+    if not player_is_admin(player):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="admin only")
     return player
 
 
-def is_admin_steam_id(steam_id: int) -> bool:
-    """Stateless check: does this SteamID match the configured admin?
+def is_bootstrap_admin(steam_id: int) -> bool:
+    """Does this SteamID match the optional break-glass `ADMIN_STEAMID`?
 
-    Used in the login callback path where we may not have a Player row yet.
+    Empty/unset env means there is no bootstrap admin. The bootstrap admin is
+    always treated as admin — even before its `players.is_admin` flag is set —
+    so you can never lock yourself out of the DB-backed admin list. The login
+    callback self-heals the flag on sign-in.
     """
-    return str(steam_id) == str(get_settings().admin_steamid)
+    configured = get_settings().admin_steamid
+    return bool(configured) and str(steam_id) == str(configured)
+
+
+def player_is_admin(player: Player) -> bool:
+    """True if the player is a DB admin OR the break-glass bootstrap admin."""
+    return player.is_admin or is_bootstrap_admin(player.steam_id)
 
 
 __all__ = [
@@ -85,5 +96,6 @@ __all__ = [
     "get_current_player",
     "require_friend",
     "require_admin",
-    "is_admin_steam_id",
+    "is_bootstrap_admin",
+    "player_is_admin",
 ]

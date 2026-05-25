@@ -472,6 +472,25 @@ function PlayersPanel() {
                     >
                       save
                     </Button>
+                    {p.is_friend && (
+                      <Button
+                        variant={p.is_admin ? "danger" : "secondary"}
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            await patch.mutateAsync({
+                              steamId: p.steam_id,
+                              payload: { is_admin: !p.is_admin },
+                            });
+                          } catch (e) {
+                            // Surfaces the last-admin guard (409) and any other failure.
+                            alert(e?.message ?? "failed to update admin role");
+                          }
+                        }}
+                      >
+                        {p.is_admin ? "revoke admin" : "make admin"}
+                      </Button>
+                    )}
                     <Button
                       variant={p.is_friend ? "danger" : "secondary"}
                       size="sm"

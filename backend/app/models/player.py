@@ -1,8 +1,10 @@
 """Player identity table.
 
 Every SteamID we've ever encountered lives here, regardless of friend status.
-The admin-marked subset is identified by `is_friend = True`. Steam profile data
-(name, avatar, VAC status) is cached here and refreshed lazily.
+The admin-marked subset is identified by `is_friend = True`; the admin role
+(who can manage the allow-list, ingest, and inhouse league) is the further
+subset flagged `is_admin = True`. Steam profile data (name, avatar, VAC
+status) is cached here and refreshed lazily.
 """
 
 from __future__ import annotations
@@ -34,6 +36,11 @@ class Player(Base):
 
     # Allow-list flag + admin-set alias
     is_friend: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Admin role: who can manage players, ingest config, and the inhouse
+    # league. A strict subset of friends (the API enforces admin ⊆ friend).
+    # The optional ADMIN_STEAMID env is a break-glass bootstrap admin treated
+    # as admin even when this flag is False (see auth.dependencies).
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     alias: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # Timestamps

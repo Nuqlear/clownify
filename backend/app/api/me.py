@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.crypto import encrypt
-from app.auth.dependencies import is_admin_steam_id, require_friend
+from app.auth.dependencies import player_is_admin, require_friend
 from app.db import get_session
 from app.models.credentials import PlayerCredentials
 from app.models.player import Player
@@ -33,7 +33,7 @@ async def get_me(
         steam_id=str(player.steam_id),
         display_name=player.display_name,
         avatar_url=player.avatar_url,
-        is_admin=is_admin_steam_id(player.steam_id),
+        is_admin=player_is_admin(player),
         is_friend=player.is_friend,
         is_onboarded=bool(creds and creds.is_active),
         alias=player.alias,

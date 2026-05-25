@@ -288,6 +288,18 @@ backend's lifespan loop similarly skips steady-state ingest if
 index drops for standalone `Index(...)` constructors (not inside
 `__table_args__`) and JSONB indexes.
 
+**Admin role is DB-backed, with `ADMIN_STEAMID` as break-glass.** Admins
+live in `players.is_admin` (a strict subset of `is_friend`, enforced by
+the API) and are managed via `PATCH /api/admin/players/{steam_id}`
+(`is_admin` toggle). `ADMIN_STEAMID` is now an *optional* bootstrap admin:
+`is_bootstrap_admin()` always treats that SteamID as admin, and the login
+callback self-heals its `is_admin` flag, so you can't lock yourself out.
+Use `auth.dependencies.player_is_admin(player)` for "is this user admin?"
+(DB flag OR bootstrap) — never compare against `settings.admin_steamid`
+directly. The patch endpoint keeps admin ⊆ friend (granting admin promotes
+to friend; un-friending strips admin) and refuses to demote the last
+remaining DB admin (409).
+
 **Steam GC protocol drift.** gc-bridge is the most likely place to need
 patching as Valve evolves the protocol. All GC concerns live in
 `gc-bridge/src/gc-client.js`. If `match-info` returns wrong fields,
