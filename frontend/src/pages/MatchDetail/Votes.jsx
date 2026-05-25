@@ -3,9 +3,9 @@
 // Two compact columns side by side (MVP | Clown). Each shows only the players
 // who actually received votes (ranked) plus one popover picker to cast your
 // vote — no per-row buttons. The winner of each is derived server-side: once
-// >= min_votes are cast for a category, the most-voted player wins (ties
-// broken by voters' inhouse rating) and gets the badge here + on the
-// scoreboard. See app/inhouse/awards.py.
+// the per-game quorum is met and the leader clears the winner floor, the
+// most-voted player wins (ties broken by voters' inhouse rating) and gets the
+// badge here + on the scoreboard. See app/inhouse/awards.py.
 
 import { useMemo } from "react";
 

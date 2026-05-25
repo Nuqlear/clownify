@@ -1,8 +1,9 @@
 """Request / response shapes for inhouse clown / mvp match voting.
 
-The awarded clown / mvp is derived from the votes (most votes, ``min_votes``
-floor, ties broken by voters' inhouse rating) — see
-``app.inhouse.awards.resolve_awards``. Steam IDs are stringified on the wire
+The awarded clown / mvp is derived from the votes (most votes, gated by a
+per-game quorum + a winner-count floor, ties broken by voters' inhouse
+rating) — see ``app.inhouse.awards.resolve_awards``. Steam IDs are
+stringified on the wire
 to dodge JS 53-bit integer truncation, matching the rest of the match API.
 """
 
