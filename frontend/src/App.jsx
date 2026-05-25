@@ -7,7 +7,6 @@ import { Routes, Route, Outlet } from "react-router-dom";
 
 import { Sidebar } from "./components/Sidebar.jsx";
 import { Topbar } from "./components/Topbar.jsx";
-import { OnboardingBanner } from "./components/OnboardingBanner.jsx";
 import { AuthErrorBanner } from "./components/AuthErrorBanner.jsx";
 import { ProtectedRoute } from "./components/ProtectedRoute.jsx";
 
@@ -63,7 +62,6 @@ function AppShell() {
       <div className="app-body">
         <Topbar />
         <AuthErrorBanner />
-        <OnboardingBanner />
         <main className="main">
           <Outlet />
         </main>

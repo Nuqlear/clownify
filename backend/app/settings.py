@@ -171,6 +171,15 @@ class Settings(BaseSettings):
     # ELO knobs (design D8).
     inhouse_elo_k_factor: int = 32
     inhouse_elo_base_rating: int = 1000
+
+    # Clown / MVP award thresholds. A category crowns a winner only when at
+    # least ``min_total_votes`` votes are cast for it (a per-game quorum) AND
+    # the most-voted player has at least ``min_winner_votes`` (so a 1-1-1
+    # split crowns nobody). For testing, set both to 1 in .env
+    # (INHOUSE_AWARD_MIN_TOTAL_VOTES=1 / INHOUSE_AWARD_MIN_WINNER_VOTES=1) so a
+    # single vote is enough.
+    inhouse_award_min_total_votes: int = 3
+    inhouse_award_min_winner_votes: int = 2
     inhouse_map_pool: list[str] = Field(
         default_factory=lambda: [
             "de_mirage",

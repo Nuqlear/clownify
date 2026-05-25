@@ -28,6 +28,7 @@ from app.models.inhouse_lobby import (
     InhouseLobbyStatus,
 )
 from app.models.inhouse_lobby_map_vote import InhouseLobbyMapVote
+from app.models.inhouse_match_vote import InhouseMatchVote
 from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
@@ -55,6 +56,7 @@ __all__ = [
     "InhouseLobbySelectionMode",
     "InhouseLobbySelectionStatus",
     "InhouseLobbyStatus",
+    "InhouseMatchVote",
     "InhouseRatingHistory",
     "InhouseSeason",
     "Kill",

@@ -11,6 +11,7 @@ import { useMemo } from "react";
 import { useCurrentUser } from "../../api/queries.js";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
+import { AwardBadge } from "../../components/match/AwardBadge.jsx";
 import { Card } from "../../components/ui/Card.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
 import { CsRatingBadge, InhouseRatingBadge, RatingDelta } from "../../components/ui/CsRatingBadge.jsx";
@@ -23,12 +24,25 @@ import { SortHeader, useSort } from "./_sort.jsx";
 // renderer + the sort comparator. `valueOf` returns a sortable scalar;
 // `fmt` returns the display string. `width` (px) drives the <colgroup> +
 // table-layout:fixed so columns line up across the two per-team tables.
-const PLAYER_COLUMN = {
-  key: "player", label: "player", align: "left", width: null,
-  title: "click to sort by display name",
-  valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
-  fmt: (p) => <PlayerName player={p} side={p.side_start} />,
-};
+// The player column renders the nickname plus any clown / mvp award badge.
+// Awards are derived server-side (match.awards) so the badge is just a
+// steam_id match here. Built per-match so the closure captures the winners.
+function playerColumn(awards) {
+  const clownId = awards?.clown_steam_id ?? null;
+  const mvpId = awards?.mvp_steam_id ?? null;
+  return {
+    key: "player", label: "player", align: "left", width: null,
+    title: "click to sort by display name",
+    valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
+    fmt: (p) => (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <PlayerName player={p} side={p.side_start} />
+        {p.steam_id === mvpId && <AwardBadge kind="mvp" compact />}
+        {p.steam_id === clownId && <AwardBadge kind="clown" compact />}
+      </span>
+    ),
+  };
+}
 
 const PREMIER_RATING_COLUMNS = [
   { key: "csr", label: "PR", align: "left", width: 90,
@@ -110,9 +124,9 @@ const STAT_COLUMNS = [
     valueOf: (p) => p.flashes_thrown ?? 0, fmt: (p) => p.flashes_thrown ?? 0 },
 ];
 
-function columnsForSource(source) {
+function columnsForSource(source, awards) {
   const rating = source === "inhouse" ? INHOUSE_RATING_COLUMNS : PREMIER_RATING_COLUMNS;
-  return [PLAYER_COLUMN, ...rating, ...STAT_COLUMNS];
+  return [playerColumn(awards), ...rating, ...STAT_COLUMNS];
 }
 
 function pct(n) {
@@ -206,7 +220,10 @@ export function Scoreboard({ match }) {
   }
 
   const teams = computeTeamScores(match.rounds, allPlayers);
-  const columns = useMemo(() => columnsForSource(match.source), [match.source]);
+  const columns = useMemo(
+    () => columnsForSource(match.source, match.awards),
+    [match.source, match.awards],
+  );
 
   const teamBlocks = [];
   if (tPlayers.length > 0) {

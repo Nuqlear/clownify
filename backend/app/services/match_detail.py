@@ -58,6 +58,7 @@ from app.schemas.match import (
     TickRangeSmoke,
     TickSnapshotRead,
 )
+from app.services.match_votes import resolve_match_awards
 
 # Weapons whose damage events surface in the replay event log. Bullets /
 # rifle damage are skipped (the kill rows already cover them); we only
@@ -93,9 +94,9 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
     grenade_rows = await _fetch_grenades(db, match_id)
     highlight_rows = await _fetch_highlights(db, match_id)
     inhouse_lobby_id, season_id = await _fetch_inhouse_link(db, match_id)
-    ihr_by_steam_id = (
-        await _fetch_inhouse_rating_history(db, match_id) if match.match_type == "inhouse" else {}
-    )
+    is_inhouse = match.match_type == "inhouse"
+    ihr_by_steam_id = await _fetch_inhouse_rating_history(db, match_id) if is_inhouse else {}
+    awards = await resolve_match_awards(db, match_id, season_id) if is_inhouse else None
 
     players = [
         _player_row_to_schema(mp, p, stats, ihr_by_steam_id.get(int(mp.steam_id)))
@@ -123,6 +124,7 @@ async def get_match_detail(db: AsyncSession, match_id: int) -> MatchDetail | Non
         source=source,
         inhouse_lobby_id=inhouse_lobby_id,
         season_id=season_id,
+        awards=awards,
         players=players,
         rounds=rounds,
         kills=kills,

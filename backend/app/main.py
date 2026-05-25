@@ -23,6 +23,7 @@ from app.api import (
     inhouse,
     leaderboard,
     match,
+    match_votes,
     me,
     onboarding,
     players,
@@ -50,6 +51,7 @@ app.include_router(me.router)
 app.include_router(admin.router)
 app.include_router(feed.router)
 app.include_router(match.router)
+app.include_router(match_votes.router)
 app.include_router(players.router)
 app.include_router(leaderboard.router)
 app.include_router(records.router)

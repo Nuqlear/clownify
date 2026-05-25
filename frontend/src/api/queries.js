@@ -109,6 +109,34 @@ export function useMatch(matchId) {
   });
 }
 
+// Clown / mvp voting for an inhouse match. The tally repaints live as
+// friends vote, so keep a short staleTime + a relaxed poll.
+export function useMatchVotes(matchId, enabled = true) {
+  return useQuery({
+    queryKey: ["match-votes", matchId],
+    queryFn: () => api.get(`/api/match/${matchId}/votes`),
+    enabled: !!matchId && enabled,
+    staleTime: 5_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useCastMatchVote(matchId) {
+  const qc = useQueryClient();
+  return useMutation({
+    // payload: { category: "clown"|"mvp", target_steam_id: string|null }
+    mutationFn: (payload) => api.post(`/api/match/${matchId}/vote`, payload),
+    // The endpoint returns the full voting state; prime the cache so the
+    // Votes tab repaints instantly, and invalidate the match so the
+    // scoreboard badges (derived from match.awards) refresh too.
+    onSuccess: (data) => {
+      qc.setQueryData(["match-votes", matchId], data);
+      qc.invalidateQueries({ queryKey: ["match", matchId] });
+    },
+  });
+}
+
 export function useTickSnapshot(matchId, tick) {
   return useQuery({
     queryKey: ["match-tick", matchId, tick],

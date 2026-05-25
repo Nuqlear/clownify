@@ -14,6 +14,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.schemas.match_vote import MatchAwards
+
 
 class MatchPlayerStatsRead(BaseModel):
     """One player's full stat row for one match (the 🟢 + 🟡 catalog)."""
@@ -249,6 +251,11 @@ class MatchDetail(BaseModel):
     source: str | None = None
     inhouse_lobby_id: int | None = None
     season_id: int | None = None
+
+    # Derived clown / mvp winners from participant voting. Null for non-inhouse
+    # matches; either field inside is null until a category clears the vote
+    # floor. Recomputed on every fetch from the live votes.
+    awards: MatchAwards | None = None
 
     players: list[MatchPlayerStatsRead]
     rounds: list[RoundRead]

@@ -39,12 +39,12 @@ def _install_fake(monkeypatch: pytest.MonkeyPatch, df: pd.DataFrame, **kw) -> No
     monkeypatch.setitem(sys.modules, "demoparser2", fake_module)
 
 
-def _row(steamid: int, ranking: object, w: object, l: object, t: object) -> dict:
+def _row(steamid: int, ranking: object, w: object, loss: object, t: object) -> dict:
     return {
         "steamid": steamid,
         RANK_COL: ranking,
         WIN_COL: w,
-        LOSS_COL: l,
+        LOSS_COL: loss,
         TIE_COL: t,
     }
 

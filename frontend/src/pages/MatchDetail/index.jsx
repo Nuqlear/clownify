@@ -35,6 +35,7 @@ const Rounds = lazy(() =>
 const Kills = lazy(() => import("./Kills.jsx").then((m) => ({ default: m.Kills })));
 const Nades = lazy(() => import("./Nades.jsx").then((m) => ({ default: m.Nades })));
 const Head = lazy(() => import("./Head.jsx").then((m) => ({ default: m.Head })));
+const Votes = lazy(() => import("./Votes.jsx").then((m) => ({ default: m.Votes })));
 
 const TABS = [
   { to: "scoreboard", icon: "list",      label: "scoreboard" },
@@ -43,6 +44,10 @@ const TABS = [
   { to: "kills",      icon: "crosshair", label: "kills" },
   { to: "nades",      weapon: "hegrenade", label: "nades" },
   { to: "map",        icon: "map",       label: "map" },
+  // Clown / MVP voting only applies to inhouse matches — filtered out of
+  // the strip for Premier (the /votes route stays wired so deep links
+  // resolve, but Votes itself renders an inhouse-only notice).
+  { to: "votes",      icon: "trophy",    label: "crown & clown", inhouseOnly: true },
   // /rounds route is still wired (Routes block) so deep links resolve, but
   // it's no longer in the tab strip.
 ];
@@ -63,6 +68,7 @@ export function MatchDetail() {
   const onBase = location.pathname === base || location.pathname === `${base}/`;
   const friendsInMatch = data.players.filter((p) => p.is_friend);
   const isAdmin = me.data?.is_admin === true;
+  const isInhouse = data.source === "inhouse";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -115,7 +121,12 @@ export function MatchDetail() {
 
       <MatchHeader match={data} friendsInMatch={friendsInMatch} />
 
-      <TabStrip base={base} onBase={onBase} highlightCount={data.highlights.length} />
+      <TabStrip
+        base={base}
+        onBase={onBase}
+        highlightCount={data.highlights.length}
+        isInhouse={isInhouse}
+      />
 
       <Suspense fallback={<Loading label="loading tab…" />}>
         <Routes>
@@ -128,6 +139,7 @@ export function MatchDetail() {
           <Route path="kills" element={<Kills match={data} />} />
           <Route path="nades" element={<Nades match={data} />} />
           <Route path="head" element={<Head match={data} />} />
+          <Route path="votes" element={<Votes match={data} />} />
         </Routes>
       </Suspense>
     </div>
@@ -181,7 +193,8 @@ function AdminDeleteControl({
   );
 }
 
-function TabStrip({ base, onBase, highlightCount }) {
+function TabStrip({ base, onBase, highlightCount, isInhouse }) {
+  const tabs = TABS.filter((t) => !t.inhouseOnly || isInhouse);
   return (
     <div
       style={{
@@ -191,7 +204,7 @@ function TabStrip({ base, onBase, highlightCount }) {
         flexWrap: "wrap",
       }}
     >
-      {TABS.map((t) => {
+      {tabs.map((t) => {
         const label =
           t.to === "highlights" && highlightCount > 0
             ? `${t.label} · ${highlightCount}`
