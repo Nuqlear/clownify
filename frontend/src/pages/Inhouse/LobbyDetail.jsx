@@ -18,6 +18,7 @@ import {
 } from "../../api/queries.js";
 import { Card } from "../../components/ui/Card.jsx";
 import { Button } from "../../components/ui/Button.jsx";
+import { MapSelectionPanel } from "../../components/inhouse/MapSelectionPanel.jsx";
 import { resolveHostToIp } from "../../lib/doh.js";
 import { Chip } from "../../components/ui/Chip.jsx";
 import { CsRatingBadge, InhouseRatingBadge } from "../../components/ui/CsRatingBadge.jsx";
@@ -71,6 +72,10 @@ export function LobbyDetail() {
 
   const data = lobby.data;
   const isAdmin = me.data?.is_admin === true;
+  const selectionInProgress = data.selection?.status === "in_progress";
+  const playersById = new Map(
+    [...(data.team_a ?? []), ...(data.team_b ?? [])].map((p) => [p.steam_id, p]),
+  );
   const cancelled = data.status === "cancelled";
   // Hide launch-progress chatter once the lobby is cancelled — the
   // launch state freezes at whatever it was at cancellation time and
@@ -107,6 +112,16 @@ export function LobbyDetail() {
       />
       {cancelMut.error && <ErrorBox error={cancelMut.error} />}
       {deleteMut.error && <ErrorBox error={deleteMut.error} />}
+
+      {selectionInProgress && (
+        <MapSelectionPanel
+          selection={data.selection}
+          lobbyId={id}
+          isAdmin={isAdmin}
+          viewerSteamId={me.data?.steam_id}
+          players={playersById}
+        />
+      )}
 
       <TeamCard label="Team 1" players={data.team_a} sortParamKey="ta_sort" />
       <TeamCard label="Team 2" players={data.team_b} sortParamKey="tb_sort" />
@@ -189,7 +204,13 @@ function HeroHeader({
           >
             <span>season {lobby.season_id}</span>
             <span>·</span>
-            <span>{lobby.map}</span>
+            <span>
+              {lobby.map
+                ? lobby.map.replace(/^de_/, "")
+                : lobby.selection?.mode === "veto"
+                  ? "veto in progress"
+                  : "vote in progress"}
+            </span>
             <span>·</span>
             <span>created {fmtRelativeTime(lobby.created_at)}</span>
             {lobby.started_at && (

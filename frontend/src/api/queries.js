@@ -437,7 +437,11 @@ export function useInhouseLobby(lobbyId) {
     // Once launch is terminal we drop back to a relaxed poll just to
     // pick up matchzy series-state webhook flips.
     refetchInterval: (query) => {
-      const ls = query?.state?.data?.launch_status;
+      const d = query?.state?.data;
+      // A live veto/vote is a real-time board — poll fast so vote tallies
+      // and ban progress repaint promptly across everyone watching.
+      if (d?.selection?.status === "in_progress") return 2_500;
+      const ls = d?.launch_status;
       if (ls === "queued" || ls === "in_progress") return 2_500;
       return 5_000;
     },
@@ -484,12 +488,6 @@ export function useLastLobbyRoster() {
   });
 }
 
-export function usePreviewInhouseLobby() {
-  return useMutation({
-    mutationFn: (payload) => api.post("/api/admin/inhouse/lobbies/preview", payload),
-  });
-}
-
 export function useCreateInhouseLobby() {
   const qc = useQueryClient();
   return useMutation({
@@ -497,6 +495,44 @@ export function useCreateInhouseLobby() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["inhouse-status"] });
       qc.invalidateQueries({ queryKey: ["inhouse-lobbies"] });
+    },
+  });
+}
+
+export function useCastMapVote(lobbyId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (map) => api.post(`/api/inhouse/lobbies/${lobbyId}/vote`, { map }),
+    // The endpoint returns the full lobby detail; prime the cache so the
+    // panel repaints without waiting for the next poll.
+    onSuccess: (data) => {
+      qc.setQueryData(["inhouse-lobby", lobbyId], data);
+      qc.invalidateQueries({ queryKey: ["inhouse-lobby", lobbyId] });
+    },
+  });
+}
+
+export function useForceResolveSelection(lobbyId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post(`/api/admin/inhouse/lobbies/${lobbyId}/selection/resolve`),
+    onSuccess: (data) => {
+      qc.setQueryData(["inhouse-lobby", lobbyId], data);
+      qc.invalidateQueries({ queryKey: ["inhouse-lobby", lobbyId] });
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
+    },
+  });
+}
+
+export function useForceMap(lobbyId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (map) =>
+      api.post(`/api/admin/inhouse/lobbies/${lobbyId}/selection/force-map`, { map }),
+    onSuccess: (data) => {
+      qc.setQueryData(["inhouse-lobby", lobbyId], data);
+      qc.invalidateQueries({ queryKey: ["inhouse-lobby", lobbyId] });
+      qc.invalidateQueries({ queryKey: ["inhouse-status"] });
     },
   });
 }

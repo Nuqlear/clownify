@@ -57,6 +57,34 @@ class InhouseLobbyLaunchStatus(StrEnum):
     FAILED = "failed"
 
 
+class InhouseLobbySelectionMode(StrEnum):
+    """How the lobby's map is chosen.
+
+    ``direct`` — admin picks the map at creation (the original flow).
+    ``veto``   — team-alternating web bans (lower-avg-rating team first,
+                 5 votes or admin force-end per step, last map standing).
+    ``vote``   — all ten rostered players vote a map to play.
+    """
+
+    DIRECT = "direct"
+    VETO = "veto"
+    VOTE = "vote"
+
+
+class InhouseLobbySelectionStatus(StrEnum):
+    """Web map-selection state.
+
+    ``direct`` lobbies are ``complete`` from the start. ``veto`` / ``vote``
+    lobbies start ``in_progress`` and only flip to ``complete`` once a map
+    is finalised — the worker claim query gates on this so a lobby never
+    launches mid-vote (the matchzy config reads ``map`` which is NULL until
+    selection finalises).
+    """
+
+    IN_PROGRESS = "in_progress"
+    COMPLETE = "complete"
+
+
 class InhouseLobby(Base):
     __tablename__ = "inhouse_lobbies"
 
@@ -68,7 +96,31 @@ class InhouseLobby(Base):
     status: Mapped[str] = mapped_column(
         String(16), default=InhouseLobbyStatus.PENDING.value, nullable=False
     )
-    map: Mapped[str] = mapped_column(String(32), nullable=False)
+    # Nullable: ``veto`` / ``vote`` lobbies have no map until the web
+    # selection finalises. ``direct`` lobbies set it at creation. Always
+    # non-null by the time the launch worker claims the row (it gates on
+    # ``selection_status='complete'``).
+    map: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    # ----- web map-selection state (veto / vote) -----
+    # See InhouseLobbySelectionMode / InhouseLobbySelectionStatus. Defaults
+    # keep the ``direct`` flow untouched: mode=direct, status=complete.
+    selection_mode: Mapped[str] = mapped_column(
+        String(16), default=InhouseLobbySelectionMode.DIRECT.value, nullable=False
+    )
+    selection_status: Mapped[str] = mapped_column(
+        String(16), default=InhouseLobbySelectionStatus.COMPLETE.value, nullable=False
+    )
+    # Ordered list of banned maps (veto only); each entry is appended as a
+    # ban step resolves. Remaining pool = map_pool − this. Empty for
+    # direct / vote.
+    veto_banned_maps: Mapped[list[str]] = mapped_column(
+        ARRAY(String(32)), default=list, nullable=False
+    )
+    # Which team takes the first veto ban ('team_a' | 'team_b'), decided at
+    # creation (lower average rating first, seeded coin-flip on tie). NULL
+    # for direct / vote.
+    veto_first_ban_team: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
     # Team identity is positional (A on the left, B on the right). The
     # matchzy config + UI synthesize labels like "Team A"/"Team B" from

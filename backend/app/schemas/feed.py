@@ -135,7 +135,7 @@ class InhouseMatchPayload(BaseModel):
 
     lobby_id: int
     match_id: str | None
-    map: str
+    map: str | None  # null while a veto/vote selection is still in progress
     season_id: int
     status: str  # InhouseLobbyStatus value
     played_at: datetime  # for live/cancelled: created_at; for complete: ended_at/played_at

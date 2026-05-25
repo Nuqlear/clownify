@@ -38,22 +38,32 @@ from app.auth.dependencies import (
     require_admin,
 )
 from app.db import get_session
-from app.inhouse import config_token, webhook_auth
+from app.inhouse import config_token, veto, webhook_auth
 from app.inhouse.matchzy_config import build_matchzy_config
 from app.inhouse.server_lifecycle import (
     PodStatus,
     ServerLifecycle,
     build_default as build_lifecycle,
 )
-from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyLaunchStatus, InhouseLobbyStatus
+from app.models.inhouse_lobby import (
+    InhouseLobby,
+    InhouseLobbyLaunchStatus,
+    InhouseLobbySelectionMode,
+    InhouseLobbySelectionStatus,
+    InhouseLobbyStatus,
+)
+from app.models.inhouse_lobby_map_vote import InhouseLobbyMapVote
 from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.player import Player
 from app.schemas.inhouse import (
+    BannedMapRef,
+    CastVoteRequest,
     ConnectOption,
     CreateLobbyRequest,
     CreateSeasonRequest,
+    ForceMapRequest,
     InhouseStatusResponse,
     LastRosterResponse,
     LobbyDetail,
@@ -61,11 +71,13 @@ from app.schemas.inhouse import (
     LobbyListResponse,
     LobbyPlayerRef,
     MapPoolResponse,
+    MapVoteTally,
     PreviewResponse,
     RatingHistoryItem,
     RatingHistoryResponse,
     SeasonListResponse,
     SeasonResponse,
+    SelectionState,
 )
 from app.services import inhouse_season_service, inhouse_service
 from app.settings import get_settings
@@ -139,6 +151,14 @@ def _get_lifecycle_or_503() -> ServerLifecycle:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"inhouse lifecycle not available: {e}",
         ) from e
+
+
+def _best_effort_lifecycle() -> ServerLifecycle | None:
+    """Lifecycle client for the ``server_status`` field only; None if unavailable."""
+    try:
+        return build_lifecycle()
+    except Exception:
+        return None
 
 
 async def _in_flight_lobby(db: AsyncSession) -> InhouseLobby | None:
@@ -277,6 +297,7 @@ async def admin_create_lobby(
             db,
             player_ids=[int(s) for s in payload.player_steam_ids],
             map_name=payload.map,
+            selection_mode=payload.selection_mode,
             created_by_steam_id=admin.steam_id,
             map_pool=settings.inhouse_map_pool,
             default_rating=settings.inhouse_elo_base_rating,
@@ -315,6 +336,63 @@ async def admin_cancel_lobby(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     return await _build_lobby_detail(
         db, lobby, viewer_steam_id=admin.steam_id, is_admin=True, lifecycle=lifecycle
+    )
+
+
+@router.post(
+    "/api/admin/inhouse/lobbies/{lobby_id}/selection/resolve",
+    response_model=LobbyDetail,
+)
+async def admin_force_resolve_selection(
+    lobby_id: int,
+    admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> LobbyDetail:
+    """Force-end the current veto/vote step, resolving with votes cast so far."""
+    settings = get_settings()
+    try:
+        lobby = await inhouse_service.force_resolve_step(
+            db,
+            lobby_id=lobby_id,
+            map_pool=settings.inhouse_map_pool,
+            default_rating=settings.inhouse_elo_base_rating,
+        )
+    except inhouse_service.SelectionError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    except inhouse_service.LobbyError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    return await _build_lobby_detail(
+        db, lobby, viewer_steam_id=admin.steam_id, is_admin=True,
+        lifecycle=_best_effort_lifecycle(),
+    )
+
+
+@router.post(
+    "/api/admin/inhouse/lobbies/{lobby_id}/selection/force-map",
+    response_model=LobbyDetail,
+)
+async def admin_force_map(
+    lobby_id: int,
+    payload: ForceMapRequest,
+    admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> LobbyDetail:
+    """Override the selection and lock in a specific map (cancels the vote)."""
+    settings = get_settings()
+    try:
+        lobby = await inhouse_service.force_map(
+            db,
+            lobby_id=lobby_id,
+            map_name=payload.map,
+            map_pool=settings.inhouse_map_pool,
+        )
+    except inhouse_service.SelectionError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    except inhouse_service.LobbyError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    return await _build_lobby_detail(
+        db, lobby, viewer_steam_id=admin.steam_id, is_admin=True,
+        lifecycle=_best_effort_lifecycle(),
     )
 
 
@@ -418,6 +496,47 @@ async def public_get_lobby(
     )
 
 
+@router.post("/api/inhouse/lobbies/{lobby_id}/vote", response_model=LobbyDetail)
+async def cast_map_vote(
+    lobby_id: int,
+    payload: CastVoteRequest,
+    db: AsyncSession = Depends(get_session),
+    viewer_steam_id: int | None = Depends(get_current_steam_id),
+) -> LobbyDetail:
+    """Cast / change a rostered player's vote in the lobby's veto / vote.
+
+    Eligibility is enforced in the service (vote → all ten, veto → only the
+    team whose turn it is); a non-eligible caller gets 403. The whole lobby
+    detail (with the updated selection state) is returned so the UI repaints
+    immediately without waiting for the next poll.
+    """
+    if viewer_steam_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not signed in")
+    settings = get_settings()
+    try:
+        lobby = await inhouse_service.cast_vote(
+            db,
+            lobby_id=lobby_id,
+            player_steam_id=viewer_steam_id,
+            map_name=payload.map,
+            map_pool=settings.inhouse_map_pool,
+            default_rating=settings.inhouse_elo_base_rating,
+        )
+    except inhouse_service.VoteNotEligibleError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+    except inhouse_service.SelectionError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    except inhouse_service.LobbyError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+
+    viewer = await db.get(Player, viewer_steam_id)
+    is_admin = viewer is not None and player_is_admin(viewer)
+    return await _build_lobby_detail(
+        db, lobby, viewer_steam_id=viewer_steam_id, is_admin=is_admin,
+        lifecycle=_best_effort_lifecycle(),
+    )
+
+
 @router.get("/api/inhouse/status", response_model=InhouseStatusResponse)
 async def inhouse_status(
     db: AsyncSession = Depends(get_session),
@@ -458,6 +577,18 @@ async def matchzy_config_fetch(
     lobby = await db.get(InhouseLobby, lobby_id)
     if lobby is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="lobby not found")
+
+    # Defence in depth: the launch worker only claims (and only then pushes
+    # this URL) once selection_status='complete', so map is set by now. Guard
+    # anyway so a leaked token can never render a config with maplist:[null].
+    if (
+        lobby.selection_status != InhouseLobbySelectionStatus.COMPLETE.value
+        or lobby.map is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="map selection not finalised",
+        )
 
     all_ids = list(lobby.team_a_player_ids) + list(lobby.team_b_player_ids)
     players = await _players_by_id(db, all_ids)
@@ -666,6 +797,78 @@ async def player_rating_history(
 # ===========================================================================
 
 
+async def _build_selection_state(
+    db: AsyncSession,
+    lobby: InhouseLobby,
+    *,
+    viewer_steam_id: int | None,
+    map_pool: list[str],
+) -> SelectionState | None:
+    """Live veto/vote state for the LobbyDetail panel (None for direct)."""
+    if lobby.selection_mode == InhouseLobbySelectionMode.DIRECT.value:
+        return None
+
+    in_progress = lobby.selection_status == InhouseLobbySelectionStatus.IN_PROGRESS.value
+    step, remaining = inhouse_service.selection_step_and_remaining(lobby, map_pool)
+    first_ban = lobby.veto_first_ban_team or veto.TEAM_A
+
+    banned = [
+        BannedMapRef(map=m, banned_by_team=veto.current_turn_team(first_ban, i))
+        for i, m in enumerate(lobby.veto_banned_maps)
+    ]
+
+    eligible: set[int] = (
+        veto.eligible_voters(
+            lobby.selection_mode,
+            step=step,
+            team_a_ids=list(lobby.team_a_player_ids),
+            team_b_ids=list(lobby.team_b_player_ids),
+            first_ban_team=lobby.veto_first_ban_team,
+        )
+        if in_progress
+        else set()
+    )
+    current_team = (
+        veto.current_turn_team(first_ban, step)
+        if in_progress and lobby.selection_mode == InhouseLobbySelectionMode.VETO.value
+        else None
+    )
+
+    tallies: list[MapVoteTally] = []
+    if in_progress:
+        voters_by_map: dict[str, list[str]] = {}
+        rows = (
+            await db.execute(
+                select(InhouseLobbyMapVote.map, InhouseLobbyMapVote.player_steam_id).where(
+                    InhouseLobbyMapVote.lobby_id == lobby.id,
+                    InhouseLobbyMapVote.step == step,
+                )
+            )
+        ).all()
+        for map_name, sid in rows:
+            voters_by_map.setdefault(map_name, []).append(str(sid))
+        tallies = [
+            MapVoteTally(map=m, count=len(v), voter_steam_ids=v)
+            for m, v in sorted(voters_by_map.items())
+        ]
+
+    viewer_can_vote = bool(
+        in_progress and viewer_steam_id is not None and viewer_steam_id in eligible
+    )
+    return SelectionState(
+        mode=lobby.selection_mode,
+        status=lobby.selection_status,
+        remaining_maps=remaining if in_progress else [],
+        banned_maps=banned,
+        current_team=current_team,
+        current_step=step,
+        eligible_steam_ids=[str(s) for s in sorted(eligible)],
+        votes=tallies,
+        viewer_can_vote=viewer_can_vote,
+        chosen_map=lobby.map,
+    )
+
+
 async def _build_lobby_detail(
     db: AsyncSession,
     lobby: InhouseLobby,
@@ -766,11 +969,16 @@ async def _build_lobby_detail(
         except Exception:
             server_status = "absent"
 
+    selection = await _build_selection_state(
+        db, lobby, viewer_steam_id=viewer_steam_id, map_pool=list(settings.inhouse_map_pool)
+    )
+
     return LobbyDetail(
         id=lobby.id,
         season_id=lobby.season_id,
         status=lobby.status,
         map=lobby.map,
+        selection=selection,
         team_a=_to_player_refs(
             list(lobby.team_a_player_ids),
             players,

@@ -16,6 +16,7 @@ from app.models.credentials import PlayerCredentials
 from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke
 from app.models.highlight import HighlightCandidate
 from app.models.inhouse_lobby import InhouseLobby
+from app.models.inhouse_lobby_map_vote import InhouseLobbyMapVote
 from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
@@ -95,6 +96,7 @@ async def _truncate_everything() -> None:
             Round,
             MatchPlayer,
             InhouseRatingHistory,
+            InhouseLobbyMapVote,
             InhouseLobby,
             PlayerInhouseRating,
             InhouseSeason,

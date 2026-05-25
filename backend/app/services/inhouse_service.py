@@ -31,15 +31,20 @@ from typing import Protocol
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.inhouse import veto as veto_mod
 from app.inhouse.balance import balance_teams
 from app.models.inhouse_lobby import (
     InhouseLobby,
     InhouseLobbyLaunchStatus,
+    InhouseLobbySelectionMode,
+    InhouseLobbySelectionStatus,
     InhouseLobbyStatus,
 )
+from app.models.inhouse_lobby_map_vote import InhouseLobbyMapVote
 from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
@@ -57,6 +62,18 @@ class LobbyError(Exception):
 
 class LobbyLockedError(LobbyError):
     """Another lobby is already in flight (partial unique index conflict)."""
+
+
+class SelectionError(LobbyError):
+    """Map-selection (veto/vote) precondition failed.
+
+    e.g. voting on a ``direct`` lobby, voting after the selection already
+    finalised, or voting for a map that's no longer in the pool.
+    """
+
+
+class VoteNotEligibleError(LobbyError):
+    """Caller may not vote in the current step (not rostered / wrong team)."""
 
 
 class LobbyNotTerminalError(LobbyError):
@@ -198,7 +215,7 @@ async def preview(
     db: AsyncSession,
     *,
     player_ids: list[int],
-    map_name: str,
+    map_name: str | None,
     default_rating: int,
 ) -> InhousePreview:
     """Run the balance algorithm and return the proposed split (no writes).
@@ -224,27 +241,50 @@ async def create_lobby(
     db: AsyncSession,
     *,
     player_ids: list[int],
-    map_name: str,
+    map_name: str | None,
+    selection_mode: str = InhouseLobbySelectionMode.DIRECT.value,
     created_by_steam_id: int,
     map_pool: list[str],
     default_rating: int,
 ) -> InhouseLobby:
     """Validate inputs and INSERT a fresh lobby row.
 
-    1. Validate (active season, ten distinct players, map in pool).
+    1. Validate (active season, ten distinct players, mode + map).
     2. INSERT ``inhouse_lobbies`` row in ``status='pending' /
        launch_status='queued'`` — relies on the partial unique index
        ``inhouse_one_active_lobby`` to reject a second concurrent
        create with ``IntegrityError`` → raises ``LobbyLockedError``.
 
+    ``selection_mode`` controls the map:
+
+      * ``direct`` — ``map_name`` must be in the pool; the lobby is
+        ``selection_status='complete'`` immediately and the worker can
+        claim it right away (original flow).
+      * ``veto`` / ``vote`` — ``map`` is left NULL and
+        ``selection_status='in_progress'``; the worker WON'T claim it
+        (``claim_pending_launch`` gates on ``selection_status='complete'``)
+        until the web selection finalises the map. For ``veto`` we also
+        stamp ``veto_first_ban_team`` (lower-average-rating team first,
+        seeded coin-flip on tie).
+
     Returns immediately. The ``inhouse-worker`` Deployment picks the
     row up via ``claim_pending_launch`` and runs the lifecycle dance
     (scale cs2-server 0→1, wait Ready, RCON matchzy_loadmatch_url)
-    out-of-band. The HTTP request is fast and bounded; the long tail
-    of SteamCMD installs / matchzy boot lives in the worker.
+    out-of-band once selection is complete.
     """
-    if map_name not in map_pool:
-        raise LobbyError(f"map {map_name!r} not in current pool")
+    if selection_mode not in (
+        InhouseLobbySelectionMode.DIRECT.value,
+        InhouseLobbySelectionMode.VETO.value,
+        InhouseLobbySelectionMode.VOTE.value,
+    ):
+        raise LobbyError(f"unknown selection mode {selection_mode!r}")
+    if selection_mode == InhouseLobbySelectionMode.DIRECT.value:
+        if map_name is None or map_name not in map_pool:
+            raise LobbyError(f"map {map_name!r} not in current pool")
+    else:
+        if len(map_pool) < 2:
+            raise LobbyError("map pool too small for a veto/vote")
+        map_name = None  # decided by the web selection, not at creation
     if len(player_ids) != 10 or len(set(player_ids)) != 10:
         raise LobbyError("inhouse lobbies require 10 distinct players")
 
@@ -265,10 +305,32 @@ async def create_lobby(
     # surface a hit as a retryable IntegrityError rather than silent
     # corruption. Revisit if a future matchzy release widens the parser.
     matchid = secrets.randbits(30)
+
+    if selection_mode == InhouseLobbySelectionMode.DIRECT.value:
+        selection_status = InhouseLobbySelectionStatus.COMPLETE.value
+        first_ban_team: str | None = None
+    else:
+        selection_status = InhouseLobbySelectionStatus.IN_PROGRESS.value
+        first_ban_team = (
+            veto_mod.decide_first_ban_team(
+                team_a,
+                team_b,
+                ratings,
+                default_rating=default_rating,
+                coin_seed=matchid,
+            )
+            if selection_mode == InhouseLobbySelectionMode.VETO.value
+            else None
+        )
+
     row = InhouseLobby(
         season_id=season.id,
         status=InhouseLobbyStatus.PENDING.value,
         map=map_name,
+        selection_mode=selection_mode,
+        selection_status=selection_status,
+        veto_banned_maps=[],
+        veto_first_ban_team=first_ban_team,
         team_a_player_ids=team_a,
         team_b_player_ids=team_b,
         created_by_steam_id=created_by_steam_id,
@@ -311,6 +373,208 @@ async def get_last_lobby_roster(db: AsyncSession) -> list[int]:
 
 
 # ---------------------------------------------------------------------------
+# Web map selection (veto / vote)
+# ---------------------------------------------------------------------------
+#
+# A veto/vote lobby is created ``selection_status='in_progress'`` with
+# ``map=NULL`` and ``launch_status='queued'``. The worker can't claim it
+# (``claim_pending_launch`` requires ``selection_status='complete'``), so it
+# sits until rostered players resolve the map in the browser. When the
+# selection finalises we set ``map`` and flip ``selection_status='complete'``
+# in the same transaction — the next worker poll then claims it.
+#
+# Concurrency: every mutating entry point locks the lobby row
+# (``SELECT ... FOR UPDATE``) so concurrent final votes can't double-advance
+# a veto step. The ``uq_inhouse_lobby_map_votes_lobby_step_player`` index is
+# the idempotency net for a single player's repeated/raced casts.
+
+
+async def _votes_for_step(
+    db: AsyncSession, *, lobby_id: int, step: int
+) -> list[tuple[int, str]]:
+    rows = (
+        await db.execute(
+            select(InhouseLobbyMapVote.player_steam_id, InhouseLobbyMapVote.map).where(
+                InhouseLobbyMapVote.lobby_id == lobby_id,
+                InhouseLobbyMapVote.step == step,
+            )
+        )
+    ).all()
+    return [(int(r.player_steam_id), r.map) for r in rows]
+
+
+async def _vote_count_for_step(db: AsyncSession, *, lobby_id: int, step: int) -> int:
+    return (
+        await db.execute(
+            select(func.count())
+            .select_from(InhouseLobbyMapVote)
+            .where(
+                InhouseLobbyMapVote.lobby_id == lobby_id,
+                InhouseLobbyMapVote.step == step,
+            )
+        )
+    ).scalar_one()
+
+
+def selection_step_and_remaining(
+    lobby: InhouseLobby, map_pool: list[str]
+) -> tuple[int, list[str]]:
+    """Current selection step + the maps still in play for it.
+
+    Veto: step = number of bans so far; remaining = pool − banned. Vote:
+    step 0, remaining = the whole pool. Order follows ``map_pool``.
+    """
+    if lobby.selection_mode == InhouseLobbySelectionMode.VETO.value:
+        banned = set(lobby.veto_banned_maps)
+        remaining = [m for m in map_pool if m not in banned]
+        return len(lobby.veto_banned_maps), remaining
+    return 0, list(map_pool)
+
+
+async def _resolve_selection(
+    db: AsyncSession, lobby: InhouseLobby, *, map_pool: list[str], default_rating: int
+) -> None:
+    """Resolve the current step from votes cast (assumes lobby row locked).
+
+    Vote mode → the winning map becomes ``map`` and selection completes.
+    Veto mode → the winning map is appended to ``veto_banned_maps``; if that
+    leaves one map, it becomes ``map`` and selection completes, otherwise the
+    lobby stays ``in_progress`` for the next (other-team) ban step. Mutates
+    the lobby in place; the caller commits.
+    """
+    step, remaining = selection_step_and_remaining(lobby, map_pool)
+    all_ids = list(lobby.team_a_player_ids) + list(lobby.team_b_player_ids)
+    ratings = await ratings_by_id(db, season_id=lobby.season_id, steam_ids=all_ids)
+    votes = await _votes_for_step(db, lobby_id=lobby.id, step=step)
+    winner = veto_mod.resolve_step(remaining, votes, ratings, default_rating=default_rating)
+
+    if lobby.selection_mode == InhouseLobbySelectionMode.VOTE.value:
+        lobby.map = winner
+        lobby.selection_status = InhouseLobbySelectionStatus.COMPLETE.value
+        return
+
+    lobby.veto_banned_maps = [*lobby.veto_banned_maps, winner]
+    survivors = [m for m in remaining if m != winner]
+    if len(survivors) == 1:
+        lobby.map = survivors[0]
+        lobby.selection_status = InhouseLobbySelectionStatus.COMPLETE.value
+
+
+async def _lock_lobby(db: AsyncSession, lobby_id: int) -> InhouseLobby:
+    lobby = (
+        await db.execute(
+            select(InhouseLobby).where(InhouseLobby.id == lobby_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if lobby is None:
+        raise LobbyError(f"lobby {lobby_id} not found")
+    return lobby
+
+
+async def cast_vote(
+    db: AsyncSession,
+    *,
+    lobby_id: int,
+    player_steam_id: int,
+    map_name: str,
+    map_pool: list[str],
+    default_rating: int,
+) -> InhouseLobby:
+    """Cast or change a rostered player's vote for the current step.
+
+    Validates the lobby is mid-selection, the map is still in play, and the
+    caller is eligible (in ``vote`` everyone, in ``veto`` only the team whose
+    turn it is). Upserts the vote, then auto-resolves the step once every
+    eligible voter has voted.
+    """
+    lobby = await _lock_lobby(db, lobby_id)
+    if lobby.selection_mode == InhouseLobbySelectionMode.DIRECT.value:
+        raise SelectionError("this lobby has no map vote")
+    if lobby.selection_status != InhouseLobbySelectionStatus.IN_PROGRESS.value:
+        raise SelectionError("map selection already complete")
+
+    step, remaining = selection_step_and_remaining(lobby, map_pool)
+    if map_name not in remaining:
+        raise SelectionError(f"map {map_name!r} is not available to vote")
+
+    eligible = veto_mod.eligible_voters(
+        lobby.selection_mode,
+        step=step,
+        team_a_ids=list(lobby.team_a_player_ids),
+        team_b_ids=list(lobby.team_b_player_ids),
+        first_ban_team=lobby.veto_first_ban_team,
+    )
+    if player_steam_id not in eligible:
+        raise VoteNotEligibleError("you are not eligible to vote in this step")
+
+    now = _now()
+    await db.execute(
+        pg_insert(InhouseLobbyMapVote)
+        .values(
+            lobby_id=lobby_id,
+            step=step,
+            player_steam_id=player_steam_id,
+            map=map_name,
+            created_at=now,
+            updated_at=now,
+        )
+        .on_conflict_do_update(
+            constraint="uq_inhouse_lobby_map_votes_lobby_step_player",
+            set_={"map": map_name, "updated_at": now},
+        )
+    )
+
+    voted = await _vote_count_for_step(db, lobby_id=lobby_id, step=step)
+    if voted >= len(eligible):
+        await _resolve_selection(db, lobby, map_pool=map_pool, default_rating=default_rating)
+
+    await db.commit()
+    await db.refresh(lobby)
+    return lobby
+
+
+async def force_resolve_step(
+    db: AsyncSession, *, lobby_id: int, map_pool: list[str], default_rating: int
+) -> InhouseLobby:
+    """Admin force-end the current step, resolving with the votes cast so far.
+
+    Honours the same tally + tiebreak as a natural resolution; with zero
+    votes the lex-smallest remaining map is chosen so it never deadlocks.
+    """
+    lobby = await _lock_lobby(db, lobby_id)
+    if lobby.selection_mode == InhouseLobbySelectionMode.DIRECT.value:
+        raise SelectionError("this lobby has no map selection")
+    if lobby.selection_status != InhouseLobbySelectionStatus.IN_PROGRESS.value:
+        raise SelectionError("map selection already complete")
+    await _resolve_selection(db, lobby, map_pool=map_pool, default_rating=default_rating)
+    await db.commit()
+    await db.refresh(lobby)
+    return lobby
+
+
+async def force_map(
+    db: AsyncSession, *, lobby_id: int, map_name: str, map_pool: list[str]
+) -> InhouseLobby:
+    """Admin override: cancel the selection and lock in a specific map.
+
+    Only valid while the selection is in progress (once finalised the lobby
+    is launching — the admin should cancel the lobby instead).
+    """
+    lobby = await _lock_lobby(db, lobby_id)
+    if lobby.selection_mode == InhouseLobbySelectionMode.DIRECT.value:
+        raise SelectionError("this lobby has no map selection")
+    if lobby.selection_status != InhouseLobbySelectionStatus.IN_PROGRESS.value:
+        raise SelectionError("map selection already complete")
+    if map_name not in map_pool:
+        raise SelectionError(f"map {map_name!r} not in current pool")
+    lobby.map = map_name
+    lobby.selection_status = InhouseLobbySelectionStatus.COMPLETE.value
+    await db.commit()
+    await db.refresh(lobby)
+    return lobby
+
+
+# ---------------------------------------------------------------------------
 # Worker-facing launch helpers
 # ---------------------------------------------------------------------------
 
@@ -347,6 +611,9 @@ async def claim_pending_launch(
         select(InhouseLobby)
         .where(
             InhouseLobby.status == InhouseLobbyStatus.PENDING.value,
+            # Never claim a lobby whose map is still being vetoed/voted — the
+            # matchzy config reads ``map`` (NULL until selection finalises).
+            InhouseLobby.selection_status == InhouseLobbySelectionStatus.COMPLETE.value,
             InhouseLobby.launch_attempts < max_attempts,
             (
                 (InhouseLobby.launch_status == InhouseLobbyLaunchStatus.QUEUED.value)
@@ -700,8 +967,14 @@ __all__ = [
     "LobbyError",
     "LobbyLockedError",
     "LobbyNotTerminalError",
+    "SelectionError",
+    "VoteNotEligibleError",
     "preview",
     "create_lobby",
+    "selection_step_and_remaining",
+    "cast_vote",
+    "force_resolve_step",
+    "force_map",
     "cancel",
     "delete",
     "on_series_start",

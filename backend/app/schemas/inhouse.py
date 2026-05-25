@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 MatchTypeFilter = Literal["all", "premier", "competitive", "wingman", "inhouse"]
@@ -41,7 +41,10 @@ class SeasonListResponse(BaseModel):
 
 class CreateLobbyRequest(BaseModel):
     player_steam_ids: list[str] = Field(min_length=10, max_length=10)
-    map: str
+    # How the map is chosen. ``direct`` requires ``map``; ``veto`` / ``vote``
+    # resolve it via a web selection after creation (``map`` ignored).
+    selection_mode: Literal["direct", "veto", "vote"] = "direct"
+    map: str | None = None
 
     @field_validator("player_steam_ids")
     @classmethod
@@ -52,6 +55,27 @@ class CreateLobbyRequest(BaseModel):
             if not s.isdigit():
                 raise ValueError(f"steam id {s!r} is not a base-10 integer")
         return v
+
+    @model_validator(mode="after")
+    def _map_matches_mode(self) -> "CreateLobbyRequest":
+        if self.selection_mode == "direct":
+            if not self.map:
+                raise ValueError("map is required when selection_mode is 'direct'")
+        else:
+            self.map = None  # decided by the veto/vote, not at creation
+        return self
+
+
+class CastVoteRequest(BaseModel):
+    """Cast / change a vote in the lobby's web map selection."""
+
+    map: str
+
+
+class ForceMapRequest(BaseModel):
+    """Admin override: cancel the selection and lock in this map."""
+
+    map: str
 
 
 class PreviewResponse(BaseModel):
@@ -88,11 +112,48 @@ class ConnectOption(BaseModel):
     connect_url: str  # `steam://connect/host:port` deep link for one-click join
 
 
+class MapVoteTally(BaseModel):
+    """Per-map vote count for the current selection step."""
+
+    map: str
+    count: int
+    voter_steam_ids: list[str]  # who voted for this map (for avatar rows)
+
+
+class BannedMapRef(BaseModel):
+    """One resolved veto ban, in ban order."""
+
+    map: str
+    banned_by_team: str  # 'team_a' | 'team_b'
+
+
+class SelectionState(BaseModel):
+    """Live web map-selection state for veto / vote lobbies.
+
+    ``None`` on a ``direct`` lobby (no selection happens). Drives the
+    LobbyDetail veto/vote panel; the frontend polls the lobby endpoint.
+    """
+
+    mode: str  # 'veto' | 'vote'
+    status: str  # 'in_progress' | 'complete'
+    remaining_maps: list[str]  # maps still in play for the current step
+    banned_maps: list[BannedMapRef]  # veto bans in order (empty for vote)
+    current_team: str | None  # 'team_a' | 'team_b' (veto turn); None for vote
+    current_step: int  # 0-based
+    eligible_steam_ids: list[str]  # who may vote this step
+    votes: list[MapVoteTally]  # tally for the current step
+    viewer_can_vote: bool  # the requesting user is eligible + selection open
+    chosen_map: str | None  # set once finalised
+
+
 class LobbyDetail(BaseModel):
     id: int
     season_id: int
     status: str  # InhouseLobbyStatus value
-    map: str
+    # Null while a veto/vote selection is in progress; set once finalised.
+    map: str | None
+    # Web map-selection state (veto/vote). None for direct lobbies.
+    selection: SelectionState | None = None
     team_a: list[LobbyPlayerRef]
     team_b: list[LobbyPlayerRef]
     created_by_steam_id: str
@@ -121,7 +182,7 @@ class LobbyListItem(BaseModel):
     id: int
     season_id: int
     status: str
-    map: str
+    map: str | None  # null while a veto/vote selection is still in progress
     created_at: datetime
     ended_at: datetime | None
     match_id: str | None
@@ -194,8 +255,13 @@ __all__ = [
     "SeasonResponse",
     "SeasonListResponse",
     "CreateLobbyRequest",
+    "CastVoteRequest",
+    "ForceMapRequest",
     "PreviewResponse",
     "LobbyPlayerRef",
+    "MapVoteTally",
+    "BannedMapRef",
+    "SelectionState",
     "LobbyDetail",
     "LobbyListItem",
     "LobbyListResponse",

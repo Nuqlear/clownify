@@ -260,7 +260,9 @@ function LobbiesPanel() {
                   <td style={cell(bb)}>
                     <Chip tone={LOBBY_STATUS_TONE[l.status] || "neutral"}>{l.status}</Chip>
                   </td>
-                  <td style={cell(bb)}>{l.map}</td>
+                  <td style={cell(bb)}>
+                    {l.map ? l.map.replace(/^de_/, "") : <span style={{ color: "var(--fg-3)" }}>—</span>}
+                  </td>
                   <td style={cellMono(bb, "var(--fg-2)")}>{fmtRelativeTime(l.created_at)}</td>
                   <td style={cellMono(bb, "var(--fg-2)")}>
                     {l.ended_at ? fmtRelativeTime(l.ended_at) : <span style={{ color: "var(--fg-3)" }}>—</span>}

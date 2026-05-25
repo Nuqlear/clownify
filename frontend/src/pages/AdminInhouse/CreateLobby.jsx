@@ -1,9 +1,9 @@
 // /admin/inhouse/lobbies/new — start a new inhouse 5v5.
 //
-// Active-season banner + ten-friend cap + map dropdown + Preview button
-// + Launch button. Preview is a dry-run that calls the backend balancer
-// and shows the proposed split. Launch performs the create flow:
-// inserts the lobby row, scales cs2-server, RCONs matchzy_loadmatch_url.
+// Active-season banner + ten-friend cap + map-selection mode + Launch
+// button. Launch performs the create flow: inserts the lobby row, scales
+// cs2-server, RCONs matchzy_loadmatch_url. Teams are auto-balanced by the
+// backend at creation time.
 
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -13,15 +13,12 @@ import {
   useInhouseStatus,
   useLastLobbyRoster,
   usePlayers,
-  usePreviewInhouseLobby,
 } from "../../api/queries.js";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { Card, CardLabel } from "../../components/ui/Card.jsx";
 import { Button } from "../../components/ui/Button.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
 import { ErrorBox, Loading } from "../../components/Loading.jsx";
-import { Avatar } from "../../components/ui/Avatar.jsx";
-import { displayName } from "../../lib/format.js";
 
 const MAX_PLAYERS = 10;
 
@@ -30,12 +27,12 @@ export function CreateLobby() {
   const status = useInhouseStatus();
   const players = usePlayers();
   const maps = useInhouseMaps();
-  const previewMut = usePreviewInhouseLobby();
   const createMut = useCreateInhouseLobby();
   const lastRoster = useLastLobbyRoster();
 
   const [selected, setSelected] = useState([]); // SteamID64 strings
   const [map, setMap] = useState("");
+  const [mode, setMode] = useState("direct"); // direct | veto | vote
 
   // /api/players already returns only friends (PlayerSummary has no
   // `is_friend` field). The `!== false` check is just defensive in case
@@ -61,10 +58,20 @@ export function CreateLobby() {
   const isRunnable = status.data?.is_inhouse_runnable === true;
   const inFlight = status.data?.in_flight_lobby_id ?? null;
 
-  const canPreview =
-    activeSeason != null && selected.length === MAX_PLAYERS && map !== "";
+  // veto / vote decide the map after launch, so they don't need one picked
+  // here; direct still requires a map.
+  const mapReady = mode !== "direct" || map !== "";
+  const rosterReady =
+    activeSeason != null && selected.length === MAX_PLAYERS && mapReady;
   const canLaunch =
-    canPreview && isRunnable && inFlight == null && !createMut.isPending;
+    rosterReady && isRunnable && inFlight == null && !createMut.isPending;
+
+  // Only `direct` carries a map in the create payload.
+  const createPayload = () => ({
+    player_steam_ids: selected,
+    selection_mode: mode,
+    ...(mode === "direct" ? { map } : {}),
+  });
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
@@ -146,99 +153,108 @@ export function CreateLobby() {
           <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
             map
           </span>
-          <select
-            value={map}
-            onChange={(e) => setMap(e.target.value)}
-            style={{
-              background: "var(--surface-1)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius-sm)",
-              color: "var(--fg-1)",
-              fontSize: 13,
-              padding: "8px 10px",
-            }}
-          >
-            <option value="">— pick a map —</option>
-            {(maps.data?.items ?? []).map((m) => (
-              <option key={m} value={m}>
-                {m.replace(/^de_/, "")}
-              </option>
-            ))}
-          </select>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <ModeTabs mode={mode} onChange={setMode} />
+            {mode === "direct" ? (
+              <select
+                value={map}
+                onChange={(e) => setMap(e.target.value)}
+                style={{
+                  background: "var(--surface-1)",
+                  border: "1px solid var(--border)",
+                  borderRadius: "var(--radius-sm)",
+                  color: "var(--fg-1)",
+                  fontSize: 13,
+                  padding: "8px 10px",
+                  alignSelf: "flex-start",
+                  minWidth: 160,
+                }}
+              >
+                <option value="">— pick a map —</option>
+                {(maps.data?.items ?? []).map((m) => (
+                  <option key={m} value={m}>
+                    {m.replace(/^de_/, "")}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span
+                style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}
+              >
+                {mode === "veto"
+                  ? "teams ban maps in the lobby after launch — last map standing"
+                  : "everyone votes a map to play in the lobby after launch"}
+              </span>
+            )}
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: 8, marginTop: 16, justifyContent: "flex-end" }}>
           <Button
-            variant="secondary"
-            disabled={!canPreview || previewMut.isPending}
-            onClick={() =>
-              previewMut.mutate({
-                player_steam_ids: selected,
-                map,
-              })
-            }
-          >
-            {previewMut.isPending ? "previewing…" : "preview balance"}
-          </Button>
-          <Button
             variant="primary"
             disabled={!canLaunch}
             onClick={() =>
-              createMut.mutate(
-                { player_steam_ids: selected, map },
-                {
-                  onSuccess: (lobby) => navigate(`/inhouse/lobbies/${lobby.id}`),
-                },
-              )
+              createMut.mutate(createPayload(), {
+                onSuccess: (lobby) => navigate(`/inhouse/lobbies/${lobby.id}`),
+              })
             }
           >
             {createMut.isPending ? "launching…" : "launch"}
           </Button>
         </div>
-        {previewMut.error && <ErrorBox error={previewMut.error} />}
         {createMut.error && <ErrorBox error={createMut.error} />}
       </Card>
+    </div>
+  );
+}
 
-      {previewMut.data && (
-        <Card>
-          <CardLabel>balance preview</CardLabel>
-          <div
+const MODES = [
+  { key: "direct", label: "pick map" },
+  { key: "veto", label: "veto" },
+  { key: "vote", label: "vote map" },
+];
+
+function ModeTabs({ mode, onChange }) {
+  return (
+    <div
+      role="tablist"
+      aria-label="map selection mode"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        padding: 2,
+        background: "var(--surface-1)",
+        border: "1px solid var(--border)",
+        borderRadius: "var(--radius-md)",
+        alignSelf: "flex-start",
+      }}
+    >
+      {MODES.map((m) => {
+        const active = m.key === mode;
+        return (
+          <button
+            key={m.key}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(m.key)}
             style={{
-              display: "grid",
-              gridTemplateColumns: "1fr auto 1fr",
-              alignItems: "stretch",
-              gap: 0,
+              fontFamily: "var(--font-mono)",
+              fontSize: 11,
+              padding: "5px 10px",
+              border: "none",
+              borderRadius: "var(--radius-sm)",
+              background: active ? "var(--surface-3)" : "transparent",
+              color: active ? "var(--fg-1)" : "var(--fg-3)",
+              cursor: "pointer",
+              transition: "background var(--dur-fast) var(--ease-out)",
             }}
           >
-            <TeamPreview
-              label="Team A"
-              ids={previewMut.data.team_a_player_ids}
-              avg={previewMut.data.team_a_avg_rating}
-              playersById={playersById}
-            />
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "var(--fg-3)",
-                fontFamily: "var(--font-mono)",
-                fontSize: 11,
-                padding: "0 8px",
-              }}
-            >
-              vs
-            </div>
-            <TeamPreview
-              label="Team B"
-              ids={previewMut.data.team_b_player_ids}
-              avg={previewMut.data.team_b_avg_rating}
-              playersById={playersById}
-              align="right"
-            />
-          </div>
-        </Card>
-      )}
+            {m.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -266,67 +282,6 @@ function Header() {
         }}
       >
         ten friends · auto-balanced by season rating · cs2-server scales 0→1 on launch
-      </div>
-    </div>
-  );
-}
-
-function TeamPreview({ label, ids, avg, playersById, align }) {
-  return (
-    <div
-      style={{
-        padding: "0 8px",
-        textAlign: align === "right" ? "right" : "left",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: align === "right" ? "flex-end" : "flex-start",
-          gap: 8,
-          marginBottom: 6,
-        }}
-      >
-        <span
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            color: "var(--fg-3)",
-          }}
-        >
-          {label}
-        </span>
-        <span
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: 12,
-            color: "var(--fg-1)",
-          }}
-        >
-          avg {Math.round(avg)}
-        </span>
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        {ids.map((sid) => {
-          const p = playersById.get(sid) ?? { steam_id: sid };
-          return (
-            <div
-              key={sid}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                justifyContent: align === "right" ? "flex-end" : "flex-start",
-              }}
-            >
-              <Avatar player={p} size={20} />
-              <span style={{ fontSize: 12, color: "var(--fg-1)" }}>
-                {displayName(p)}
-              </span>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
