@@ -35,6 +35,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.schemas.match_vote import MatchAwards
+
 
 # ---------- payloads ----------
 
@@ -143,6 +145,9 @@ class InhouseMatchPayload(BaseModel):
     team_b: list[InhouseMatchPlayer]
     team_a_score: int | None
     team_b_score: int | None
+    # Derived clown / mvp winners (each may be null until voting decides them);
+    # null entirely for live/pending lobbies with no linked match.
+    awards: MatchAwards | None = None
     highlights: list[FeedHighlightTeaser]
     highlight_count: int
 

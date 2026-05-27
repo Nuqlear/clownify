@@ -12,6 +12,7 @@ import { Icon } from "../ui/Icon.jsx";
 import { MapIcon } from "../ui/MapIcon.jsx";
 import { InhouseRatingBadge, RatingDelta } from "../ui/CsRatingBadge.jsx";
 import { PlayerName } from "../PlayerName.jsx";
+import { AwardBadge } from "../match/AwardBadge.jsx";
 import {
   highlightMeta,
   polarityTone,
@@ -56,7 +57,9 @@ export function InhouseMatchCard({ item }) {
   const anyHasResults = [...(p.team_a ?? []), ...(p.team_b ?? [])].some(
     (pl) => pl.kills != null,
   );
-  const columns = anyHasResults ? RESULT_COLUMNS : PREVIEW_COLUMNS;
+  const columns = anyHasResults
+    ? [playerColumn(p.awards), ...RESULT_REST]
+    : [playerColumn(p.awards), ...PREVIEW_REST];
   // Default sort mirrors the canonical roster view: best player on top.
   const defaultSort = anyHasResults
     ? { key: "rating_hltv", direction: "desc" }
@@ -259,15 +262,30 @@ function RosterTable({ label, players, score, columns, defaultSort }) {
 
 const playerSortKey = (p) => (p.display_name || p.alias || "").toLowerCase();
 
-const PREVIEW_COLUMNS = [
-  {
+// Player column with inline clown / mvp award badges. Awards are derived
+// server-side (payload.awards) so this is just a steam_id match; built per
+// card so the closure captures the winners. Null awards (live / pending, or
+// an as-yet-undecided vote) → no badge rendered.
+function playerColumn(awards) {
+  const mvpId = awards?.mvp_steam_id ?? null;
+  const clownId = awards?.clown_steam_id ?? null;
+  return {
     key: "player",
     label: "player",
     align: "left",
-    title: "rostered player",
+    title: "match player",
     valueOf: playerSortKey,
-    fmt: (p) => <PlayerCell player={p} />,
-  },
+    fmt: (p) => (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+        <PlayerCell player={p} />
+        {p.steam_id === mvpId && <AwardBadge kind="mvp" compact />}
+        {p.steam_id === clownId && <AwardBadge kind="clown" compact />}
+      </span>
+    ),
+  };
+}
+
+const PREVIEW_REST = [
   {
     key: "ihr",
     label: "IHR",
@@ -294,15 +312,7 @@ const PREVIEW_COLUMNS = [
   },
 ];
 
-const RESULT_COLUMNS = [
-  {
-    key: "player",
-    label: "player",
-    align: "left",
-    title: "match player",
-    valueOf: playerSortKey,
-    fmt: (p) => <PlayerCell player={p} />,
-  },
+const RESULT_REST = [
   {
     key: "ihr",
     label: "IHR",

@@ -8,12 +8,14 @@
 // a hover tooltip explaining the abbreviation.
 
 import { useMemo } from "react";
+import { Link } from "react-router-dom";
 import { useCurrentUser } from "../../api/queries.js";
 import { PlayerMultiSelect } from "../../components/PlayerMultiSelect.jsx";
 import { PlayerName } from "../../components/PlayerName.jsx";
 import { AwardBadge } from "../../components/match/AwardBadge.jsx";
 import { Card } from "../../components/ui/Card.jsx";
 import { Chip } from "../../components/ui/Chip.jsx";
+import { Icon } from "../../components/ui/Icon.jsx";
 import { CsRatingBadge, InhouseRatingBadge, RatingDelta } from "../../components/ui/CsRatingBadge.jsx";
 import { fmtNumber } from "../../lib/format.js";
 import { computeTeamScores } from "../../lib/teams.js";
@@ -27,18 +29,29 @@ import { SortHeader, useSort } from "./_sort.jsx";
 // The player column renders the nickname plus any clown / mvp award badge.
 // Awards are derived server-side (match.awards) so the badge is just a
 // steam_id match here. Built per-match so the closure captures the winners.
+// Fixed-width player column. With table-layout:fixed the other 18 columns
+// sum to ~1026px, so a width-less player column collapsed to a few px and the
+// award badges fell off the row. We pin it at 200px and let the *name* clip
+// (flex-shrink) while the badges stay flex-shrink:0, so crown / clown always
+// render. `minWidth` on the team table (below) is sized to this total.
 function playerColumn(awards) {
   const clownId = awards?.clown_steam_id ?? null;
   const mvpId = awards?.mvp_steam_id ?? null;
   return {
-    key: "player", label: "player", align: "left", width: null,
+    key: "player", label: "player", align: "left", width: 200,
     title: "click to sort by display name",
     valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
     fmt: (p) => (
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-        <PlayerName player={p} side={p.side_start} />
-        {p.steam_id === mvpId && <AwardBadge kind="mvp" compact />}
-        {p.steam_id === clownId && <AwardBadge kind="clown" compact />}
+      <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <span style={{ minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", flex: "0 1 auto" }}>
+          <PlayerName player={p} side={p.side_start} />
+        </span>
+        {p.steam_id === mvpId && (
+          <span style={{ flexShrink: 0 }}><AwardBadge kind="mvp" compact /></span>
+        )}
+        {p.steam_id === clownId && (
+          <span style={{ flexShrink: 0 }}><AwardBadge kind="clown" compact /></span>
+        )}
       </span>
     ),
   };
@@ -116,8 +129,9 @@ const STAT_COLUMNS = [
 
   { key: "util", label: "UTL", title: "total utility damage (HE + molotov)", width: 56,
     valueOf: (p) => p.util_damage_total ?? 0, fmt: (p) => p.util_damage_total ?? 0 },
-  { key: "fa", label: "FA", title: "flash assists (enemy was blinded when teammate got the kill)", width: 48,
-    valueOf: (p) => p.flash_assist_count ?? 0, fmt: (p) => p.flash_assist_count ?? 0 },
+  // NOTE: the FA (flash-assist) column was dropped so the player column has
+  // room for the clown / mvp badges without the table getting wider. Flash
+  // assists still surface on the records page ("Most flash assists").
   { key: "ef", label: "EF", title: "enemies flashed across all flashbangs", width: 48,
     valueOf: (p) => p.enemies_flashed ?? 0, fmt: (p) => p.enemies_flashed ?? 0 },
   { key: "flashes", label: "FL", title: "flashbangs thrown", width: 48,
@@ -225,6 +239,13 @@ export function Scoreboard({ match }) {
     [match.source, match.awards],
   );
 
+  // Nudge: an inhouse match whose crown and/or clown hasn't been decided yet
+  // (either award still null) gets a call-to-action above the tables pointing
+  // viewers at the crown & clown tab to cast their vote.
+  const isInhouse = match.source === "inhouse";
+  const votingUndecided =
+    isInhouse && (!match.awards?.mvp_steam_id || !match.awards?.clown_steam_id);
+
   const teamBlocks = [];
   if (tPlayers.length > 0) {
     teamBlocks.push({
@@ -272,6 +293,8 @@ export function Scoreboard({ match }) {
         )}
       </div>
 
+      {votingUndecided && <VoteNudge matchId={match.match_id} />}
+
       {teamBlocks.map((t) => (
         <TeamCard
           key={t.key}
@@ -301,6 +324,37 @@ export function Scoreboard({ match }) {
         </Card>
       )}
     </div>
+  );
+}
+
+// Call-to-action linking to the crown & clown tab while voting is still open.
+function VoteNudge({ matchId }) {
+  return (
+    <Link
+      to={`/match/${matchId}/votes`}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        padding: "10px 14px",
+        borderRadius: "var(--radius-md)",
+        border: "1px solid var(--border)",
+        background: "color-mix(in oklab, var(--accent) 7%, transparent)",
+        color: "var(--fg-1)",
+        textDecoration: "none",
+        fontSize: 13,
+      }}
+    >
+      <span style={{ fontSize: 16, lineHeight: 1 }} aria-hidden>
+        👑🤡
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        crown &amp; clown isn't decided yet — open the{" "}
+        <span style={{ color: "var(--accent)", fontWeight: 600 }}>crown &amp; clown</span> tab and
+        cast your vote
+      </span>
+      <Icon name="chevronR" size={14} style={{ color: "var(--fg-3)" }} />
+    </Link>
   );
 }
 
@@ -369,7 +423,10 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
             width: "100%",
             borderCollapse: "collapse",
             tableLayout: "fixed",
-            minWidth: 1080,
+            // 200 (player) + 142 (rating cols) + 884 (stat cols, FA removed).
+            // Sized so no column collapses below its set width; narrower
+            // viewports scroll the wrapping div instead.
+            minWidth: 1226,
           }}
         >
           <colgroup>

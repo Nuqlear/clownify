@@ -50,6 +50,7 @@ from app.schemas.feed import (
     PremierMatchPayload,
 )
 from app.services import inhouse_service
+from app.services.match_votes import resolve_awards_for_matches
 
 
 DEFAULT_LIMIT = 25
@@ -385,6 +386,13 @@ async def _inhouse_feed_items(
         await _top_highlight_type_per_player(db, linked_match_ids) if linked_match_ids else {}
     )
 
+    # Derived clown / mvp awards per linked match (batched: two queries total).
+    # Keyed by match_id; the lobby's own season drives the rating tie-break.
+    awards_by_match = await resolve_awards_for_matches(
+        db,
+        {lobby.match_id: lobby.season_id for lobby, _ in rows if lobby.match_id is not None},
+    )
+
     # Highlights for teasers + count.
     by_match_highlights: dict[int, list[HighlightCandidate]] = {}
     by_match_highlight_total: dict[int, int] = {}
@@ -560,6 +568,7 @@ async def _inhouse_feed_items(
             team_b=team_b,
             team_a_score=team_a_score,
             team_b_score=team_b_score,
+            awards=awards_by_match.get(match_id_int) if match_id_int is not None else None,
             highlights=teasers,
             highlight_count=highlight_count,
         )

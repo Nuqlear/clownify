@@ -29,6 +29,7 @@ tag.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
@@ -53,6 +54,7 @@ from app.services._sqlx import (
     win_expr,
     wins_sum_expr,
 )
+from app.services.match_votes import resolve_awards_for_matches
 
 # --------------------------------------------------------------- formatting
 
@@ -353,10 +355,103 @@ async def _match_record_section(
     return RecordSection(key=section_key, label=section_label, records=records)
 
 
+async def _inhouse_award_records(
+    db: AsyncSession,
+    *,
+    since: datetime | None,
+    until: datetime | None,
+    accepted_maps: list[str] | None,
+    season_id: int | None,
+    friend_ids: list[int] | None,
+) -> list[Record]:
+    """Lifetime crown (mvp) / clown counts, derived from inhouse match votes.
+
+    There's no stored award column — a match's clown/mvp recompute live from
+    votes — so we resolve every in-scope inhouse match with the same gated
+    resolver the match page uses, then tally per winner. Only *decided* awards
+    count: a tie or a sub-quorum category contributes nothing. Honours the same
+    date/map/season filters as the rest of the page; the friend filter applies
+    to the award *winner* (consistent with the SQL lifetime records, which
+    filter on the holder, not match composition).
+    """
+    conds: list[ColumnElement[bool]] = list(match_window_filter(since, until))
+    if accepted_maps:
+        conds.append(func.lower(Match.map).in_(accepted_maps))
+    if season_id is not None:
+        conds.append(InhouseLobby.season_id == season_id)
+
+    match_rows = (
+        await db.execute(
+            select(Match.steam_match_id, InhouseLobby.season_id)
+            .select_from(Match)
+            .join(InhouseLobby, InhouseLobby.match_id == Match.steam_match_id)
+            .where(*conds)
+        )
+    ).all()
+    match_seasons = {int(mid): (int(s) if s is not None else None) for mid, s in match_rows}
+    if not match_seasons:
+        return []
+
+    awards_by_match = await resolve_awards_for_matches(db, match_seasons)
+    crown_counts: Counter[int] = Counter()
+    clown_counts: Counter[int] = Counter()
+    for aw in awards_by_match.values():
+        if aw.mvp_steam_id is not None:
+            crown_counts[int(aw.mvp_steam_id)] += 1
+        if aw.clown_steam_id is not None:
+            clown_counts[int(aw.clown_steam_id)] += 1
+
+    winner_ids = set(crown_counts) | set(clown_counts)
+    if not winner_ids:
+        return []
+
+    pstmt = select(Player).where(Player.steam_id.in_(winner_ids), Player.is_friend.is_(True))
+    if friend_ids:
+        pstmt = pstmt.where(Player.steam_id.in_(friend_ids))
+    players = {p.steam_id: p for p in (await db.execute(pstmt)).scalars().all()}
+
+    def _record(key: str, label: str, unit: str, counts: Counter[int]) -> Record | None:
+        ranked = sorted(
+            ((sid, c) for sid, c in counts.items() if sid in players),
+            key=lambda t: (-t[1], t[0]),
+        )[:5]
+        holders = [
+            RecordHolder(
+                rank=i + 1,
+                steam_id=str(sid),
+                display_name=players[sid].display_name,
+                alias=players[sid].alias,
+                avatar_url=players[sid].avatar_url,
+                value=float(c),
+                value_display=_format(float(c), unit, 0),
+            )
+            for i, (sid, c) in enumerate(ranked)
+        ]
+        if not holders:
+            return None
+        return Record(key=key, label=label, unit=unit, holders=holders)
+
+    out: list[Record] = []
+    for rec in (
+        _record("most_crowns", "Most crowns", "crowns", crown_counts),
+        _record("most_clowns", "Most clowns", "clowns", clown_counts),
+    ):
+        if rec is not None:
+            out.append(rec)
+    return out
+
+
 async def _lifetime_section(
     db: AsyncSession,
     base_conditions: list[ColumnElement[bool]],
     join_inhouse: bool,
+    *,
+    since: datetime | None,
+    until: datetime | None,
+    accepted_maps: list[str] | None,
+    season_id: int | None,
+    friend_ids: list[int] | None,
+    match_type: str | None,
 ) -> RecordSection:
     records: list[Record] = []
     for defn in LIFETIME:
@@ -405,6 +500,21 @@ async def _lifetime_section(
         ]
         if holders:
             records.append(Record(key=defn.key, label=defn.label, unit=defn.unit, holders=holders))
+
+    # Crown / clown counts only make sense when the scope can contain inhouse
+    # rows (mirrors the inhouse-elo gating). Premier/competitive/wingman scopes
+    # skip the vote query entirely.
+    if match_type in (None, "all", "inhouse"):
+        records.extend(
+            await _inhouse_award_records(
+                db,
+                since=since,
+                until=until,
+                accepted_maps=accepted_maps,
+                season_id=season_id,
+                friend_ids=friend_ids,
+            )
+        )
     return RecordSection(key="lifetime_totals", label="Lifetime Totals", records=records)
 
 
@@ -640,7 +750,17 @@ async def get_records(
             db, "lowlights", "Lowlight Wall", LOWLIGHTS, base_conditions, join_inhouse
         ),
         await _streak_section(db, base_conditions, join_inhouse),
-        await _lifetime_section(db, base_conditions, join_inhouse),
+        await _lifetime_section(
+            db,
+            base_conditions,
+            join_inhouse,
+            since=since,
+            until=until,
+            accepted_maps=accepted_maps,
+            season_id=season_id,
+            friend_ids=friend_ids,
+            match_type=match_type,
+        ),
     ]
     # Inhouse rating only makes sense when the scope can contain inhouse rows.
     if match_type in (None, "all", "inhouse"):

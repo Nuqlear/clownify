@@ -11,6 +11,7 @@ spectators, no self-votes); those rules are enforced here in
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
@@ -143,6 +144,77 @@ async def resolve_match_awards(
         clown_steam_id=str(clown) if clown is not None else None,
         mvp_steam_id=str(mvp) if mvp is not None else None,
     )
+
+
+async def resolve_awards_for_matches(
+    db: AsyncSession,
+    match_seasons: dict[int, int | None],
+) -> dict[int, MatchAwards]:
+    """Batch-resolve clown / mvp awards for many matches at once.
+
+    ``match_seasons`` maps each match_id to the inhouse season it was played
+    in (``None`` falls the rating tie-break back to ``default_rating`` for
+    every voter). Returns a :class:`MatchAwards` per input match_id (each
+    field null when that category is undecided; an all-null award for matches
+    with no votes). Two queries regardless of match count, so it's safe to
+    call from the feed / records hot paths instead of looping
+    :func:`resolve_match_awards`.
+    """
+    if not match_seasons:
+        return {}
+    default_rating, min_total, min_winner = _award_settings()
+    match_ids = list(match_seasons.keys())
+
+    all_votes = (
+        (await db.execute(select(InhouseMatchVote).where(InhouseMatchVote.match_id.in_(match_ids))))
+        .scalars()
+        .all()
+    )
+    votes_by_match: dict[int, list[InhouseMatchVote]] = defaultdict(list)
+    for v in all_votes:
+        votes_by_match[int(v.match_id)].append(v)
+
+    # Voter ratings, loaded once per distinct season present (for the tie-break).
+    voters_by_season: dict[int, set[int]] = defaultdict(set)
+    for mid, votes in votes_by_match.items():
+        season = match_seasons.get(mid)
+        if season is None:
+            continue
+        for v in votes:
+            voters_by_season[season].add(int(v.voter_steam_id))
+    ratings_by_season: dict[int, dict[int, int]] = {}
+    for season, voter_ids in voters_by_season.items():
+        if not voter_ids:
+            continue
+        rows = (
+            await db.execute(
+                select(PlayerInhouseRating.player_steam_id, PlayerInhouseRating.rating).where(
+                    PlayerInhouseRating.season_id == season,
+                    PlayerInhouseRating.player_steam_id.in_(voter_ids),
+                )
+            )
+        ).all()
+        ratings_by_season[season] = {int(sid): int(r) for sid, r in rows}
+
+    out: dict[int, MatchAwards] = {}
+    for mid in match_ids:
+        by_category, _ = _group_votes(votes_by_match.get(mid, []))
+        season = match_seasons.get(mid)
+        ratings = ratings_by_season.get(season, {}) if season is not None else {}
+        resolved = awards.resolve_awards(
+            by_category,
+            ratings,
+            default_rating=default_rating,
+            min_total_votes=min_total,
+            min_winner_votes=min_winner,
+        )
+        clown = resolved.get(CLOWN)
+        mvp = resolved.get(MVP)
+        out[mid] = MatchAwards(
+            clown_steam_id=str(clown) if clown is not None else None,
+            mvp_steam_id=str(mvp) if mvp is not None else None,
+        )
+    return out
 
 
 def _tallies(votes_for_category: list[tuple[int, int]]) -> list[VoteTallyEntry]:
