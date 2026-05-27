@@ -19,7 +19,7 @@ import { WeaponIcon, TagIcon } from "./ui/WeaponIcon.jsx";
 import { Loading } from "./Loading.jsx";
 import { buildProjection, useMapData } from "../lib/mapProjection.js";
 import { aliasTag, displayName } from "../lib/format.js";
-import { teamTIsOnCtAt } from "../lib/teams.js";
+import { teamTIsOnCtAt, playerSideAt } from "../lib/teams.js";
 
 const CANVAS = 520;
 const TICKS_PER_SECOND = 64;
@@ -334,7 +334,14 @@ export function MatchReplay({
                 if (!pos) return null;
                 const meta = playerMap[p.steam_id];
                 const isHL = p.steam_id === highlightedSteamId;
-                const side = meta?.side_start ?? "unknown";
+                // Colour by the player's side IN THIS ROUND, not their
+                // match-start side — sides flip at halftime/OT, so a player
+                // who started CT but is now on T (and e.g. planting the bomb)
+                // must show orange, not blue. currentRound is null on
+                // pre-reparse matches with no round data, in which case
+                // playerSideAt falls back to side_start unchanged.
+                const side =
+                  playerSideAt(meta?.side_start, currentRound?.round_number) ?? "unknown";
                 const baseColor = SIDE_COLORS[side] ?? SIDE_COLORS.unknown;
                 const fill = isHL ? HIGHLIGHT_COLOR : baseColor;
                 const stroke = isHL ? "var(--fg-0)" : "rgba(0,0,0,0.7)";

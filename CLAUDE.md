@@ -476,6 +476,17 @@ awpy 2.x quirks already accommodated:
 - `Demo.flashes` silently returns empty even when `player_blind` events
   exist. `parser._read_player_blind` bypasses via demoparser2 (one
   extra full-file parse; revisit if awpy fixes upstream).
+- **Grenade THROW counts come from `weapon_fire`, not the grenades
+  table.** awpy's `grenades` / `shots` tables drop and mis-attribute
+  events for a player who reconnects mid-match (their SteamID isn't
+  re-resolved for the reconnect window), which produced impossible stat
+  lines like "2 flashes thrown / 16 enemies flashed". `parsed.weapon_fire`
+  (demoparser2, keyed on the stable `user_steamid`) is the source of
+  truth for `flashes_thrown` / `smokes_thrown` / etc.; see
+  `stats/utility.py::_count_throws`. The grenades table is still used for
+  trajectories/positions, just never for per-player throw counts. Same
+  bug class as `Demo.flashes` — when a demo's per-player throw counts
+  look wrong, suspect awpy event-drop and cross-check `weapon_fire`.
 - Economy props are opt-in. We pass `player_props=["current_equip_value",
   "round_start_equip_value", "balance", "armor_value"]` so the ticks
   DataFrame carries them. Use `round_start_equip_value` for buy-state

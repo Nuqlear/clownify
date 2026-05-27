@@ -420,7 +420,10 @@ export function Nades({ match }) {
               const pt = project({ x: sp.x, y: sp.y });
               if (!pt) return null;
               const isThrower = sp.steam_id === focusGrenade.thrower_steam_id;
-              const side = playerMeta?.side_start;
+              // Per-round side, not match-start side — sides flip at
+              // halftime/OT, so colouring by side_start paints post-swap
+              // rounds with the wrong team colours.
+              const side = playerSideAt(playerMeta?.side_start, focusGrenade.round_number);
               const liveColor = isThrower
                 ? "var(--positive)"
                 : side === "T"

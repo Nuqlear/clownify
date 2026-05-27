@@ -95,6 +95,7 @@ class AwpyEvent(StrEnum):
     PLAYER_BLIND = "player_blind"
     ITEM_PURCHASE = "item_purchase"
     ITEM_PICKUP = "item_pickup"
+    WEAPON_FIRE = "weapon_fire"
 
 
 # Preferred order for damage columns:

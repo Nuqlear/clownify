@@ -47,6 +47,7 @@ class ParsedDemo:
     infernos: Any = None
     flashes: Any = None  # populated from player_blind via demoparser2
     shots: Any = None
+    weapon_fire: Any = None  # demoparser2 weapon_fire events — throw-count source
     footsteps: Any = None
     rounds: Any = None
     ticks: Any = None  # carries current_equip_value / round_start_equip_value / balance / armor

@@ -38,24 +38,46 @@ def compute_utility(
 
 
 def _count_throws(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> None:
-    if parsed.grenades is None:
-        return
-    for row in parsed.grenades.iter_rows(named=True):
-        thrower = to_int(row.get("thrower_steamid"))
-        if thrower is None:
-            continue
-        gtype = (row.get("grenade_type") or "").lower()
-        rec = get_or_create(stats, thrower)
-        if "smoke" in gtype:
-            rec.smokes_thrown += 1
-        elif "molotov" in gtype or "incendiary" in gtype:
-            rec.molotovs_thrown += 1
-        elif "flash" in gtype:
-            rec.flashes_thrown += 1
-        elif "he_grenade" in gtype or gtype == "he" or "hegrenade" in gtype:
-            rec.he_thrown += 1
-        elif "decoy" in gtype:
-            rec.decoys_thrown += 1
+    """Tally grenades thrown per player.
+
+    Primary source is demoparser2's ``weapon_fire`` (one event per throw,
+    keyed by the stable ``user_steamid``). awpy's ``grenades`` / ``shots``
+    tables drop or mis-attribute throws for players who reconnect mid-match
+    — same class of bug as ``Demo.flashes`` returning empty — which produced
+    impossible lines like "2 thrown, 16 enemies flashed". We fall back to the
+    grenades table only when ``weapon_fire`` is unavailable (parse failure).
+    """
+    if parsed.weapon_fire is not None:
+        for row in parsed.weapon_fire.iter_rows(named=True):
+            thrower = to_int(row.get("user_steamid") or row.get("player_steamid"))
+            if thrower is None:
+                continue
+            _classify_throw(get_or_create(stats, thrower), (row.get("weapon") or "").lower())
+    elif parsed.grenades is not None:
+        for row in parsed.grenades.iter_rows(named=True):
+            thrower = to_int(row.get("thrower_steamid"))
+            if thrower is None:
+                continue
+            _classify_throw(get_or_create(stats, thrower), (row.get("grenade_type") or "").lower())
+
+
+def _classify_throw(rec: PlayerStats, token: str) -> None:
+    """Increment the right throw counter from a weapon/grenade-type token.
+
+    Handles both ``weapon_fire`` weapon names (``weapon_flashbang``) and
+    normalised grenade-type slugs (``flashbang``); non-grenade weapons
+    (guns, knives) match nothing and are silently ignored.
+    """
+    if "smoke" in token:
+        rec.smokes_thrown += 1
+    elif "molotov" in token or "incendiary" in token or "incgrenade" in token:
+        rec.molotovs_thrown += 1
+    elif "flash" in token:
+        rec.flashes_thrown += 1
+    elif "hegrenade" in token or token == "he":
+        rec.he_thrown += 1
+    elif "decoy" in token:
+        rec.decoys_thrown += 1
 
 
 def _count_util_damage(parsed: ParsedDemo, stats: dict[int, PlayerStats]) -> None:

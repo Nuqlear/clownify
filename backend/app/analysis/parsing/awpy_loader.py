@@ -36,11 +36,21 @@ def parse_demo(path: str) -> ParsedDemo:
     parser = DemoParser(path)
     events_by_name = _parse_events_batched(
         parser,
-        [AwpyEvent.PLAYER_BLIND.value, AwpyEvent.ITEM_PURCHASE.value, AwpyEvent.ITEM_PICKUP.value],
+        [
+            AwpyEvent.PLAYER_BLIND.value,
+            AwpyEvent.ITEM_PURCHASE.value,
+            AwpyEvent.ITEM_PICKUP.value,
+            # weapon_fire is the throw-count source: awpy's grenades/shots
+            # tables drop or mis-attribute events for players who reconnect
+            # mid-match (same class of bug as Demo.flashes). demoparser2 keys
+            # on the stable SteamID, so we count throws from it directly.
+            AwpyEvent.WEAPON_FIRE.value,
+        ],
     )
     flashes = finalise_player_blind(events_by_name.get(AwpyEvent.PLAYER_BLIND.value))
     item_purchases = _to_polars_or_none(events_by_name.get(AwpyEvent.ITEM_PURCHASE.value))
     item_pickups = _to_polars_or_none(events_by_name.get(AwpyEvent.ITEM_PICKUP.value))
+    weapon_fire = _to_polars_or_none(events_by_name.get(AwpyEvent.WEAPON_FIRE.value))
 
     return ParsedDemo(
         kills=_attr_or_none(demo, AwpyFrame.KILLS.value),
@@ -50,6 +60,7 @@ def parse_demo(path: str) -> ParsedDemo:
         infernos=_attr_or_none(demo, AwpyFrame.INFERNOS.value),
         flashes=flashes,
         shots=_attr_or_none(demo, AwpyFrame.SHOTS.value),
+        weapon_fire=weapon_fire,
         footsteps=_attr_or_none(demo, AwpyFrame.FOOTSTEPS.value),
         rounds=_attr_or_none(demo, AwpyFrame.ROUNDS.value),
         ticks=_attr_or_none(demo, AwpyFrame.TICKS.value),

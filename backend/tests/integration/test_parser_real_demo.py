@@ -218,15 +218,20 @@ async def test_real_demo_parses_to_plausible_db_state(
             assert (s.he_thrown or 0) < 50, f"impossible he_thrown: {s.he_thrown}"
             assert (s.molotovs_thrown or 0) < 50, f"impossible molotovs_thrown: {s.molotovs_thrown}"
 
-        # Sum of per-player throws should match the grenades-table row count
-        # (each row was thrown by exactly one player).
+        # Per-player throw totals come from weapon_fire (demoparser2), which is
+        # independent of awpy's grenades table — awpy drops / mis-attributes
+        # throws for players who reconnect mid-match, so the two no longer match
+        # row-for-row (that mismatch was the "2 thrown / 16 enemies flashed"
+        # bug). Assert the total is a plausible per-match count; the <50 /
+        # category checks above guard the per-tick blowup.
         total_throws = sum(
             (s.smokes_thrown or 0) + (s.he_thrown or 0) + (s.molotovs_thrown or 0)
             + (s.flashes_thrown or 0)
             for s in stats_rows
         )
-        assert abs(total_throws - grenade_count) <= 10, (
-            f"per-player throw total={total_throws} vs grenades table={grenade_count}"
+        assert MIN_GRENADES <= total_throws <= MAX_GRENADES, (
+            f"per-player throw total={total_throws} outside plausible range "
+            f"[{MIN_GRENADES}, {MAX_GRENADES}] (grenades table={grenade_count})"
         )
 
         # Flashes table is populated (parser reads player_blind directly via

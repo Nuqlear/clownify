@@ -22,6 +22,13 @@ def _grenades(rows: list[dict[str, object]]) -> pl.DataFrame:
     )
 
 
+def _weapon_fire(rows: list[dict[str, object]]) -> pl.DataFrame:
+    return pl.DataFrame(
+        rows,
+        schema={"tick": pl.Int64, "user_steamid": pl.Int64, "weapon": pl.Utf8},
+    )
+
+
 def _damages(rows: list[dict[str, object]]) -> pl.DataFrame:
     return pl.DataFrame(
         rows,
@@ -73,13 +80,69 @@ def test_throws_by_type() -> None:
     assert stats[2].smokes_thrown == 1
 
 
+def test_throws_counted_from_weapon_fire_when_present() -> None:
+    # weapon_fire (demoparser2, keyed on stable SteamID) is the throw-count
+    # source of truth. awpy's grenades table drops / mis-attributes throws for
+    # players who reconnect mid-match, so when weapon_fire is present the
+    # grenades table must be ignored entirely (regression for the "2 thrown /
+    # 16 enemies flashed" bug).
+    parsed = ParsedDemo(
+        weapon_fire=_weapon_fire(
+            [
+                {"tick": 100, "user_steamid": 1, "weapon": "weapon_flashbang"},
+                {"tick": 110, "user_steamid": 1, "weapon": "weapon_flashbang"},
+                {"tick": 120, "user_steamid": 1, "weapon": "weapon_smokegrenade"},
+                {"tick": 130, "user_steamid": 1, "weapon": "weapon_hegrenade"},
+                {"tick": 140, "user_steamid": 1, "weapon": "weapon_molotov"},
+                {"tick": 150, "user_steamid": 1, "weapon": "weapon_incgrenade"},
+                {"tick": 160, "user_steamid": 1, "weapon": "weapon_decoy"},
+                {"tick": 170, "user_steamid": 1, "weapon": "weapon_ak47"},  # gun: ignored
+            ]
+        ),
+        # grenades disagrees (attributes a flash to player 2) — must be ignored.
+        grenades=_grenades(
+            [{"round_num": 1, "tick": 100, "thrower_steamid": 2, "grenade_type": "flashbang"}]
+        ),
+    )
+    stats: dict[int, PlayerStats] = {}
+    compute_utility(parsed, stats, rosters={})
+
+    assert stats[1].flashes_thrown == 2
+    assert stats[1].smokes_thrown == 1
+    assert stats[1].he_thrown == 1
+    assert stats[1].molotovs_thrown == 2  # molotov + incendiary share a counter
+    assert stats[1].decoys_thrown == 1
+    assert 2 not in stats  # grenades table ignored when weapon_fire is present
+
+
 def test_util_damage_accumulates() -> None:
     parsed = ParsedDemo(
         damages=_damages(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 9, "weapon": "hegrenade", "dmg_health": 40},
-                {"round_num": 1, "tick": 110, "attacker_steamid": 1, "victim_steamid": 9, "weapon": "molotov", "dmg_health": 30},
-                {"round_num": 1, "tick": 120, "attacker_steamid": 1, "victim_steamid": 8, "weapon": "ak47", "dmg_health": 70},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 9,
+                    "weapon": "hegrenade",
+                    "dmg_health": 40,
+                },
+                {
+                    "round_num": 1,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 9,
+                    "weapon": "molotov",
+                    "dmg_health": 30,
+                },
+                {
+                    "round_num": 1,
+                    "tick": 120,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 8,
+                    "weapon": "ak47",
+                    "dmg_health": 70,
+                },
             ]
         )
     )
@@ -96,11 +159,29 @@ def test_flash_splits_enemies_vs_teammates_via_roster() -> None:
         flashes=_flashes(
             [
                 # 1 flashes teammate 2.
-                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 2, "blind_duration": 1.5},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 2,
+                    "blind_duration": 1.5,
+                },
                 # 1 flashes enemy 99.
-                {"round_num": 1, "tick": 110, "attacker_steamid": 1, "flashed_steamid": 99, "blind_duration": 2.0},
+                {
+                    "round_num": 1,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 99,
+                    "blind_duration": 2.0,
+                },
                 # 1 self-flashes.
-                {"round_num": 1, "tick": 120, "attacker_steamid": 1, "flashed_steamid": 1, "blind_duration": 0.5},
+                {
+                    "round_num": 1,
+                    "tick": 120,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 1,
+                    "blind_duration": 0.5,
+                },
             ]
         )
     )
