@@ -29,16 +29,17 @@ import { SortHeader, useSort } from "./_sort.jsx";
 // The player column renders the nickname plus any clown / mvp award badge.
 // Awards are derived server-side (match.awards) so the badge is just a
 // steam_id match here. Built per-match so the closure captures the winners.
-// Fixed-width player column. With table-layout:fixed the other 18 columns
-// sum to ~1026px, so a width-less player column collapsed to a few px and the
-// award badges fell off the row. We pin it at 200px and let the *name* clip
-// (flex-shrink) while the badges stay flex-shrink:0, so crown / clown always
-// render. `minWidth` on the team table (below) is sized to this total.
+// Player column. With table-layout:fixed a width-less player column collapsed
+// to a few px (the stat columns ate all the space) and the award badges fell
+// off the row. We give it a fixed 170px and let the *name* clip (flex-shrink)
+// while the badges stay flex-shrink:0, so crown / clown always render. The
+// column widths are tuned so the whole table fits the content area without a
+// horizontal scrollbar (the table is width:100% with no minWidth — see below).
 function playerColumn(awards) {
   const clownId = awards?.clown_steam_id ?? null;
   const mvpId = awards?.mvp_steam_id ?? null;
   return {
-    key: "player", label: "player", align: "left", width: 200,
+    key: "player", label: "player", align: "left", width: 170,
     title: "click to sort by display name",
     valueOf: (p) => (p.display_name ?? p.alias ?? "").toLowerCase(),
     fmt: (p) => (
@@ -58,12 +59,12 @@ function playerColumn(awards) {
 }
 
 const PREMIER_RATING_COLUMNS = [
-  { key: "csr", label: "PR", align: "left", width: 90,
+  { key: "csr", label: "PR", align: "left", width: 84,
     title: "Premier Rating leaving the match (before → after)",
     valueOf: (p) => p.premier_rank_after ?? p.premier_rank_before ?? -1,
     fmt: (p) => <CsRatingBadge rating={p.premier_rank_after ?? p.premier_rank_before} /> },
 
-  { key: "csr_delta", label: "Δ", align: "left", width: 52,
+  { key: "csr_delta", label: "Δ", align: "left", width: 46,
     title: "PR change applied by this match",
     valueOf: (p) => (
       p.premier_rank_after != null && p.premier_rank_before != null
@@ -82,59 +83,63 @@ const PREMIER_RATING_COLUMNS = [
 ];
 
 const INHOUSE_RATING_COLUMNS = [
-  { key: "ihr", label: "IHR", align: "left", width: 90,
+  { key: "ihr", label: "IHR", align: "left", width: 84,
     title: "Inhouse rating leaving the match (before → after)",
     valueOf: (p) => p.inhouse_rating_after ?? p.inhouse_rating_before ?? -1,
     fmt: (p) => <InhouseRatingBadge rating={p.inhouse_rating_after ?? p.inhouse_rating_before} /> },
 
-  { key: "ihr_delta", label: "Δ", align: "left", width: 52,
+  { key: "ihr_delta", label: "Δ", align: "left", width: 46,
     title: "IHR change applied by this match",
     valueOf: (p) => p.inhouse_rating_delta ?? -99999,
     fmt: (p) => <RatingDelta delta={p.inhouse_rating_delta} /> },
 ];
 
+// Column widths are kept compact so the full table (player + 2 rating + 16
+// stat columns) fits the content area without a horizontal scrollbar. The sum
+// (~1040px) sits under the page's content width, and the table is width:100%
+// so it grows to fill wider viewports; narrower ones share the space down.
 const STAT_COLUMNS = [
-  { key: "kills", label: "K", title: "kills", width: 48,
+  { key: "kills", label: "K", title: "kills", width: 40,
     valueOf: (p) => p.kills ?? 0, fmt: (p) => p.kills ?? 0 },
-  { key: "assists", label: "A", title: "assists", width: 48,
+  { key: "assists", label: "A", title: "assists", width: 40,
     valueOf: (p) => p.assists ?? 0, fmt: (p) => p.assists ?? 0 },
-  { key: "deaths", label: "D", title: "deaths", width: 48,
+  { key: "deaths", label: "D", title: "deaths", width: 40,
     valueOf: (p) => p.deaths ?? 0, fmt: (p) => p.deaths ?? 0 },
-  { key: "dmg", label: "DMG", title: "total HP damage dealt across the match", width: 64,
+  { key: "dmg", label: "DMG", title: "total HP damage dealt across the match", width: 54,
     valueOf: (p) => p.damage_dealt ?? -1,
     fmt: (p) => p.damage_dealt ?? "—" },
 
-  { key: "adr", label: "ADR", title: "avg HP damage per round (HP-clamped)", width: 64,
+  { key: "adr", label: "ADR", title: "avg HP damage per round (HP-clamped)", width: 56,
     valueOf: (p) => p.adr ?? -1, fmt: (p) => fmtNumber(p.adr, 1) },
-  { key: "kast", label: "KAST", title: "% of rounds with a kill, assist, survival or trade", width: 64,
+  { key: "kast", label: "KAST", title: "% of rounds with a kill, assist, survival or trade", width: 52,
     valueOf: (p) => p.kast_percent ?? -1, fmt: (p) => pct(p.kast_percent) },
-  { key: "hs", label: "HS%", title: "% of kills that were headshots", width: 60,
+  { key: "hs", label: "HS%", title: "% of kills that were headshots", width: 48,
     valueOf: (p) => p.headshot_percent ?? -1, fmt: (p) => pct(p.headshot_percent) },
-  { key: "rating", label: "HLTV", title: "HLTV 2.1 rating", width: 64,
+  { key: "rating", label: "HLTV", title: "HLTV 2.1 rating", width: 52,
     valueOf: (p) => p.rating_hltv ?? -1,
     fmt: (p) => fmtNumber(p.rating_hltv, 2),
     cellColor: (p) => ratingColor(p.rating_hltv) },
 
-  { key: "mk", label: "MK", title: "highest multi-kill achieved (2K = double, 5K = ace)", width: 64,
+  { key: "mk", label: "MK", title: "highest multi-kill achieved (2K = double, 5K = ace)", width: 54,
     valueOf: (p) => maxMultiTier(p),
     fmt: multiKillSummary },
-  { key: "ok", label: "OK", title: "opening kills (first kill of a round)", width: 48,
+  { key: "ok", label: "OK", title: "opening kills (first kill of a round)", width: 40,
     valueOf: (p) => p.opening_kills ?? 0, fmt: (p) => p.opening_kills ?? 0 },
-  { key: "od", label: "OD", title: "opening deaths (first death of a round)", width: 48,
+  { key: "od", label: "OD", title: "opening deaths (first death of a round)", width: 40,
     valueOf: (p) => p.opening_deaths ?? 0, fmt: (p) => p.opening_deaths ?? 0 },
-  { key: "trade", label: "T%", title: "% of deaths that were traded by a teammate", width: 56,
+  { key: "trade", label: "T%", title: "% of deaths that were traded by a teammate", width: 48,
     valueOf: (p) => p.trade_percent ?? -1, fmt: (p) => pct(p.trade_percent) },
-  { key: "clutch", label: "CL", title: "clutches won / attempted (across 1v1..1v5)", width: 56,
+  { key: "clutch", label: "CL", title: "clutches won / attempted (across 1v1..1v5)", width: 48,
     valueOf: (p) => clutchSortValue(p), fmt: clutchSummary },
 
-  { key: "util", label: "UTL", title: "total utility damage (HE + molotov)", width: 56,
+  { key: "util", label: "UTL", title: "total utility damage (HE + molotov)", width: 48,
     valueOf: (p) => p.util_damage_total ?? 0, fmt: (p) => p.util_damage_total ?? 0 },
   // NOTE: the FA (flash-assist) column was dropped so the player column has
   // room for the clown / mvp badges without the table getting wider. Flash
   // assists still surface on the records page ("Most flash assists").
-  { key: "ef", label: "EF", title: "enemies flashed across all flashbangs", width: 48,
+  { key: "ef", label: "EF", title: "enemies flashed across all flashbangs", width: 40,
     valueOf: (p) => p.enemies_flashed ?? 0, fmt: (p) => p.enemies_flashed ?? 0 },
-  { key: "flashes", label: "FL", title: "flashbangs thrown", width: 48,
+  { key: "flashes", label: "FL", title: "flashbangs thrown", width: 40,
     valueOf: (p) => p.flashes_thrown ?? 0, fmt: (p) => p.flashes_thrown ?? 0 },
 ];
 
@@ -417,16 +422,16 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
           </span>
         )}
       </div>
+      {/* No minWidth: the column widths sum to ~1040px (< the content area),
+          and width:100% lets the table grow to fill the viewport, so it fits
+          without a horizontal scrollbar. The overflowX wrapper stays only as a
+          graceful fallback for very narrow (mobile) widths. */}
       <div style={{ overflowX: "auto" }}>
         <table
           style={{
             width: "100%",
             borderCollapse: "collapse",
             tableLayout: "fixed",
-            // 200 (player) + 142 (rating cols) + 884 (stat cols, FA removed).
-            // Sized so no column collapses below its set width; narrower
-            // viewports scroll the wrapping div instead.
-            minWidth: 1226,
           }}
         >
           <colgroup>
@@ -442,6 +447,7 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
                   column={c}
                   sort={sort}
                   align={c.align ?? "right"}
+                  style={SB_HEADER_STYLE}
                 />
               ))}
             </tr>
@@ -487,9 +493,13 @@ function TeamCard({ label, startedAs, accent, score, players, note, isYours, sor
   );
 }
 
+// Compact header padding (overrides SortHeader's default 8px 12px) so the
+// narrow stat columns + the active-sort ▲/▼ arrow don't clip the label.
+const SB_HEADER_STYLE = { padding: "8px 8px" };
+
 function cell(bb) {
   return {
-    padding: "8px 12px",
+    padding: "8px 10px",
     fontSize: 13,
     color: "var(--fg-1)",
     borderBottom: bb,
@@ -498,7 +508,7 @@ function cell(bb) {
 
 function cellMono(bb, color = "var(--fg-1)") {
   return {
-    padding: "8px 10px",
+    padding: "8px 8px",
     fontFamily: "var(--font-mono)",
     fontVariantNumeric: "tabular-nums",
     fontSize: 12,
