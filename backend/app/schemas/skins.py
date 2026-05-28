@@ -161,3 +161,19 @@ class SellAllResponse(BaseModel):
     sold: int
     credited: int
     balance: int
+
+
+class SwapRequest(BaseModel):
+    stake_player_skin_id: int
+    target_catalog_id: int
+    # Optional target condition (FN/MW/FT/WW/BS). Drives the target's value and
+    # thus the refunded difference; omitted = reference (FT) price + free roll.
+    target_wear: str | None = None
+
+
+class SwapResponse(BaseModel):
+    swapped: bool
+    # stake price − target price, returned to the player's balance.
+    credited: int
+    balance: int
+    granted: InventorySkin

@@ -12,6 +12,7 @@ cause builds a deterministic key so retries / re-parses can't double-post:
 * starter:    ``starter:{steam_id}`` (one-time grant)
 * case open:  ``case_open:{case_open_id}``
 * upgrade fee ``upgrade:{skin_upgrade_attempt_id}``
+* swap:       ``swap:{stake_player_skin_id}`` (the consumed skin, one refund)
 
 Postgres treats NULLs as distinct, so rows that genuinely don't need a
 key (none today) could omit it without colliding. We always set one.
@@ -47,6 +48,7 @@ class BalanceReason(StrEnum):
     ADMIN = "admin"
     CASE_OPEN = "case_open"
     UPGRADE_FEE = "upgrade_fee"
+    SWAP = "swap"
 
 
 # Reasons that credit the player (positive amount). The rest debit.
@@ -58,6 +60,7 @@ EARN_REASONS: frozenset[BalanceReason] = frozenset(
         BalanceReason.CLOWN,
         BalanceReason.VOTE,
         BalanceReason.SELL,
+        BalanceReason.SWAP,
     }
 )
 
@@ -71,7 +74,7 @@ class BalanceLedger(Base):
     __table_args__ = (
         CheckConstraint(
             "reason IN ('win', 'draw', 'crown', 'clown', 'vote', 'starter', "
-            "'sell', 'admin', 'case_open', 'upgrade_fee')",
+            "'sell', 'admin', 'case_open', 'upgrade_fee', 'swap')",
             name="ck_balance_ledger_reason",
         ),
     )

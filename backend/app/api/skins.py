@@ -3,6 +3,7 @@
   GET  /api/skins/catalog            — browse the catalog (filter weapon/tier)
   POST /api/skins/equip              — equip an owned skin (caller's own)
   POST /api/skins/unequip            — clear a weapon's equipped skin
+  POST /api/skins/swap               — trade a skin for a cheaper one + refund
 
 Inventory (``GET /api/players/:id/inventory``) and balance live in
 ``api/economy.py``. Gambling (cases / upgrades) lives in ``api/gambling.py``.
@@ -28,15 +29,20 @@ from app.schemas.skins import (
     SellAllResponse,
     SellRequest,
     SellResponse,
+    SwapRequest,
+    SwapResponse,
     UnequipRequest,
 )
 from app.services.skins_service import (
+    CatalogEntryNotFoundError,
+    InvalidSwapError,
     SkinNotEquippableError,
     SkinNotOwnedError,
     equip_skin,
     list_catalog,
     sell_skin,
     sell_skins,
+    swap_skin,
     unequip_weapon,
 )
 
@@ -95,6 +101,8 @@ async def get_catalog(
     q: str | None = Query(default=None),
     min_price: int | None = Query(default=None, ge=0),
     max_price: int | None = Query(default=None, ge=0),
+    order: str = Query(default="price_asc", pattern="^price_(asc|desc)$"),
+    exclude_stickers: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _: Player = Depends(require_friend),
@@ -107,6 +115,8 @@ async def get_catalog(
         q=q,
         min_price=min_price,
         max_price=max_price,
+        order=order,
+        exclude_stickers=exclude_stickers,
         limit=limit,
         offset=offset,
     )
@@ -165,3 +175,31 @@ async def sell_all(
         db, steam_id=player.steam_id, player_skin_ids=req.player_skin_ids
     )
     return SellAllResponse(sold=sold, credited=credited, balance=balance)
+
+
+@router.post("/swap", response_model=SwapResponse)
+async def swap(
+    req: SwapRequest,
+    player: Player = Depends(require_friend),
+    db: AsyncSession = Depends(get_session),
+) -> SwapResponse:
+    try:
+        result = await swap_skin(
+            db,
+            steam_id=player.steam_id,
+            stake_player_skin_id=req.stake_player_skin_id,
+            target_catalog_id=req.target_catalog_id,
+            target_wear=req.target_wear,
+        )
+    except SkinNotOwnedError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="you don't own that skin")
+    except CatalogEntryNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no such target skin")
+    except InvalidSwapError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return SwapResponse(
+        swapped=True,
+        credited=result.credited,
+        balance=result.balance,
+        granted=inventory_skin(result.granted_skin, result.granted_catalog, equipped=False),
+    )

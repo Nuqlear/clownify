@@ -17,12 +17,14 @@ from app.models.player_skin import PlayerSkin
 from app.models.skin_catalog import SkinCatalog
 from app.services.balance_service import get_balance
 from app.services.skins_service import (
+    InvalidSwapError,
     SkinNotOwnedError,
     equip_skin,
     grant_skin,
     list_inventory,
     sell_skin,
     sell_skins,
+    swap_skin,
 )
 from app.settings import get_settings
 
@@ -48,15 +50,21 @@ async def _make_players() -> None:
 
 
 async def _catalog(
-    spec: dict, *, tier: int = 6, min_float: float = 0.0, max_float: float = 1.0
+    spec: dict,
+    *,
+    tier: int = 6,
+    price: int = 100,
+    wear_prices: dict | None = None,
+    min_float: float = 0.0,
+    max_float: float = 1.0,
 ) -> int:
     async with async_session_maker() as db:
         row = SkinCatalog(
             display_name=f"{spec['weapon_name']} | test {spec['paint_kit_id']}",
             rarity="Covert",
             tier=tier,
-            price=100,
-            wear_prices={},
+            price=price,
+            wear_prices=wear_prices or {},
             min_float=min_float,
             max_float=max_float,
             **spec,
@@ -245,3 +253,81 @@ async def test_sell_skins_bulk_sells_owned_and_skips_others(
         # selling the now-consumed ids again is a no-op (no double credit)
         sold2, credited2, _ = await sell_skins(db, steam_id=PA, player_skin_ids=[a_id, b_id])
     assert sold2 == 0 and credited2 == 0
+
+
+async def test_swap_grants_cheaper_skin_and_refunds_diff(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ECONOMY_STARTER_BALANCE", "0")
+    get_settings.cache_clear()
+    await _make_players()
+    stake_cid = await _catalog(AK_REDLINE, price=100)  # instance price 100
+    target_cid = await _catalog(AK_ASIIMOV, price=40)
+    async with async_session_maker() as db:
+        stake = await grant_skin(db, steam_id=PA, catalog_id=stake_cid, acquired_via="grant")
+        await db.commit()
+        stake_id, stake_price = stake.id, stake.price
+
+    async with async_session_maker() as db:
+        result = await swap_skin(
+            db, steam_id=PA, stake_player_skin_id=stake_id, target_catalog_id=target_cid
+        )
+    assert result.credited == stake_price - 40
+    assert result.balance == stake_price - 40
+    assert result.granted_skin.acquired_via == "swap"
+    assert result.granted_catalog.id == target_cid
+
+    async with async_session_maker() as db:
+        old = await db.get(PlayerSkin, stake_id)
+        assert old is not None and old.consumed_at is not None  # staked skin consumed
+        assert await get_balance(db, steam_id=PA) == stake_price - 40
+        await db.commit()
+        # swapping the now-consumed skin again is rejected
+        with pytest.raises(SkinNotOwnedError):
+            await swap_skin(
+                db, steam_id=PA, stake_player_skin_id=stake_id, target_catalog_id=target_cid
+            )
+
+
+async def test_swap_rejects_target_not_cheaper(clean_db: None) -> None:
+    await _make_players()
+    stake_cid = await _catalog(AK_REDLINE, price=100)
+    target_cid = await _catalog(AK_ASIIMOV, price=100)  # equal price → not cheaper
+    async with async_session_maker() as db:
+        stake = await grant_skin(db, steam_id=PA, catalog_id=stake_cid, acquired_via="grant")
+        await db.commit()
+        stake_id = stake.id
+
+    async with async_session_maker() as db:
+        with pytest.raises(InvalidSwapError):
+            await swap_skin(
+                db, steam_id=PA, stake_player_skin_id=stake_id, target_catalog_id=target_cid
+            )
+
+
+async def test_swap_wear_bucket_drives_refund(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ECONOMY_STARTER_BALANCE", "0")
+    get_settings.cache_clear()
+    await _make_players()
+    stake_cid = await _catalog(AK_REDLINE, price=100)
+    # Target priced per condition: picking BS (cheapest) refunds the most.
+    target_cid = await _catalog(
+        AK_ASIIMOV, price=50, wear_prices={"FT": 50, "BS": 20}, min_float=0.0, max_float=1.0
+    )
+    async with async_session_maker() as db:
+        stake = await grant_skin(db, steam_id=PA, catalog_id=stake_cid, acquired_via="grant")
+        await db.commit()
+        stake_id = stake.id
+
+    async with async_session_maker() as db:
+        result = await swap_skin(
+            db,
+            steam_id=PA,
+            stake_player_skin_id=stake_id,
+            target_catalog_id=target_cid,
+            target_wear="BS",
+        )
+    assert result.credited == 100 - 20  # refund off the BS bucket price
+    assert 0.45 <= result.granted_skin.wear <= 1.0  # rolled into the BS band

@@ -699,6 +699,19 @@ export function useUpgradeSkin(steamId) {
   });
 }
 
+export function useSwapSkin(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ stakePlayerSkinId, targetCatalogId, targetWear }) =>
+      api.post("/api/skins/swap", {
+        stake_player_skin_id: stakePlayerSkinId,
+        target_catalog_id: targetCatalogId,
+        target_wear: targetWear ?? undefined,
+      }),
+    onSuccess: () => invalidateWallet(qc, steamId),
+  });
+}
+
 export function useSellSkin(steamId) {
   const qc = useQueryClient();
   return useMutation({

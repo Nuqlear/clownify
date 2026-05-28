@@ -24,6 +24,7 @@ import {
   useSellAllSkins,
   useSellSkin,
   useSkinCatalog,
+  useSwapSkin,
   useUnequipSkin,
   useUpgradeOdds,
   useUpgradeSkin,
@@ -41,6 +42,7 @@ const TABS = [
   { key: "inventory", label: "inventory", icon: "list" },
   { key: "cases", label: "cases", icon: "economy" },
   { key: "upgrade", label: "upgrade", icon: "arrowUp" },
+  { key: "swap", label: "swap", icon: "refresh" },
   { key: "history", label: "history", icon: "calendar" },
   { key: "earn", label: "earn", icon: "info" },
 ];
@@ -96,6 +98,8 @@ export function Skins() {
         <CasesTab />
       ) : tab === "upgrade" ? (
         <UpgradeTab steamId={steamId} />
+      ) : tab === "swap" ? (
+        <SwapTab steamId={steamId} />
       ) : tab === "earn" ? (
         <EarnTab />
       ) : (
@@ -406,6 +410,7 @@ const REASON_LABEL = {
   admin: "Admin adjustment",
   case_open: "Opened case",
   upgrade_fee: "Upgrade fee",
+  swap: "Skin swap",
 };
 
 function HistoryTab({ steamId }) {
@@ -939,6 +944,309 @@ function UpgradeTab({ steamId }) {
         </Picker>
       </div>
     </>
+  );
+}
+
+// ---------- swap ----------
+
+// Trade an owned skin for a cheaper catalog skin; the price difference is
+// refunded to the balance. Deterministic (no gamble) — the mirror image of the
+// upgrade tab: pick a stake, pick a *cheaper* target, confirm.
+function SwapTab({ steamId }) {
+  const inv = useInventory(steamId);
+  const swap = useSwapSkin(steamId);
+  const [stakeId, setStakeId] = useState(null);
+  const [targetId, setTargetId] = useState(null);
+  const [targetCat, setTargetCat] = useState(null);
+  const [targetWear, setTargetWear] = useState(null);
+  const [result, setResult] = useState(null); // { granted, credited } after a swap
+  const [stakeQ, setStakeQ] = useState("");
+  const [stakeUnequippedOnly, setStakeUnequippedOnly] = useState(false);
+  const [targetQ, setTargetQ] = useState("");
+  const [minP, setMinP] = useState("");
+  const [maxP, setMaxP] = useState("");
+
+  const owned = inv.data?.skins ?? [];
+  const stake = owned.find((s) => s.id === stakeId);
+
+  const [targetQDebounced, setTargetQDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setTargetQDebounced(targetQ.trim()), 250);
+    return () => clearTimeout(t);
+  }, [targetQ]);
+
+  // Strictly-cheaper-than-stake targets, priciest-first (closest below the
+  // stake = smallest downgrade), filtered server-side by name + price.
+  const loP = minP === "" ? null : Math.round(Number(minP) * 100);
+  const hiP = maxP === "" ? null : Math.round(Number(maxP) * 100);
+  const cap = stake ? stake.price - 1 : 0;
+  const catalog = useSkinCatalog(
+    {
+      q: targetQDebounced || undefined,
+      min_price: loP ?? 0,
+      max_price: hiP != null ? Math.min(hiP, cap) : cap,
+      order: "price_desc",
+      exclude_stickers: true,
+      limit: 60,
+    },
+    { enabled: !!stake },
+  );
+
+  const ownedShown = useMemo(() => {
+    const q = stakeQ.trim().toLowerCase();
+    return owned.filter(
+      (s) =>
+        (!q || s.catalog.display_name.toLowerCase().includes(q)) &&
+        (!stakeUnequippedOnly || !s.equipped),
+    );
+  }, [owned, stakeQ, stakeUnequippedOnly]);
+
+  // Conditions you can swap into: each priced wear bucket worth less than the
+  // stake. A worse float is cheaper → a bigger refund.
+  const wearOptions = useMemo(() => {
+    const wp = targetCat?.wear_prices ?? {};
+    const base = stake?.price ?? 0;
+    return WEAR_ORDER.filter((b) => wp[b] != null && wp[b] < base).map((b) => ({
+      bucket: b,
+      price: wp[b],
+      refund: base - wp[b],
+    }));
+  }, [targetCat, stake]);
+
+  const targetPrice =
+    targetWear && targetCat ? (targetCat.wear_prices?.[targetWear] ?? targetCat.price) : targetCat?.price;
+  const refund = stake && targetPrice != null ? stake.price - targetPrice : null;
+  const canSwap = !!stake && !!targetId && refund != null && refund > 0 && !swap.isPending;
+
+  const targets = stake ? (catalog.data ?? []) : [];
+
+  if (!inv.isLoading && owned.length === 0 && !result) {
+    return (
+      <EmptyCTA to="/skins?tab=cases" cta="open a case">
+        you need a skin before you can swap — open a case first.
+      </EmptyCTA>
+    );
+  }
+
+  const onSwap = async () => {
+    const r = await swap.mutateAsync({
+      stakePlayerSkinId: stakeId,
+      targetCatalogId: targetId,
+      targetWear: targetWear ?? undefined,
+    });
+    setResult(r);
+    setStakeId(null);
+    setTargetId(null);
+    setTargetCat(null);
+    setTargetWear(null);
+  };
+
+  const selectStake = (id) => {
+    setStakeId((cur) => (cur === id ? null : id));
+    setTargetId(null);
+    setTargetCat(null);
+    setTargetWear(null);
+    setResult(null);
+  };
+
+  // Pick a target + default its condition to the priciest valid bucket (closest
+  // below the stake = best skin received); null means the reference (FT) price.
+  const selectTarget = (c) => {
+    setTargetId(c.id);
+    setTargetCat(c);
+    setResult(null);
+    const wp = c.wear_prices ?? {};
+    const valid = WEAR_ORDER.filter((b) => wp[b] != null && stake && wp[b] < stake.price);
+    setTargetWear(valid.length ? valid[0] : null);
+  };
+
+  return (
+    <>
+      <Note>Trade an owned skin for any cheaper one. No gamble — the price difference is refunded to your balance instantly.</Note>
+
+      {/* hero: stake · refund · target */}
+      <div style={{ display: "flex", gap: 28, alignItems: "center", justifyContent: "center", flexWrap: "wrap", marginBottom: 30 }}>
+        <FlankSlot label="swap away">
+          {stake ? (
+            <SkinTile catalog={stake.catalog} wear={stake.wear} price={stake.price} stattrak={stake.stattrak} artSize={70} />
+          ) : (
+            <SlotPlaceholder>pick a skin</SlotPlaceholder>
+          )}
+        </FlankSlot>
+
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14, minWidth: 150 }}>
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 4,
+              minWidth: 130,
+              padding: "16px 20px",
+              border: "1px solid " + (refund != null && refund > 0 ? "var(--accent)" : "var(--border)"),
+              borderRadius: "var(--radius-md)",
+            }}
+          >
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: 10, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+              refund
+            </div>
+            {refund != null && refund > 0 ? (
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 26, color: "var(--accent)", fontWeight: 700, lineHeight: 1 }}>
+                +<Coin size={16} /> {fmtCoins(refund)}
+              </div>
+            ) : (
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--fg-3)", maxWidth: 110, textAlign: "center" }}>
+                pick a cheaper target
+              </div>
+            )}
+          </div>
+
+          <Button
+            variant="primary"
+            disabled={!canSwap}
+            onClick={onSwap}
+            style={{ fontSize: 15, padding: "10px 34px" }}
+          >
+            {swap.isPending ? "swapping…" : "swap"}
+          </Button>
+          <div style={{ minHeight: 20, fontSize: 14, color: result ? "var(--accent)" : "var(--fg-3)" }}>
+            {result && (
+              <span>
+                🔁 swapped for <strong>{result.granted?.catalog.display_name}</strong> · +<Coin /> {fmtCoins(result.credited)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <FlankSlot label="swap for">
+          {targetCat ? (
+            <SkinTile catalog={targetCat} wear={targetWear ? WEAR_MID[targetWear] : undefined} price={targetPrice} artSize={70} />
+          ) : (
+            <SlotPlaceholder>pick a target</SlotPlaceholder>
+          )}
+        </FlankSlot>
+      </div>
+
+      {/* target condition (float) — a worse float is cheaper and refunds more */}
+      {targetCat && wearOptions.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, flexWrap: "wrap", marginBottom: 28 }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            float
+          </span>
+          {wearOptions.map(({ bucket, price, refund: r }) => (
+            <SwapWearOption
+              key={bucket}
+              bucket={bucket}
+              price={price}
+              refund={r}
+              active={bucket === targetWear}
+              onClick={() => setTargetWear(bucket)}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* searchable pickers */}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24 }}>
+        <Picker
+          title="your skins"
+          search={
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <FilterPill active={stakeUnequippedOnly} onClick={() => setStakeUnequippedOnly((v) => !v)}>
+                unequipped
+              </FilterPill>
+              <SearchBox value={stakeQ} onChange={setStakeQ} placeholder="search…" width={150} />
+            </div>
+          }
+        >
+          {owned.length === 0 ? (
+            <Empty>no skins to swap.</Empty>
+          ) : ownedShown.length === 0 ? (
+            <Empty>no match.</Empty>
+          ) : (
+            <Grid min={140}>
+              {ownedShown.map((s) => (
+                <SkinTile
+                  key={s.id}
+                  catalog={s.catalog}
+                  wear={s.wear}
+                  price={s.price}
+                  stattrak={s.stattrak}
+                  selected={s.id === stakeId}
+                  onClick={() => selectStake(s.id)}
+                  artSize={58}
+                />
+              ))}
+            </Grid>
+          )}
+        </Picker>
+
+        <Picker
+          title="swap for"
+          search={
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+              <SearchBox
+                value={targetQ}
+                onChange={setTargetQ}
+                placeholder={stake ? "search…" : "pick a skin first"}
+                width={150}
+              />
+              <MoneyInput value={minP} onChange={setMinP} placeholder="min $" />
+              <MoneyInput value={maxP} onChange={setMaxP} placeholder="max $" />
+            </div>
+          }
+        >
+          {!stake ? (
+            <Empty>pick a skin to swap away first.</Empty>
+          ) : targets.length === 0 ? (
+            <Empty>no cheaper skins found.</Empty>
+          ) : (
+            <Grid min={140}>
+              {targets.map((c) => (
+                <SkinTile
+                  key={c.id}
+                  catalog={c}
+                  price={c.price}
+                  selected={c.id === targetId}
+                  onClick={() => selectTarget(c)}
+                  artSize={58}
+                />
+              ))}
+            </Grid>
+          )}
+        </Picker>
+      </div>
+    </>
+  );
+}
+
+function SwapWearOption({ bucket, price, refund, active, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={WEAR_LABEL[bucket]}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: 2,
+        minWidth: 80,
+        padding: "6px 10px",
+        borderRadius: "var(--radius-sm)",
+        border: "1px solid " + (active ? "var(--accent)" : "var(--border)"),
+        background: active ? "color-mix(in oklab, var(--accent) 14%, transparent)" : "transparent",
+        cursor: "pointer",
+        fontFamily: "var(--font-mono)",
+        transition: "all var(--dur-fast) var(--ease-out)",
+      }}
+    >
+      <span style={{ fontSize: 12, fontWeight: 600, color: active ? "var(--accent)" : "var(--fg-1)" }}>{bucket}</span>
+      <span style={{ fontSize: 11, color: "var(--fg-2)" }}>
+        <Coin size={10} /> {fmtCoins(price)}
+      </span>
+      <span style={{ fontSize: 10.5, color: "var(--accent)" }}>+{fmtCoins(refund)}</span>
+    </button>
   );
 }
 

@@ -12,6 +12,7 @@ Pure tiering / RNG live in ``app.skins``; this layer touches the DB:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, select
@@ -41,6 +42,18 @@ class SkinNotOwnedError(SkinError):
 
 class SkinNotEquippableError(SkinError):
     """The item isn't a weapon skin (e.g. a sticker) and can't be equipped."""
+
+
+class InvalidSwapError(SkinError):
+    """The swap target isn't cheaper than the skin being swapped away."""
+
+
+@dataclass
+class SwapResult:
+    granted_skin: PlayerSkin
+    granted_catalog: SkinCatalog
+    credited: int
+    balance: int
 
 
 def _now() -> datetime:
@@ -223,6 +236,70 @@ async def sell_skins(
     return sold, credited, balance
 
 
+async def swap_skin(
+    db: AsyncSession,
+    *,
+    steam_id: int,
+    stake_player_skin_id: int,
+    target_catalog_id: int,
+    target_wear: str | None = None,
+) -> SwapResult:
+    """Swap an owned skin for a cheaper catalog skin, refunding the difference.
+
+    Deterministic — no gamble: the staked skin is consumed, the target is
+    granted (wear rolled into ``target_wear`` if given, else the reference
+    price + a free roll), and ``stake.price - target_price`` is credited to
+    the player's balance. The whole exchange is value-neutral.
+
+    Raises ``SkinNotOwnedError`` (stake not owned / already consumed),
+    ``CatalogEntryNotFoundError`` (bad target), or ``InvalidSwapError`` (target
+    not cheaper than the stake). Commits.
+    """
+    stake = await db.get(PlayerSkin, stake_player_skin_id)
+    if stake is None or stake.player_steam_id != steam_id or stake.consumed_at is not None:
+        raise SkinNotOwnedError(f"player {steam_id} does not own skin {stake_player_skin_id}")
+    target = await db.get(SkinCatalog, target_catalog_id)
+    if target is None:
+        raise CatalogEntryNotFoundError(f"no skin_catalog id={target_catalog_id}")
+    if target_wear and target.wear_prices and target_wear in target.wear_prices:
+        target_price, wear_bucket = int(target.wear_prices[target_wear]), target_wear
+    else:
+        target_price, wear_bucket = target.price, None
+    if target_price >= stake.price:
+        raise InvalidSwapError("swap target must be cheaper than the skin you swap away")
+
+    now = _now()
+    stake.consumed_at = now
+    await db.execute(
+        delete(PlayerLoadout).where(PlayerLoadout.player_skin_id == stake_player_skin_id)
+    )
+    granted = await grant_skin(
+        db,
+        steam_id=steam_id,
+        catalog_id=target_catalog_id,
+        acquired_via="swap",
+        wear_bucket=wear_bucket,
+        now=now,
+    )
+    credited = stake.price - target_price
+    if credited > 0:
+        await credit(
+            db,
+            steam_id=steam_id,
+            amount=credited,
+            reason="swap",
+            ref_type="player_skin",
+            ref_id=stake_player_skin_id,
+            idempotency_key=f"swap:{stake_player_skin_id}",
+            now=now,
+        )
+    balance = await get_balance(db, steam_id=steam_id)
+    await db.commit()
+    return SwapResult(
+        granted_skin=granted, granted_catalog=target, credited=credited, balance=balance
+    )
+
+
 async def list_catalog(
     db: AsyncSession,
     *,
@@ -231,15 +308,23 @@ async def list_catalog(
     q: str | None = None,
     min_price: int | None = None,
     max_price: int | None = None,
+    order: str = "price_asc",
+    exclude_stickers: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> list[SkinCatalog]:
     """Catalog entries, optionally filtered by weapon, tier, name, and price
-    range. Ordered cheapest-first so a price-bounded page (e.g. the upgrade
-    target picker) returns the items closest above the stake."""
+    range. ``order`` is ``price_asc`` (cheapest-first, the default — so the
+    upgrade target picker returns the items closest above the stake) or
+    ``price_desc`` (priciest-first — the swap picker wants the items closest
+    below the stake). ``exclude_stickers`` drops the non-weapon items
+    (``weapon_defindex == 0``) — the swap target picker only wants equippable
+    skins."""
     stmt = select(SkinCatalog)
     if weapon_defindex is not None:
         stmt = stmt.where(SkinCatalog.weapon_defindex == weapon_defindex)
+    if exclude_stickers:
+        stmt = stmt.where(SkinCatalog.weapon_defindex != 0)
     if tier is not None:
         stmt = stmt.where(SkinCatalog.tier == tier)
     if q:
@@ -248,7 +333,8 @@ async def list_catalog(
         stmt = stmt.where(SkinCatalog.price >= min_price)
     if max_price is not None:
         stmt = stmt.where(SkinCatalog.price <= max_price)
-    stmt = stmt.order_by(SkinCatalog.price, SkinCatalog.display_name).limit(limit).offset(offset)
+    price_col = SkinCatalog.price.desc() if order == "price_desc" else SkinCatalog.price.asc()
+    stmt = stmt.order_by(price_col, SkinCatalog.display_name).limit(limit).offset(offset)
     return list((await db.execute(stmt)).scalars().all())
 
 
@@ -311,9 +397,11 @@ async def loadout_for_players(
 
 __all__ = [
     "CatalogEntryNotFoundError",
+    "InvalidSwapError",
     "SkinError",
     "SkinNotEquippableError",
     "SkinNotOwnedError",
+    "SwapResult",
     "equip_skin",
     "grant_skin",
     "list_catalog",
@@ -321,5 +409,6 @@ __all__ = [
     "loadout_for_players",
     "sell_skin",
     "sell_skins",
+    "swap_skin",
     "unequip_weapon",
 ]

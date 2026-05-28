@@ -259,8 +259,9 @@ async def load_wallet(
     Returns ``(balance, entries)``; the caller derives the next cursor from
     the last entry's id. The returned ``balance`` is always the full total —
     ``topups_only`` filters only the entry page to site-action top-ups
-    (positive movements that aren't skin sales: wins, awards, votes, the
-    starter bonus, admin grants — never ``sell``, case opens, or upgrade fees).
+    (positive movements that aren't skin disposals: wins, awards, votes, the
+    starter bonus, admin grants — never ``sell`` / ``swap`` refunds, case
+    opens, or upgrade fees).
     """
     await ensure_wallet(db, steam_id=steam_id)
     await db.commit()
@@ -268,7 +269,7 @@ async def load_wallet(
     balance = int(row.balance) if row is not None else 0
     stmt = select(BalanceLedger).where(BalanceLedger.player_steam_id == steam_id)
     if topups_only:
-        stmt = stmt.where(BalanceLedger.amount > 0, BalanceLedger.reason != "sell")
+        stmt = stmt.where(BalanceLedger.amount > 0, BalanceLedger.reason.notin_(("sell", "swap")))
     if before_id is not None:
         stmt = stmt.where(BalanceLedger.id < before_id)
     stmt = stmt.order_by(BalanceLedger.id.desc()).limit(limit)
