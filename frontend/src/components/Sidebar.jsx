@@ -11,6 +11,7 @@ const NAV = [
   { to: "/",        icon: "list",   label: "feed",    end: true },
   { to: "/records", icon: "trophy", label: "records" },
   { to: "/synergy", icon: "link",   label: "synergy" },
+  { to: "/skins",   icon: "economy", label: "skins" },
   { to: "/players", icon: "users",  label: "players" },
 ];
 

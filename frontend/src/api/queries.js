@@ -589,3 +589,138 @@ export function useDeleteInhouseLobby() {
     },
   });
 }
+
+// ---------- Skin economy ----------
+
+export function useBalance(steamId) {
+  return useQuery({
+    queryKey: ["balance", steamId],
+    queryFn: () => api.get(`/api/players/${steamId}/balance`),
+    enabled: !!steamId,
+  });
+}
+
+// Paginated wallet history (infinite scroll). `topupsOnly` keeps just
+// site-action top-ups (positive, skin sales excluded). Each page also carries
+// the full `balance`, but the wallet total is read from `useBalance`.
+export function useBalanceHistory(steamId, { topupsOnly = false, limit = 50 } = {}) {
+  return useInfiniteQuery({
+    queryKey: ["balance-history", steamId, { topupsOnly, limit }],
+    queryFn: ({ pageParam }) =>
+      api.get(`/api/players/${steamId}/balance`, {
+        limit,
+        before: pageParam,
+        topups_only: topupsOnly || undefined,
+      }),
+    initialPageParam: undefined,
+    getNextPageParam: (lastPage) => lastPage?.next_cursor ?? undefined,
+    enabled: !!steamId,
+  });
+}
+
+export function useInventory(steamId) {
+  return useQuery({
+    queryKey: ["inventory", steamId],
+    queryFn: () => api.get(`/api/players/${steamId}/inventory`),
+    enabled: !!steamId,
+  });
+}
+
+export function useSkinCatalog(filters) {
+  return useQuery({
+    queryKey: ["skin-catalog", filters],
+    queryFn: () => api.get("/api/skins/catalog", filters),
+  });
+}
+
+export function useCases() {
+  return useQuery({ queryKey: ["skin-cases"], queryFn: () => api.get("/api/skins/cases") });
+}
+
+export function useUpgradeOdds(steamId, stakePlayerSkinId, targetCatalogId, targetWear) {
+  return useQuery({
+    queryKey: ["upgrade-odds", stakePlayerSkinId, targetCatalogId, targetWear ?? null],
+    queryFn: () =>
+      api.get("/api/skins/upgrade/odds", {
+        stake_player_skin_id: stakePlayerSkinId,
+        target_catalog_id: targetCatalogId,
+        target_wear: targetWear ?? undefined,
+      }),
+    enabled: !!stakePlayerSkinId && !!targetCatalogId,
+    retry: false,
+  });
+}
+
+// Invalidate the wallet + inventory for `steamId` after a spend/grant.
+function invalidateWallet(qc, steamId) {
+  qc.invalidateQueries({ queryKey: ["balance", steamId] });
+  qc.invalidateQueries({ queryKey: ["balance-history", steamId] });
+  qc.invalidateQueries({ queryKey: ["inventory", steamId] });
+}
+
+export function useEquipSkin(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (playerSkinId) => api.post("/api/skins/equip", { player_skin_id: playerSkinId }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", steamId] }),
+  });
+}
+
+export function useUnequipSkin(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (weaponDefindex) =>
+      api.post("/api/skins/unequip", { weapon_defindex: weaponDefindex }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", steamId] }),
+  });
+}
+
+export function useOpenCase(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (caseKey) => api.post(`/api/skins/cases/${caseKey}/open`),
+    onSuccess: () => invalidateWallet(qc, steamId),
+  });
+}
+
+export function useUpgradeSkin(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ stakePlayerSkinId, targetCatalogId, targetWear }) =>
+      api.post("/api/skins/upgrade", {
+        stake_player_skin_id: stakePlayerSkinId,
+        target_catalog_id: targetCatalogId,
+        target_wear: targetWear ?? undefined,
+      }),
+    onSuccess: () => invalidateWallet(qc, steamId),
+  });
+}
+
+export function useSellSkin(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (playerSkinId) => api.post("/api/skins/sell", { player_skin_id: playerSkinId }),
+    onSuccess: () => invalidateWallet(qc, steamId),
+  });
+}
+
+export function useSellAllSkins(steamId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (playerSkinIds) =>
+      api.post("/api/skins/sell-all", { player_skin_ids: playerSkinIds }),
+    onSuccess: () => invalidateWallet(qc, steamId),
+  });
+}
+
+export function useSetBalance() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ steamId, balance }) =>
+      api.post(`/api/admin/players/${steamId}/balance`, { balance }),
+    onSuccess: (_data, { steamId }) => {
+      qc.invalidateQueries({ queryKey: ["balance", steamId] });
+      qc.invalidateQueries({ queryKey: ["balance", Number(steamId)] });
+    },
+  });
+}

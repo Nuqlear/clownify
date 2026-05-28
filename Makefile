@@ -125,6 +125,12 @@ seed:  ## Seed admin creds + friends from $(CFG) and wake ingest (FLAGS=--no-wak
 	$(KUBECTL) exec $(KCTX_NS) $$POD -- env PYTHONPATH=/app \
 	    python /tmp/scripts/seed_dev.py /tmp/scripts/$(notdir $(CFG)) $(FLAGS)
 
+seed-skins:  ## Re-sync the skin catalog from the live dataset (re-runs the seed-skins Job)
+	$(TILT_KUBECONFIG) $(TILT) trigger seed-skins
+
+seed-cases:  ## (Re)build the designed gambling cases — run once after the catalog is seeded
+	$(KUBECTL) exec $(KCTX_NS) deploy/api -- python -m app.skins.seed --cases
+
 up:  ## Start the stack (creates cluster if absent, then `tilt up`)
 	@scripts/cluster-up.sh
 	$(TILT_KUBECONFIG) $(TILT) up

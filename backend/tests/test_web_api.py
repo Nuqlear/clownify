@@ -21,7 +21,9 @@ async def test_get_next_share_code_returns_next() -> None:
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured["params"] = parse_qs(req.url.query.decode())
-        return httpx.Response(200, json={"result": {"nextcode": "CSGO-NEW00-AAAAA-AAAAA-AAAAA-AAAAA"}})
+        return httpx.Response(
+            200, json={"result": {"nextcode": "CSGO-NEW00-AAAAA-AAAAA-AAAAA-AAAAA"}}
+        )
 
     async with httpx.AsyncClient(transport=_mock(handler)) as client:
         result = await web_api.get_next_share_code(

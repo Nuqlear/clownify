@@ -54,17 +54,107 @@ def test_ace_only_for_friend_actor() -> None:
         kills=_kills(
             [
                 # friend (id=1) gets 5 kills
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 110, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 120, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 130, "attacker_steamid": 1, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 140, "attacker_steamid": 1, "victim_steamid": 25, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 120,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 130,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 24,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 140,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 25,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
                 # non-friend (id=99) ace in round 6
-                {"round_num": 6, "tick": 200, "attacker_steamid": 99, "victim_steamid": 1, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 6, "tick": 210, "attacker_steamid": 99, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 6, "tick": 220, "attacker_steamid": 99, "victim_steamid": 3, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 6, "tick": 230, "attacker_steamid": 99, "victim_steamid": 4, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 6, "tick": 240, "attacker_steamid": 99, "victim_steamid": 5, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 6,
+                    "tick": 200,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 6,
+                    "tick": 210,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 2,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 6,
+                    "tick": 220,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 3,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 6,
+                    "tick": 230,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 4,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 6,
+                    "tick": 240,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 5,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -92,12 +182,57 @@ def test_ace_excludes_team_kills() -> None:
         kills=_kills(
             [
                 # friend (id=1) on T side: 4 CT kills + 1 teammate kill (id=2)
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 110, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 120, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 130, "attacker_steamid": 1, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 120,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 130,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 24,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
                 # teammate kill — should NOT count toward the 5
-                {"round_num": 5, "tick": 140, "attacker_steamid": 1, "victim_steamid": 2, "victim_side": "T", "weapon": "hegrenade", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 140,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "victim_side": "T",
+                    "weapon": "hegrenade",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -138,11 +273,38 @@ def test_specialty_kills_emit_per_kill_highlights() -> None:
         kills=_kills(
             [
                 # Knife kill
-                {"round_num": 3, "tick": 100, "attacker_steamid": 1, "victim_steamid": 99, "victim_side": "CT", "weapon": "knife", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 3,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 99,
+                    "victim_side": "CT",
+                    "weapon": "knife",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
                 # Grenade kill
-                {"round_num": 3, "tick": 200, "attacker_steamid": 1, "victim_steamid": 98, "victim_side": "CT", "weapon": "hegrenade", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 3,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 98,
+                    "victim_side": "CT",
+                    "weapon": "hegrenade",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
                 # Smoke kill (through_smoke flag)
-                {"round_num": 3, "tick": 300, "attacker_steamid": 1, "victim_steamid": 97, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": True},
+                {
+                    "round_num": 3,
+                    "tick": 300,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 97,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": True,
+                },
             ]
         )
     )
@@ -180,11 +342,32 @@ def test_util_heavy_round_threshold() -> None:
     parsed = ParsedDemo(
         damages=_damages(
             [
-                {"round_num": 4, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "weapon": "hegrenade", "dmg_health": 40},
-                {"round_num": 4, "tick": 110, "attacker_steamid": 1, "victim_steamid": 22, "weapon": "molotov", "dmg_health": 30},
+                {
+                    "round_num": 4,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "weapon": "hegrenade",
+                    "dmg_health": 40,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "weapon": "molotov",
+                    "dmg_health": 30,
+                },
                 # Total util damage by 1 = 70 ≥ 50 threshold → highlight.
                 # Plus a gun damage which must NOT count.
-                {"round_num": 4, "tick": 120, "attacker_steamid": 1, "victim_steamid": 23, "weapon": "ak47", "dmg_health": 100},
+                {
+                    "round_num": 4,
+                    "tick": 120,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "weapon": "ak47",
+                    "dmg_health": 100,
+                },
             ]
         )
     )
@@ -204,10 +387,46 @@ def test_clutch_defuse_only_when_lone_ct_survives() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 8, "tick": 100, "attacker_steamid": 11, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 8, "tick": 110, "attacker_steamid": 12, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 8, "tick": 120, "attacker_steamid": 13, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 8, "tick": 130, "attacker_steamid": 14, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 8,
+                    "tick": 100,
+                    "attacker_steamid": 11,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 8,
+                    "tick": 110,
+                    "attacker_steamid": 12,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 8,
+                    "tick": 120,
+                    "attacker_steamid": 13,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 8,
+                    "tick": 130,
+                    "attacker_steamid": 14,
+                    "victim_steamid": 24,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -230,7 +449,14 @@ def test_clutch_defuse_only_when_lone_ct_survives() -> None:
     assert clutch[0].base_score == 60
 
 
-def _three_kills_for_burst(round_num: int, attacker: int, victims_side: str, victims: list[int], start_tick: int, spacing: int) -> list[dict[str, object]]:
+def _three_kills_for_burst(
+    round_num: int,
+    attacker: int,
+    victims_side: str,
+    victims: list[int],
+    start_tick: int,
+    spacing: int,
+) -> list[dict[str, object]]:
     return [
         {
             "round_num": round_num,
@@ -316,18 +542,99 @@ def _clutch_kills_1v2(round_num: int, clutcher: int) -> list[dict[str, object]]:
         # Trade kills bring it down to 2v2 without ever crossing a 1vN state.
         # T side: T2, T3, T4 die. CT side: CT23, CT24, CT25 die. (1 T + 2 CT
         # alive: T1=clutcher, CT21, CT22.)
-        {"round_num": round_num, "tick": 100, "attacker_steamid": 21, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-        {"round_num": round_num, "tick": 110, "attacker_steamid": clutcher, "victim_steamid": 25, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-        {"round_num": round_num, "tick": 120, "attacker_steamid": 22, "victim_steamid": 3, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-        {"round_num": round_num, "tick": 130, "attacker_steamid": clutcher, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {
+            "round_num": round_num,
+            "tick": 100,
+            "attacker_steamid": 21,
+            "victim_steamid": 2,
+            "victim_side": "T",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
+        {
+            "round_num": round_num,
+            "tick": 110,
+            "attacker_steamid": clutcher,
+            "victim_steamid": 25,
+            "victim_side": "CT",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
+        {
+            "round_num": round_num,
+            "tick": 120,
+            "attacker_steamid": 22,
+            "victim_steamid": 3,
+            "victim_side": "T",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
+        {
+            "round_num": round_num,
+            "tick": 130,
+            "attacker_steamid": clutcher,
+            "victim_steamid": 24,
+            "victim_side": "CT",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
         # At this point: t_alive = {clutcher, 4, 5}, ct_alive = {21, 22, 23}. 3v3.
-        {"round_num": round_num, "tick": 200, "attacker_steamid": 23, "victim_steamid": 4, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-        {"round_num": round_num, "tick": 210, "attacker_steamid": clutcher, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {
+            "round_num": round_num,
+            "tick": 200,
+            "attacker_steamid": 23,
+            "victim_steamid": 4,
+            "victim_side": "T",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
+        {
+            "round_num": round_num,
+            "tick": 210,
+            "attacker_steamid": clutcher,
+            "victim_steamid": 23,
+            "victim_side": "CT",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
         # At this point: t_alive = {clutcher, 5}, ct_alive = {21, 22}. 2v2.
-        {"round_num": round_num, "tick": 250, "attacker_steamid": 21, "victim_steamid": 5, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {
+            "round_num": round_num,
+            "tick": 250,
+            "attacker_steamid": 21,
+            "victim_steamid": 5,
+            "victim_side": "T",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
         # NOW it's 1v2 (clutcher vs 21, 22). Clutcher wins both.
-        {"round_num": round_num, "tick": 300, "attacker_steamid": clutcher, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-        {"round_num": round_num, "tick": 310, "attacker_steamid": clutcher, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+        {
+            "round_num": round_num,
+            "tick": 300,
+            "attacker_steamid": clutcher,
+            "victim_steamid": 22,
+            "victim_side": "CT",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
+        {
+            "round_num": round_num,
+            "tick": 310,
+            "attacker_steamid": clutcher,
+            "victim_steamid": 21,
+            "victim_side": "CT",
+            "weapon": "ak47",
+            "penetrated": False,
+            "thrusmoke": False,
+        },
     ]
 
 
@@ -358,16 +665,97 @@ def test_clutch_1v5_emits() -> None:
         kills=_kills(
             [
                 # All 4 T teammates die first.
-                {"round_num": 4, "tick": 100, "attacker_steamid": 21, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 110, "attacker_steamid": 22, "victim_steamid": 3, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 120, "attacker_steamid": 23, "victim_steamid": 4, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 130, "attacker_steamid": 24, "victim_steamid": 5, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 4,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 2,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 110,
+                    "attacker_steamid": 22,
+                    "victim_steamid": 3,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 120,
+                    "attacker_steamid": 23,
+                    "victim_steamid": 4,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 130,
+                    "attacker_steamid": 24,
+                    "victim_steamid": 5,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
                 # 1v5: clutcher kills all 5 CTs.
-                {"round_num": 4, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 210, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 220, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 230, "attacker_steamid": 1, "victim_steamid": 24, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 4, "tick": 240, "attacker_steamid": 1, "victim_steamid": 25, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 4,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 210,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 220,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 230,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 24,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 4,
+                    "tick": 240,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 25,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -381,7 +769,16 @@ def test_no_highlights_when_no_friends_match() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 99, "victim_steamid": 1, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )

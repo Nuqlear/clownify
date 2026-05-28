@@ -121,6 +121,7 @@ k8s_yaml([
     'dev/k8s/postgres.yaml',
     'dev/k8s/seaweedfs.yaml',
     'dev/k8s/migrate.yaml',
+    'dev/k8s/seed-skins.yaml',
     'dev/k8s/api.yaml',
     'dev/k8s/ingest-worker.yaml',
     'dev/k8s/parser-worker.yaml',
@@ -164,6 +165,16 @@ k8s_resource(
     port_forwards=['8000:8000'],
     labels=['backend'],
     resource_deps=['migrate', 'clownify-env-secret'],
+)
+
+# Seeds skin_catalog + gambling cases by fetching the live skin/price
+# dataset and upserting (idempotent). Runs after migrate on every up; on a
+# fresh DB it repopulates automatically. `make seed-skins` re-runs it.
+k8s_resource(
+    'seed-skins',
+    labels=['backend'],
+    resource_deps=['migrate', 'clownify-env-secret'],
+    trigger_mode=TRIGGER_MODE_AUTO,
 )
 
 k8s_resource(

@@ -1,4 +1,5 @@
 export { Icon } from "./Icon.jsx";
+export { Coin } from "./Coin.jsx";
 export { Button } from "./Button.jsx";
 export { Chip } from "./Chip.jsx";
 export { Avatar } from "./Avatar.jsx";

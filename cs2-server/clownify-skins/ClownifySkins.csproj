@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    clownify-skins: a CounterStrikeSharp plugin that applies the inhouse
+    lobby's equipped skins on spawn. Built by a dotnet SDK stage in
+    cs2-server/Dockerfile and copied into the CSS plugins dir at boot.
+
+    The CounterStrikeSharp.API package version should track the CSS runtime
+    bundled in the image (CSSHARP_VERSION in the Dockerfile). If a CSS bump
+    breaks the build, align this version to the matching API release.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ClownifySkins</AssemblyName>
+    <RootNamespace>ClownifySkins</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CounterStrikeSharp.API" Version="1.0.368" />
+  </ItemGroup>
+
+</Project>

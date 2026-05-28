@@ -80,6 +80,7 @@ from app.schemas.inhouse import (
     SelectionState,
 )
 from app.services import inhouse_season_service, inhouse_service
+from app.services.skins_service import loadout_for_players
 from app.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -362,7 +363,10 @@ async def admin_force_resolve_selection(
     except inhouse_service.LobbyError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     return await _build_lobby_detail(
-        db, lobby, viewer_steam_id=admin.steam_id, is_admin=True,
+        db,
+        lobby,
+        viewer_steam_id=admin.steam_id,
+        is_admin=True,
         lifecycle=_best_effort_lifecycle(),
     )
 
@@ -391,7 +395,10 @@ async def admin_force_map(
     except inhouse_service.LobbyError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     return await _build_lobby_detail(
-        db, lobby, viewer_steam_id=admin.steam_id, is_admin=True,
+        db,
+        lobby,
+        viewer_steam_id=admin.steam_id,
+        is_admin=True,
         lifecycle=_best_effort_lifecycle(),
     )
 
@@ -532,7 +539,10 @@ async def cast_map_vote(
     viewer = await db.get(Player, viewer_steam_id)
     is_admin = viewer is not None and player_is_admin(viewer)
     return await _build_lobby_detail(
-        db, lobby, viewer_steam_id=viewer_steam_id, is_admin=is_admin,
+        db,
+        lobby,
+        viewer_steam_id=viewer_steam_id,
+        is_admin=is_admin,
         lifecycle=_best_effort_lifecycle(),
     )
 
@@ -581,10 +591,7 @@ async def matchzy_config_fetch(
     # Defence in depth: the launch worker only claims (and only then pushes
     # this URL) once selection_status='complete', so map is set by now. Guard
     # anyway so a leaked token can never render a config with maplist:[null].
-    if (
-        lobby.selection_status != InhouseLobbySelectionStatus.COMPLETE.value
-        or lobby.map is None
-    ):
+    if lobby.selection_status != InhouseLobbySelectionStatus.COMPLETE.value or lobby.map is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="map selection not finalised",
@@ -609,6 +616,55 @@ async def matchzy_config_fetch(
         webhook_auth_header=webhook_auth.AUTH_HEADER,
     )
     return JSONResponse(content=cfg)
+
+
+@router.get("/api/inhouse/lobbies/{lobby_id}/loadout")
+async def loadout_fetch(
+    lobby_id: int,
+    token: str = Query(...),
+    db: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    """Equipped skins of the lobby's roster, for the in-match clownify-skins
+    plugin to apply on spawn.
+
+    Authorized by an HMAC token signed with ``SKINS_LOADOUT_AUTH_SECRET``
+    (separate from the matchzy config secret — design D5/D9). Rendered live
+    from the DB at fetch time. Players with no equipped skin for a weapon are
+    simply omitted, so they keep the default (vanilla) skin.
+    """
+    settings = get_settings()
+    try:
+        config_token.verify(lobby_id, token, secret=settings.skins_loadout_auth_secret)
+    except config_token.ConfigTokenError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+
+    lobby = await db.get(InhouseLobby, lobby_id)
+    if lobby is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="lobby not found")
+
+    all_ids = list(lobby.team_a_player_ids) + list(lobby.team_b_player_ids)
+    loadouts = await loadout_for_players(db, steam_ids=all_ids)
+    players_out = []
+    for sid in all_ids:
+        items = loadouts.get(sid, [])
+        if not items:
+            continue  # default-omit: no equipped skins → vanilla
+        players_out.append(
+            {
+                "steamid": str(sid),
+                "items": [
+                    {
+                        "weapon_defindex": cat.weapon_defindex,
+                        "paint_kit_id": cat.paint_kit_id,
+                        "wear": skin.wear,
+                        "seed": skin.seed,
+                        "stattrak": skin.stattrak,
+                    }
+                    for cat, skin in items
+                ],
+            }
+        )
+    return JSONResponse(content={"players": players_out})
 
 
 # ===========================================================================

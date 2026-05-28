@@ -109,4 +109,6 @@ def test_no_clutch_when_no_lone_survivor() -> None:
     stats: dict[int, PlayerStats] = {}
     compute_clutches(parsed, stats, rounds=rounds, rosters=rosters)
     # At each step T_alive is 4, 4, 3, 3; CT_alive 5, 4, 4, 3 — never lone survivor.
-    assert stats == {} or all(s.clutch_1v1_att + s.clutch_1v2_att + s.clutch_1v3_att == 0 for s in stats.values())
+    assert stats == {} or all(
+        s.clutch_1v1_att + s.clutch_1v2_att + s.clutch_1v3_att == 0 for s in stats.values()
+    )

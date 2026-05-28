@@ -54,14 +54,48 @@ def test_clean_round_fires_for_three_kills_no_damage() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 300, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 300,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         damages=_damages(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "weapon": "ak47", "dmg_health": 100},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "weapon": "ak47",
+                    "dmg_health": 100,
+                },
             ]
         ),
     )
@@ -77,14 +111,48 @@ def test_clean_round_disqualified_by_damage_taken() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 300, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 300,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         damages=_damages(
             [
-                {"round_num": 5, "tick": 150, "attacker_steamid": 24, "victim_steamid": 1, "weapon": "ak47", "dmg_health": 35},
+                {
+                    "round_num": 5,
+                    "tick": 150,
+                    "attacker_steamid": 24,
+                    "victim_steamid": 1,
+                    "weapon": "ak47",
+                    "dmg_health": 35,
+                },
             ]
         ),
     )
@@ -98,10 +166,46 @@ def test_clean_round_disqualified_by_friend_dying() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 300, "attacker_steamid": 1, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 400, "attacker_steamid": 24, "victim_steamid": 1, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 300,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 400,
+                    "attacker_steamid": 24,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )

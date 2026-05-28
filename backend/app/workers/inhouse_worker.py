@@ -49,6 +49,7 @@ from app.inhouse.server_lifecycle import (
 )
 from app.models.inhouse_lobby import InhouseLobby, InhouseLobbyLaunchStatus
 from app.services import inhouse_service
+from app.services.economy_service import sweep_due_award_settlements
 from app.settings import Settings, get_settings
 
 log = logging.getLogger(__name__)
@@ -117,6 +118,41 @@ def _push_match_config(lobby: InhouseLobby, settings: Settings) -> None:
         rcon.exec(f'matchzy_loadmatch_url "{url}"')
 
 
+def _push_skins_loadout(lobby: InhouseLobby, settings: Settings) -> None:
+    """RCON the signed skin-loadout URL to the clownify-skins plugin.
+
+    Opt-in + best-effort: if ``SKINS_LOADOUT_AUTH_SECRET`` isn't configured we
+    push nothing and players spawn with default skins. A failure here MUST NOT
+    fail the match launch — skins are cosmetic — so it's logged and swallowed.
+    The token is signed with the skins secret (separate from matchzy's,
+    design D5/D9) and bakes in the lobby id.
+    """
+    if not settings.is_skin_loadout_runnable:
+        return
+    try:
+        token = config_token.issue(
+            lobby.id,
+            secret=settings.skins_loadout_auth_secret,
+            ttl_seconds=settings.skins_loadout_auth_ttl_seconds,
+        )
+        url = (
+            f"{settings.api_internal_base_url.rstrip('/')}"
+            f"/api/inhouse/lobbies/{lobby.id}/loadout?token={token}"
+        )
+        with RconClient(
+            settings.cs2_rcon_service_host,
+            settings.cs2_rcon_port,
+            settings.cs2_rcon_password,
+        ) as rcon:
+            rcon.exec(f'clownify_skins_url "{url}"')
+    except Exception:
+        log.exception(
+            "inhouse-worker: skins loadout push failed for lobby=%s "
+            "(match continues with default skins)",
+            lobby.id,
+        )
+
+
 def _run_launch_blocking(
     *,
     lobby: InhouseLobby,
@@ -139,6 +175,7 @@ def _run_launch_blocking(
         should_abort=should_abort,
     )
     _push_match_config(lobby, settings)
+    _push_skins_loadout(lobby, settings)
 
 
 async def process_launch(lobby: InhouseLobby, settings: Settings) -> None:
@@ -285,6 +322,16 @@ async def main() -> None:
             continue
 
         if claimed is None:
+            # Idle tick: auto-settle inhouse matches whose award window has
+            # elapsed (crediting crown/clown payouts). Cheap and idempotent;
+            # log-and-continue so a settlement bug never wedges the launcher.
+            try:
+                async with async_session_maker() as db:
+                    settled = await sweep_due_award_settlements(db)
+                if settled:
+                    log.info("inhouse-worker: auto-settled %d award(s)", settled)
+            except Exception:
+                log.exception("inhouse-worker: award settlement sweep raised")
             await _sleep_or_stop(stop_event, settings.inhouse_launch_poll_interval_seconds)
             continue
 

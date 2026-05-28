@@ -29,8 +29,22 @@ def test_trade_within_5s_credits_both_sides() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 99, "victim_steamid": 2, "attacker_side": "CT", "victim_side": "T"},
-                {"round_num": 1, "tick": 200, "attacker_steamid": 1, "victim_steamid": 99, "attacker_side": "T", "victim_side": "CT"},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 2,
+                    "attacker_side": "CT",
+                    "victim_side": "T",
+                },
+                {
+                    "round_num": 1,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 99,
+                    "attacker_side": "T",
+                    "victim_side": "CT",
+                },
             ]
         )
     )
@@ -51,8 +65,22 @@ def test_trade_outside_window_does_not_count() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 99, "victim_steamid": 2, "attacker_side": "CT", "victim_side": "T"},
-                {"round_num": 1, "tick": 500, "attacker_steamid": 1, "victim_steamid": 99, "attacker_side": "T", "victim_side": "CT"},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 2,
+                    "attacker_side": "CT",
+                    "victim_side": "T",
+                },
+                {
+                    "round_num": 1,
+                    "tick": 500,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 99,
+                    "attacker_side": "T",
+                    "victim_side": "CT",
+                },
             ]
         )
     )
@@ -68,9 +96,23 @@ def test_trade_only_for_same_team_victim() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 99, "victim_steamid": 2, "attacker_side": "CT", "victim_side": "T"},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 2,
+                    "attacker_side": "CT",
+                    "victim_side": "T",
+                },
                 # 1 is also on CT, so killing 99 isn't a "trade" of player 2.
-                {"round_num": 1, "tick": 200, "attacker_steamid": 1, "victim_steamid": 99, "attacker_side": "CT", "victim_side": "CT"},
+                {
+                    "round_num": 1,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 99,
+                    "attacker_side": "CT",
+                    "victim_side": "CT",
+                },
             ]
         )
     )
@@ -85,8 +127,22 @@ def test_trade_does_not_cross_round_boundaries() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 99, "victim_steamid": 2, "attacker_side": "CT", "victim_side": "T"},
-                {"round_num": 2, "tick": 110, "attacker_steamid": 1, "victim_steamid": 99, "attacker_side": "T", "victim_side": "CT"},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 2,
+                    "attacker_side": "CT",
+                    "victim_side": "T",
+                },
+                {
+                    "round_num": 2,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 99,
+                    "attacker_side": "T",
+                    "victim_side": "CT",
+                },
             ]
         )
     )

@@ -15,8 +15,8 @@ import { Avatar } from "./ui/Avatar.jsx";
 import { Button } from "./ui/Button.jsx";
 import { MatchTypeFilter } from "./MatchTypeFilter.jsx";
 import { SeasonFilter } from "./SeasonFilter.jsx";
-import { useCurrentUser, useLogout, usePlayers } from "../api/queries.js";
-import { aliasTag, displayName } from "../lib/format.js";
+import { useBalance, useCurrentUser, useLogout, usePlayers } from "../api/queries.js";
+import { aliasTag, displayName, fmtCoins } from "../lib/format.js";
 
 export function Topbar() {
   const location = useLocation();
@@ -29,6 +29,7 @@ export function Topbar() {
   const crumbs = ["clownify", ...crumbsForPath(location.pathname)];
   const user = me.data;
   const isAdmin = user?.is_admin;
+  const balance = useBalance(user?.steam_id);
 
   return (
     <header
@@ -58,6 +59,29 @@ export function Topbar() {
             <Icon name="bolt" size={12} />
             admin
           </Button>
+        )}
+        {user && (
+          <Link
+            to="/skins"
+            title="your skins + balance"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "5px 10px",
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--border)",
+              background: "var(--surface-1)",
+              color: "var(--accent)",
+              fontFamily: "var(--font-mono)",
+              fontSize: 12,
+              textDecoration: "none",
+              borderBottom: "none",
+            }}
+          >
+            <Icon name="economy" size={13} />
+            {balance.data ? fmtCoins(balance.data.balance) : "—"}
+          </Link>
         )}
         {user && (
           <Button variant="secondary" size="sm" as={Link} to="/me" title="settings">
@@ -400,6 +424,8 @@ function crumbsForPath(pathname) {
       return ["records"];
     case "synergy":
       return ["synergy"];
+    case "skins":
+      return ["skins"];
     case "admin":
       return ["admin"];
     case "me":

@@ -453,6 +453,86 @@ otherwise the first lobby launch eats a multi-minute image-pull
 window. The Deployment still applies (with replicas: 0) on `tilt up`
 so the api Pod's k8s API calls don't 404.
 
+### Skin economy
+
+**`clownify-skins` is the protocol-volatile spot for in-match skins —
+look there first.** Like gc-bridge isolates the Steam GC, all CS2
+skin-application logic lives in one place:
+`cs2-server/clownify-skins/ClownifySkins.cs`. The `m_nFallbackPaintKit` /
+`m_iItemIDHigh` field dance it does on weapon entities is the most likely
+thing to break after a CS2/CSS update (skins silently stop rendering).
+It's a CounterStrikeSharp plugin compiled by a dotnet build stage in
+`cs2-server/Dockerfile`; the `CounterStrikeSharp.API` package version in
+`ClownifySkins.csproj` must track `CSSHARP_VERSION` (bump together). The
+entrypoint copies the built DLL into the CSS plugins dir on boot.
+
+**Skins render on the inhouse cs2-server only — never Premier** (Valve
+controls official matchmaking). This is expected, not a bug.
+
+**Loadout delivery mirrors matchzy (signed URL over RCON).** After
+scale-up the inhouse-worker RCONs `clownify_skins_url "<signed-url>"`; the
+plugin GETs `/api/inhouse/lobbies/{id}/loadout?token=…` from inside the
+cluster and applies the rostered players' equipped skins on spawn. The
+token is signed with `SKINS_LOADOUT_AUTH_SECRET` — a SEPARATE key from
+`MATCHZY_CONFIG_AUTH_SECRET` / `MATCHZY_WEBHOOK_SECRET` (design D5/D9). It's
+opt-in + fail-soft: no secret ⇒ no `clownify_skins_url` push ⇒ players spawn
+with default skins and the match launches regardless.
+
+**Catalog is auto-seeded from the LIVE dataset; cases are designed + seeded
+manually.** Two separate concerns in `app/skins/seed.py`:
+
+* *Catalog* — the `seed-skins` k8s Job (`dev/k8s/seed-skins.yaml`, runs
+  `python -m app.skins.seed`) fetches the current skin list + Steam Community
+  Market prices at run time (ByMykel/CSGO-API `skins.json` +
+  counter-strike-price-tracker `latest.json`, in `app/skins/dataset.py`),
+  joins them into wear-priced rows, and idempotently upserts `skin_catalog`.
+  Runs after `migrate` on every `tilt up` (fresh DB repopulates
+  automatically; upsert keeps ids stable so cases survive re-syncs). Needs
+  network egress. `make seed-skins` forces a re-sync.
+* *Cases* — deliberately *designed* (`CASE_DESIGNS` in `seed.py`), NOT random
+  fill, so they're out of the background sync. Run once, manually:
+  `make seed-cases` (`python -m app.skins.seed --cases`). After `make clean`
+  you must re-run it (needs the catalog seeded first). Most cases have a
+  **hand-picked drop table** (`build_predefined_items`): explicit `names`
+  (one catalog item each, matched `"Weapon | Finish"` — exact finish then
+  substring, so Doppler ≠ Gamma Doppler and `"M4A4 | Dragon King"` finds the
+  unicode 龍王 row), an optional `pool` (every catalog item of a weapon, e.g.
+  all Moto Gloves / all machine guns), and optional cheapest-N `trash` filler.
+  Per-item drop weights are **solved** (`_assign_weights`: weight ∝
+  `price**-α`, α bisected so the weighted-mean price ≈ `roi × case_price`) —
+  cheap items common, pricey jackpots rare. ALWAYS re-seed + query the ROI
+  (`sum(weight·price)/sum(weight)/price`) after editing; keep it 85-95% (see
+  the case-ROI memory). `djet` is the lone exception, still on the legacy value
+  *bucket* form (`build_case_items`): a gloves-vs-sticker coin-flip with no
+  named items. Cases: djet (coin-flip), envy (knives/printstreams → cheap
+  rifles), nuqlear (fade/doppler ladder down to a cheap pistol, no trash), kabal
+  $2 mining (cheap shotguns, rare Fade knife), johnydillinger $500 (all Moto
+  Gloves), rockinshock
+  $5 (Negevs + M249s). Note: a wide price spread (e.g. an AWP Fade in a $25
+  case) forces the cheap items to dominate the odds — inherent to a fixed ROI.
+
+Tiering lives in code (`app/skins/catalog.py`), not the data: guns climb by
+rarity (1–6), knives/gloves/contraband are tier 7. Per-skin price is
+wear-aware — each `player_skin` snapshots the market price of its rolled wear
+bucket (`app/skins/pricing.py`); the catalog's `price` is the FT reference.
+
+**Balance is all-time; the ledger is the source of truth.** `balance_ledger`
+(append-only, signed `amount`) is authoritative; `player_balance` is the
+materialized running total. Idempotency is the UNIQUE `idempotency_key`
+(e.g. `match:{id}:{steamid}:win`, `award:{id}:crown`, `case_open:{id}`) —
+checked with `INSERT … ON CONFLICT DO NOTHING … RETURNING` (NOT `rowcount`,
+which is unreliable for suppressed conflicts in this psycopg/SQLAlchemy
+combo). Spends use a guarded `UPDATE … WHERE balance >= :amount` so
+concurrent opens can't overspend.
+
+**Earn hooks run in workers, which don't hot-reload.** Win/draw is credited
+in `parser_worker` right after the ELO update; crown/clown is credited at
+*settlement* (`economy_service.settle_inhouse_awards`), driven by a sweep on
+the inhouse-worker idle tick + admin `POST /api/admin/matches/{id}/settle-awards`.
+After editing earn/settlement logic, `tilt trigger parser-worker` /
+`tilt trigger inhouse-worker` (not rollout restart — see the worker-reload
+gotcha above).
+
 ### awpy schema drift
 
 awpy's per-event DataFrame attribute (`demo.kills`, `demo.footsteps`)

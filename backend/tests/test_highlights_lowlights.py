@@ -89,7 +89,16 @@ def test_team_kill_fires_for_friendly_fire_kill() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -108,7 +117,16 @@ def test_team_kill_not_fired_for_enemy_kill() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -126,7 +144,16 @@ def test_self_kill_grenade_fires_for_own_HE_self_frag() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 1, "victim_side": "T", "weapon": "hegrenade", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "hegrenade",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -143,7 +170,16 @@ def test_self_kill_fall_fires_for_world_weapon() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 1, "victim_side": "T", "weapon": "world", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "world",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -162,7 +198,16 @@ def test_self_kill_fall_not_fired_for_bomb_explosion() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 16, "tick": 100, "attacker_steamid": None, "victim_steamid": 1, "victim_side": "CT", "weapon": "planted_c4", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 16,
+                    "tick": 100,
+                    "attacker_steamid": None,
+                    "victim_steamid": 1,
+                    "victim_side": "CT",
+                    "weapon": "planted_c4",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -180,13 +225,29 @@ def test_self_flash_then_died_emits_when_blind_death_in_window() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 1, "blind_duration": 3.0, "is_teammate": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 1,
+                    "blind_duration": 3.0,
+                    "is_teammate": False,
+                },
             ]
         ),
         kills=_kills(
             [
                 # Friend dies 100 ticks (~1.5s) after self-flash.
-                {"round_num": 5, "tick": 200, "attacker_steamid": 21, "victim_steamid": 1, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
     )
@@ -205,7 +266,14 @@ def test_self_flash_alone_does_not_emit() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 1, "blind_duration": 3.0, "is_teammate": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 1,
+                    "blind_duration": 3.0,
+                    "is_teammate": False,
+                },
             ]
         ),
         kills=_kills([]),
@@ -224,7 +292,14 @@ def test_team_flash_long_fires_for_3s_teammate_flash() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 2, "blind_duration": 3.5, "is_teammate": True},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 2,
+                    "blind_duration": 3.5,
+                    "is_teammate": True,
+                },
             ]
         )
     )
@@ -241,7 +316,14 @@ def test_team_flash_short_does_not_emit() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 2, "blind_duration": 1.0, "is_teammate": True},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 2,
+                    "blind_duration": 1.0,
+                    "is_teammate": True,
+                },
             ]
         )
     )
@@ -259,8 +341,22 @@ def test_team_damage_high_fires_above_80() -> None:
     parsed = ParsedDemo(
         damages=_damages(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "weapon": "ak47", "dmg_health": 50},
-                {"round_num": 5, "tick": 110, "attacker_steamid": 1, "victim_steamid": 3, "weapon": "ak47", "dmg_health": 40},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "weapon": "ak47",
+                    "dmg_health": 50,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 110,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 3,
+                    "weapon": "ak47",
+                    "dmg_health": 40,
+                },
             ]
         )
     )
@@ -278,12 +374,28 @@ def test_team_damage_high_not_double_counted_with_team_kill() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 2, "victim_side": "T", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "victim_side": "T",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         damages=_damages(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "weapon": "ak47", "dmg_health": 100},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "weapon": "ak47",
+                    "dmg_health": 100,
+                },
             ]
         ),
     )
@@ -302,7 +414,16 @@ def test_got_knifed_fires_when_friend_is_victim_of_knife_kill() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 1, "victim_side": "T", "weapon": "knife_t", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "knife_t",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         )
     )
@@ -326,8 +447,26 @@ def test_zero_damage_round_fires_for_quiet_round() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 100 + 50 * 64, "attacker_steamid": 21, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100 + 50 * 64,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         damages=_damages([]),
@@ -344,13 +483,38 @@ def test_zero_damage_round_not_fired_when_friend_dealt_damage() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
-                {"round_num": 5, "tick": 100 + 50 * 64, "attacker_steamid": 21, "victim_steamid": 23, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100 + 50 * 64,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 23,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         damages=_damages(
             [
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 22, "weapon": "ak47", "dmg_health": 30},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "weapon": "ak47",
+                    "dmg_health": 30,
+                },
             ]
         ),
     )
@@ -358,9 +522,7 @@ def test_zero_damage_round_not_fired_when_friend_dealt_damage() -> None:
     highlights = detect_highlights(
         parsed, rounds=[RoundMeta(round_number=5)], rosters=rosters, friend_steam_ids={1}
     )
-    assert not any(
-        h.type == "zero_damage_round" and h.player_steam_id == 1 for h in highlights
-    )
+    assert not any(h.type == "zero_damage_round" and h.player_steam_id == 1 for h in highlights)
 
 
 # --------------------------------------------------------------- whiffed_awp
@@ -397,7 +559,14 @@ def test_whiffed_awp_not_fired_when_friend_lands_any_awp_hit() -> None:
         ),
         damages=_damages(
             [
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "weapon": "awp", "dmg_health": 100},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "weapon": "awp",
+                    "dmg_health": 100,
+                },
             ]
         ),
     )
@@ -415,7 +584,16 @@ def test_eco_victim_fires_for_pistol_kill_on_full_buy_friend() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 1, "victim_side": "T", "weapon": "glock", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "glock",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         ticks=_ticks(
@@ -438,7 +616,16 @@ def test_eco_victim_not_fired_when_killer_was_also_loaded() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 1, "victim_side": "T", "weapon": "glock", "penetrated": False, "thrusmoke": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "glock",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                },
             ]
         ),
         ticks=_ticks(

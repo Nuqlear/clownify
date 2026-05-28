@@ -44,8 +44,8 @@ MIN_DAMAGES = 300
 MAX_DAMAGES = 5_000
 MIN_ROUNDS = 16
 MAX_ROUNDS = 50
-MIN_GRENADES = 30          # ~1 grenade per round per side
-MAX_GRENADES = 2_000       # safety ceiling — catches the per-tick blowup
+MIN_GRENADES = 30  # ~1 grenade per round per side
+MAX_GRENADES = 2_000  # safety ceiling — catches the per-tick blowup
 MIN_TICK_SNAPSHOTS = 10_000  # 8 Hz × 10 players × 25 rounds × 90 s ≈ 180k
 
 # Grenade types we expect to see after normalisation in persistence.
@@ -99,9 +99,9 @@ async def test_real_demo_parses_to_plausible_db_state(
         # 1. Match status -----------------------------------------------------
         match = await db.get(Match, match_id)
         assert match is not None
-        assert match.analysis_status == "complete", (
-            f"parser marked match {match.analysis_status}: {match.error_message}"
-        )
+        assert (
+            match.analysis_status == "complete"
+        ), f"parser marked match {match.analysis_status}: {match.error_message}"
         assert match.analysis_completed_at is not None
 
         # 2. Row counts in plausible range ------------------------------------
@@ -150,45 +150,47 @@ async def test_real_demo_parses_to_plausible_db_state(
             )
         ).all()
         grenade_types = {row[0] for row in grenade_types_rows}
-        assert grenade_types.issubset(EXPECTED_GRENADE_TYPES), (
-            f"unexpected grenade types: {grenade_types - EXPECTED_GRENADE_TYPES}"
-        )
+        assert grenade_types.issubset(
+            EXPECTED_GRENADE_TYPES
+        ), f"unexpected grenade types: {grenade_types - EXPECTED_GRENADE_TYPES}"
         assert len(grenade_types) >= 2, f"only saw types: {grenade_types}"
 
         # 6. Rounds populated -------------------------------------------------
-        rounds = (
-            await db.execute(select(Round).where(Round.match_id == match_id))
-        ).scalars().all()
-        assert all(r.outcome in {"T_win", "CT_win"} for r in rounds), (
-            "some rounds have null outcome"
-        )
+        rounds = (await db.execute(select(Round).where(Round.match_id == match_id))).scalars().all()
+        assert all(
+            r.outcome in {"T_win", "CT_win"} for r in rounds
+        ), "some rounds have null outcome"
         assert all(r.winner_side in {"T", "CT"} for r in rounds)
         opening_set = sum(1 for r in rounds if r.opening_kill_steam_id is not None)
-        assert opening_set >= len(rounds) - 1, (
-            f"only {opening_set}/{len(rounds)} rounds have opening_kill_steam_id"
-        )
+        assert (
+            opening_set >= len(rounds) - 1
+        ), f"only {opening_set}/{len(rounds)} rounds have opening_kill_steam_id"
         # At least one bomb-won round has bomb_plant_tick set.
         bomb_won_rounds = [r for r in rounds if r.win_type == "bomb"]
         if bomb_won_rounds:
             with_plant = [r for r in bomb_won_rounds if r.bomb_plant_tick is not None]
-            assert len(with_plant) >= len(bomb_won_rounds) - 1, (
-                f"bomb-won rounds with plant_tick: {len(with_plant)}/{len(bomb_won_rounds)}"
-            )
+            assert (
+                len(with_plant) >= len(bomb_won_rounds) - 1
+            ), f"bomb-won rounds with plant_tick: {len(with_plant)}/{len(bomb_won_rounds)}"
         # Most rounds have damage totals (i.e. attacker_side column was populated).
         rounds_with_dmg = sum(1 for r in rounds if (r.damage_t or 0) > 0 or (r.damage_ct or 0) > 0)
-        assert rounds_with_dmg >= len(rounds) - 2, (
-            f"only {rounds_with_dmg}/{len(rounds)} rounds have damage_t+damage_ct populated"
-        )
+        assert (
+            rounds_with_dmg >= len(rounds) - 2
+        ), f"only {rounds_with_dmg}/{len(rounds)} rounds have damage_t+damage_ct populated"
 
         # 7. Player rows + stats ---------------------------------------------
         player_count = await _count(db, MatchPlayer, match_id)
         assert player_count == 10, f"player_count={player_count} (Premier is 5v5)"
 
         stats_rows = (
-            await db.execute(
-                select(MatchPlayerStats).where(MatchPlayerStats.match_id == match_id)
+            (
+                await db.execute(
+                    select(MatchPlayerStats).where(MatchPlayerStats.match_id == match_id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(stats_rows) == 10
 
         for s in stats_rows:
@@ -198,9 +200,7 @@ async def test_real_demo_parses_to_plausible_db_state(
             assert s.kast_percent is not None and 0 <= s.kast_percent <= 100
             assert s.rating_hltv is not None
 
-        top_rating = max(
-            s.rating_hltv for s in stats_rows if s.rating_hltv is not None
-        )
+        top_rating = max(s.rating_hltv for s in stats_rows if s.rating_hltv is not None)
         assert top_rating > 0.5, f"top rating only {top_rating} — formula likely broken"
 
         total_multi_kills = sum(
@@ -225,7 +225,9 @@ async def test_real_demo_parses_to_plausible_db_state(
         # bug). Assert the total is a plausible per-match count; the <50 /
         # category checks above guard the per-tick blowup.
         total_throws = sum(
-            (s.smokes_thrown or 0) + (s.he_thrown or 0) + (s.molotovs_thrown or 0)
+            (s.smokes_thrown or 0)
+            + (s.he_thrown or 0)
+            + (s.molotovs_thrown or 0)
             + (s.flashes_thrown or 0)
             for s in stats_rows
         )
@@ -246,25 +248,24 @@ async def test_real_demo_parses_to_plausible_db_state(
         # Per-buy-state K/D works (parser passes round_start_equip_value via
         # player_props). At least one player has a non-zero pistol-round
         # K/D total; pistol rounds are rounds 1 + 13.
-        total_pistol_events = sum(
-            (s.kd_pistol_k or 0) + (s.kd_pistol_d or 0) for s in stats_rows
-        )
-        assert total_pistol_events > 0, (
-            "no pistol-round kills/deaths recorded — economy column detection broken"
-        )
+        total_pistol_events = sum((s.kd_pistol_k or 0) + (s.kd_pistol_d or 0) for s in stats_rows)
+        assert (
+            total_pistol_events > 0
+        ), "no pistol-round kills/deaths recorded — economy column detection broken"
         # Non-pistol buy states should have entries too.
-        total_full_events = sum(
-            (s.kd_full_k or 0) + (s.kd_full_d or 0) for s in stats_rows
-        )
+        total_full_events = sum((s.kd_full_k or 0) + (s.kd_full_d or 0) for s in stats_rows)
         total_other_states = sum(
-            (s.kd_eco_k or 0) + (s.kd_eco_d or 0)
-            + (s.kd_anti_eco_k or 0) + (s.kd_anti_eco_d or 0)
-            + (s.kd_force_k or 0) + (s.kd_force_d or 0)
+            (s.kd_eco_k or 0)
+            + (s.kd_eco_d or 0)
+            + (s.kd_anti_eco_k or 0)
+            + (s.kd_anti_eco_d or 0)
+            + (s.kd_force_k or 0)
+            + (s.kd_force_d or 0)
             for s in stats_rows
         )
-        assert total_full_events + total_other_states > 0, (
-            "no non-pistol-round economy events — buy-state classification broken"
-        )
+        assert (
+            total_full_events + total_other_states > 0
+        ), "no non-pistol-round economy events — buy-state classification broken"
 
         # Per-side counters are populated. At minimum every player who got at
         # least one kill should have t_kills + ct_kills == kills, and every
@@ -274,13 +275,13 @@ async def test_real_demo_parses_to_plausible_db_state(
             if (s.kills or 0) > 0:
                 assert s.t_kills is not None, "t_kills null after fresh parse"
                 assert s.ct_kills is not None, "ct_kills null after fresh parse"
-                assert (s.t_kills + s.ct_kills) == s.kills, (
-                    f"per-side kill split {s.t_kills}+{s.ct_kills} != total {s.kills}"
-                )
+                assert (
+                    s.t_kills + s.ct_kills
+                ) == s.kills, f"per-side kill split {s.t_kills}+{s.ct_kills} != total {s.kills}"
             if s.t_rounds is not None and s.ct_rounds is not None:
-                assert s.t_rounds + s.ct_rounds <= 30, (
-                    f"per-side round total {s.t_rounds + s.ct_rounds} exceeds plausible cap"
-                )
+                assert (
+                    s.t_rounds + s.ct_rounds <= 30
+                ), f"per-side round total {s.t_rounds + s.ct_rounds} exceeds plausible cap"
             # Round-win counters can't exceed rounds played that side.
             if s.t_rounds is not None and s.t_round_wins is not None:
                 assert s.t_round_wins <= s.t_rounds
@@ -307,21 +308,29 @@ async def test_real_demo_parses_to_plausible_db_state(
 
         # 8. Highlights present for the friend -------------------------------
         friend_highlights = (
-            await db.execute(
-                select(HighlightCandidate).where(
-                    HighlightCandidate.match_id == match_id,
-                    HighlightCandidate.player_steam_id == friend_steam_id,
+            (
+                await db.execute(
+                    select(HighlightCandidate).where(
+                        HighlightCandidate.match_id == match_id,
+                        HighlightCandidate.player_steam_id == friend_steam_id,
+                    )
                 )
             )
-        ).scalars().all()
-        assert len(friend_highlights) >= 1, (
-            "the known friend has no highlights — detector probably missed all of them"
+            .scalars()
+            .all()
         )
+        assert (
+            len(friend_highlights) >= 1
+        ), "the known friend has no highlights — detector probably missed all of them"
         all_match_highlights = (
-            await db.execute(
-                select(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
+            (
+                await db.execute(
+                    select(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         non_friend_highlights = [
             h for h in all_match_highlights if h.player_steam_id != friend_steam_id
         ]

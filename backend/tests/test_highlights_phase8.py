@@ -54,8 +54,30 @@ def test_awp_collat_fires_for_two_awp_kills_within_4_ticks_with_penetration() ->
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "awp", "penetrated": True, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
-                {"round_num": 5, "tick": 102, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "awp", "penetrated": False, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": True,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 102,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
             ]
         )
     )
@@ -73,8 +95,30 @@ def test_awp_collat_not_fired_for_awp_kills_far_apart() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "awp", "penetrated": True, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "awp", "penetrated": False, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": True,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
             ]
         )
     )
@@ -91,8 +135,30 @@ def test_awp_collat_skipped_without_penetration_flag() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "awp", "penetrated": False, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
-                {"round_num": 5, "tick": 102, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "awp", "penetrated": False, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 102,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
             ]
         )
     )
@@ -111,8 +177,30 @@ def test_flash_assist_round_fires_for_2_flash_assisted_kills() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 2, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False, "assistedflash": True, "assister_steamid": 1},
-                {"round_num": 5, "tick": 200, "attacker_steamid": 2, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False, "assistedflash": True, "assister_steamid": 1},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 2,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": True,
+                    "assister_steamid": 1,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 2,
+                    "victim_steamid": 22,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": True,
+                    "assister_steamid": 1,
+                },
             ]
         )
     )
@@ -129,7 +217,18 @@ def test_flash_assist_round_not_fired_for_one_assist() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 2, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "penetrated": False, "thrusmoke": False, "assistedflash": True, "assister_steamid": 1},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 2,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "ak47",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": True,
+                    "assister_steamid": 1,
+                },
             ]
         )
     )
@@ -148,15 +247,47 @@ def test_knife_fight_fires_when_both_players_hit_each_other_with_knife() -> None
         kills=_kills(
             [
                 # Friend (1) kills enemy (21) with a knife.
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "knife", "penetrated": False, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "knife",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
             ]
         ),
         damages=_damages(
             [
                 # Mutual knife exchange: both connected hits within 4s.
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "weapon": "knife", "dmg_health": 60},
-                {"round_num": 5, "tick": 150, "attacker_steamid": 21, "victim_steamid": 1, "weapon": "knife", "dmg_health": 35},
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "weapon": "knife", "dmg_health": 60},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "weapon": "knife",
+                    "dmg_health": 60,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 150,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "weapon": "knife",
+                    "dmg_health": 35,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "weapon": "knife",
+                    "dmg_health": 60,
+                },
             ]
         ),
     )
@@ -174,13 +305,31 @@ def test_knife_fight_not_fired_for_one_sided_knife() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "knife", "penetrated": False, "thrusmoke": False, "assistedflash": False, "assister_steamid": None},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "knife",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "assistedflash": False,
+                    "assister_steamid": None,
+                },
             ]
         ),
         damages=_damages(
             [
                 # Friend hit them but they never hit back.
-                {"round_num": 5, "tick": 200, "attacker_steamid": 1, "victim_steamid": 21, "weapon": "knife", "dmg_health": 100},
+                {
+                    "round_num": 5,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "weapon": "knife",
+                    "dmg_health": 100,
+                },
             ]
         ),
     )

@@ -131,7 +131,9 @@ def test_equipment_value_spent_sums_round_starts() -> None:
 
 def test_no_ticks_data_means_no_economy_stats() -> None:
     """Without ticks DF, we don't fabricate per-buy-state K/D — leave at 0."""
-    parsed = ParsedDemo(kills=_kills([{"round_num": 7, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2}]))
+    parsed = ParsedDemo(
+        kills=_kills([{"round_num": 7, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2}])
+    )
     rounds = [RoundMeta(round_number=7)]
     stats: dict[int, PlayerStats] = {}
     compute_economy(parsed, stats, rounds=rounds)

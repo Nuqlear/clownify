@@ -18,7 +18,9 @@ from app.api import (
     admin,
     auth,
     badges,
+    economy,
     feed,
+    gambling,
     highlight_types,
     inhouse,
     leaderboard,
@@ -28,6 +30,7 @@ from app.api import (
     onboarding,
     players,
     records,
+    skins,
     synergy,
 )
 from app.settings import get_settings
@@ -59,3 +62,6 @@ app.include_router(synergy.router)
 app.include_router(highlight_types.router)
 app.include_router(badges.router)
 app.include_router(inhouse.router)
+app.include_router(economy.router)
+app.include_router(skins.router)
+app.include_router(gambling.router)

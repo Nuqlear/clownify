@@ -51,18 +51,14 @@ def test_late_tied_game_peak_multiplier() -> None:
 
     (At round 19 with score gap 0: 1.0 + max(0, 1.5) * (19/24) = 2.1875.)
     """
-    rounds = [
-        RoundMeta(round_number=19, winner_side=Side.T, t_score_before=9, ct_score_before=9)
-    ]
+    rounds = [RoundMeta(round_number=19, winner_side=Side.T, t_score_before=9, ct_score_before=9)]
     out = _apply_context_weights([_highlight(round_number=19)], rounds)
     assert math.isclose(out[0].context_multiplier, 2.1875, abs_tol=1e-3)
 
 
 def test_round_ender_in_pistol_round_doubles_play_weight() -> None:
     """Round 13 ender, tied 6-6 → match_weight × play_weight(pistol-ender=2.0)."""
-    rounds = [
-        RoundMeta(round_number=13, winner_side=Side.T, t_score_before=6, ct_score_before=6)
-    ]
+    rounds = [RoundMeta(round_number=13, winner_side=Side.T, t_score_before=6, ct_score_before=6)]
     out = _apply_context_weights(
         [_highlight(round_number=13, is_round_ender=True, actor_side="T")],
         rounds,

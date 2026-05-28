@@ -192,6 +192,55 @@ class Settings(BaseSettings):
         ]
     )
 
+    # --- Skin economy: virtual currency + skins + gambling ---
+    # Play-money only, no real-world value. Earns are credited idempotently
+    # from inhouse results; set ``economy_enabled=False`` to dark-launch the
+    # whole economy (all earns become no-ops; reads still work).
+    economy_enabled: bool = True
+    # All amounts are in USD CENTS (skin prices carry cents); the UI shows
+    # ``X.XX``. So 5000 = $50, 2000 = $20, etc.
+    #
+    # One-time grant the first time a player's wallet is touched. Recorded as
+    # a ``starter`` ledger row so ``balance == SUM(ledger)`` always holds. Set
+    # to 0 for no starter grant (reads then never write).
+    economy_starter_balance: int = 5000  # $50
+    # Per-event earn payouts. Both members of the winning inhouse team get
+    # ``win_payout``; a drawn match pays ``draw_payout`` to everyone.
+    economy_win_payout: int = 2000  # $20
+    economy_draw_payout: int = 1000  # $10
+    # Crown / clown payouts, credited once at award settlement.
+    economy_crown_payout: int = 2000  # $20
+    economy_clown_payout: int = 2000  # $20
+    # Paid once per match to a participant who casts a vote (clown/mvp).
+    economy_vote_payout: int = 1000  # $10
+
+    # Crown/clown awards are credited exactly once, at settlement: when both
+    # award categories have reached quorum AND this window has elapsed since
+    # the match was played (so late voters can still shift a still-live,
+    # unsettled award). Admins can force-settle earlier.
+    inhouse_award_settle_window_seconds: int = 86400
+
+    # Selling a skin credits ``price × sell_ratio`` and consumes the instance.
+    # Full price (1.0) by default; lower it to make selling a value sink.
+    skins_sell_ratio: float = 1.0
+
+    # Skin upgrade gamble. Success probability =
+    #   clamp((stake_price / target_price) / house_edge, 0, max_probability).
+    # The staked skin is the wager (no separate fee). ``house_edge = 1.0`` is a
+    # fair gamble (chance ≈ 1 / multiplier); > 1 tilts toward the house. On
+    # failure the stake is consumed when ``consume_stake_on_failure`` is True.
+    skins_upgrade_house_edge: float = 1.0
+    skins_upgrade_max_probability: float = 0.90
+    skins_upgrade_fee: int = 0
+    skins_upgrade_consume_stake_on_failure: bool = True
+
+    # HMAC secret for the per-lobby skin-loadout fetch token used by the
+    # in-match ``clownify-skins`` plugin. Deliberately separate from
+    # ``matchzy_config_auth_secret`` (design D5/D9) so a leak of one doesn't
+    # escalate. Empty disables in-match skin loading (plugin gets no URL).
+    skins_loadout_auth_secret: str = ""
+    skins_loadout_auth_ttl_seconds: int = 900
+
     @property
     def is_ingest_runnable(self) -> bool:
         """Ingest loop will run only if a Steam Web API key is configured.
@@ -218,6 +267,16 @@ class Settings(BaseSettings):
             and self.cs2_public_host
             and self.cs2_deployment_name
         )
+
+    @property
+    def is_skin_loadout_runnable(self) -> bool:
+        """In-match skin loading is enabled only when its signing secret is set.
+
+        Gates the loadout-URL RCON push in the lobby launch path: without the
+        secret we can't mint a token, so the ``clownify-skins`` plugin simply
+        never gets a URL and players spawn with default skins.
+        """
+        return bool(self.skins_loadout_auth_secret)
 
 
 @lru_cache(maxsize=1)

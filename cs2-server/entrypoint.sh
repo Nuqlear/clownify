@@ -87,6 +87,44 @@ tar -xzf /opt/cs2-plugins/metamod.tar.gz -C "${CSGO_DIR}/"
 unzip -qo /opt/cs2-plugins/cssharp.zip -d "${CSGO_DIR}/"
 unzip -qo /opt/cs2-plugins/matchzy.zip -d "${CSGO_DIR}/"
 
+# clownify-skins: our custom CSS plugin (applies the inhouse lobby's
+# equipped skins on spawn). Built into /opt/cs2-plugins/clownify-skins by
+# the Dockerfile's dotnet stage; copy it into the CSS plugins dir.
+# Idempotent (overwrites identical content on second boot).
+SKINS_PLUGIN_DST="${CSGO_DIR}/addons/counterstrikesharp/plugins/ClownifySkins"
+if [[ -d /opt/cs2-plugins/clownify-skins ]]; then
+    mkdir -p "${SKINS_PLUGIN_DST}"
+    cp -rf /opt/cs2-plugins/clownify-skins/. "${SKINS_PLUGIN_DST}/"
+    echo "cs2-server: installed clownify-skins plugin"
+fi
+
+# CounterStrikeSharp gates custom-skin spoofing behind FollowCS2ServerGuidelines.
+# While it's true (the CSS default, shipped in the cssharp.zip), the engine
+# IGNORES our fallback paint-kit override and renders the player's REAL Steam
+# inventory item instead — i.e. clownify-skins silently no-ops for anyone who
+# owns the weapon. Flip it off so the lobby loadout actually applies. This is
+# the #1 documented cause of "skins don't show" for WeaponPaints-style plugins.
+# core.json is read once at CSS load, so patch it before srcds starts; re-applied
+# every boot (after the unzip that ships the default) so it's the last writer.
+CORE_JSON="${CSGO_DIR}/addons/counterstrikesharp/configs/core.json"
+if [[ -f "${CORE_JSON}" ]]; then
+    sed -i -E 's/("FollowCS2ServerGuidelines"[[:space:]]*:[[:space:]]*)true/\1false/' "${CORE_JSON}"
+    echo "cs2-server: set FollowCS2ServerGuidelines=false in core.json (enables custom skins)"
+else
+    echo "cs2-server: WARNING core.json not found at ${CORE_JSON}; skins may be blocked by server guidelines"
+fi
+
+# clownify-skins gamedata: install the glove-attribute native signature into
+# the CSS gamedata dir. CSS merges every *.json there at load; without it the
+# plugin's GameData.GetSignature throws and gloves are skipped (weapons still
+# paint — the plugin resolves this native fail-soft). Re-applied every boot.
+GAMEDATA_DST="${CSGO_DIR}/addons/counterstrikesharp/gamedata"
+if [[ -f /opt/cs2-plugins/clownify_skins.gamedata.json ]]; then
+    mkdir -p "${GAMEDATA_DST}"
+    cp -f /opt/cs2-plugins/clownify_skins.gamedata.json "${GAMEDATA_DST}/clownify_skins.json"
+    echo "cs2-server: installed clownify-skins gamedata (glove attribute signature)"
+fi
+
 # matchzy's `warmup.cfg` and `live.cfg` evict the SourceTV (GOTV) bot
 # two ways, and we have to neutralise both:
 #

@@ -70,123 +70,218 @@ async def seeded(clean_db) -> AsyncIterator[None]:
 
     async with async_session_maker() as db:
         # Players
-        db.add_all([
-            Player(steam_id=FRIEND_A, display_name="Adam", alias="adam", is_friend=True),
-            Player(steam_id=FRIEND_B, display_name="Bobo", is_friend=True),
-            Player(steam_id=FRIEND_C, display_name="Carl", is_friend=True),
-            Player(steam_id=OPPONENT, display_name="Stranger", is_friend=False),
-        ])
+        db.add_all(
+            [
+                Player(steam_id=FRIEND_A, display_name="Adam", alias="adam", is_friend=True),
+                Player(steam_id=FRIEND_B, display_name="Bobo", is_friend=True),
+                Player(steam_id=FRIEND_C, display_name="Carl", is_friend=True),
+                Player(steam_id=OPPONENT, display_name="Stranger", is_friend=False),
+            ]
+        )
         await db.commit()
 
         # Match 1 — fully parsed, A + B won on T side, opponent on CT.
         # Commit the parent Match row before adding dependents so the FK
         # closure is fully resolved before the bulk flush.
-        db.add(Match(
-            steam_match_id=match1_id,
-            map="de_mirage",
-            played_at=now - timedelta(days=2),
-            duration_seconds=2400,
-            final_score_t=13,
-            final_score_ct=9,
-
-            download_status="complete",
-            analysis_status="complete",
-        ))
+        db.add(
+            Match(
+                steam_match_id=match1_id,
+                map="de_mirage",
+                played_at=now - timedelta(days=2),
+                duration_seconds=2400,
+                final_score_t=13,
+                final_score_ct=9,
+                download_status="complete",
+                analysis_status="complete",
+            )
+        )
         await db.commit()
 
-        db.add_all([
-            MatchPlayer(match_id=match1_id, steam_id=FRIEND_A, side_start="T", team_score=13),
-            MatchPlayer(match_id=match1_id, steam_id=FRIEND_B, side_start="T", team_score=13),
-            MatchPlayer(match_id=match1_id, steam_id=OPPONENT, side_start="CT", team_score=9),
-        ])
-        db.add_all([
-            MatchPlayerStats(
-                match_id=match1_id, steam_id=FRIEND_A,
-                kills=25, deaths=15, assists=4, kd_ratio=1.67, adr=95.2,
-                headshot_percent=52.0, kast_percent=82.0, rating_hltv=1.34,
-                multi_3k=2, multi_4k=1, multi_5k=0,
-                clutch_1v1_won=1, clutch_1v2_won=1,
-                opening_kills=4, opening_deaths=2,
-                opening_duel_attempts=6, opening_duel_wins=4,
-                util_damage_total=120,
-            ),
-            MatchPlayerStats(
-                match_id=match1_id, steam_id=FRIEND_B,
-                kills=18, deaths=18, assists=6, kd_ratio=1.0, adr=72.5,
-                headshot_percent=38.0, kast_percent=68.0, rating_hltv=0.95,
-                opening_duel_attempts=3, opening_duel_wins=1,
-            ),
-            MatchPlayerStats(
-                match_id=match1_id, steam_id=OPPONENT,
-                kills=22, deaths=20, assists=3, kd_ratio=1.1, adr=80.0,
-                headshot_percent=40.0, kast_percent=70.0, rating_hltv=1.05,
-            ),
-        ])
-        db.add_all([
-            Round(match_id=match1_id, round_number=1, outcome="T_win", winner_side="T", duration_seconds=85.0),
-            Round(match_id=match1_id, round_number=2, outcome="CT_win", winner_side="CT", duration_seconds=92.0),
-        ])
+        db.add_all(
+            [
+                MatchPlayer(match_id=match1_id, steam_id=FRIEND_A, side_start="T", team_score=13),
+                MatchPlayer(match_id=match1_id, steam_id=FRIEND_B, side_start="T", team_score=13),
+                MatchPlayer(match_id=match1_id, steam_id=OPPONENT, side_start="CT", team_score=9),
+            ]
+        )
+        db.add_all(
+            [
+                MatchPlayerStats(
+                    match_id=match1_id,
+                    steam_id=FRIEND_A,
+                    kills=25,
+                    deaths=15,
+                    assists=4,
+                    kd_ratio=1.67,
+                    adr=95.2,
+                    headshot_percent=52.0,
+                    kast_percent=82.0,
+                    rating_hltv=1.34,
+                    multi_3k=2,
+                    multi_4k=1,
+                    multi_5k=0,
+                    clutch_1v1_won=1,
+                    clutch_1v2_won=1,
+                    opening_kills=4,
+                    opening_deaths=2,
+                    opening_duel_attempts=6,
+                    opening_duel_wins=4,
+                    util_damage_total=120,
+                ),
+                MatchPlayerStats(
+                    match_id=match1_id,
+                    steam_id=FRIEND_B,
+                    kills=18,
+                    deaths=18,
+                    assists=6,
+                    kd_ratio=1.0,
+                    adr=72.5,
+                    headshot_percent=38.0,
+                    kast_percent=68.0,
+                    rating_hltv=0.95,
+                    opening_duel_attempts=3,
+                    opening_duel_wins=1,
+                ),
+                MatchPlayerStats(
+                    match_id=match1_id,
+                    steam_id=OPPONENT,
+                    kills=22,
+                    deaths=20,
+                    assists=3,
+                    kd_ratio=1.1,
+                    adr=80.0,
+                    headshot_percent=40.0,
+                    kast_percent=70.0,
+                    rating_hltv=1.05,
+                ),
+            ]
+        )
+        db.add_all(
+            [
+                Round(
+                    match_id=match1_id,
+                    round_number=1,
+                    outcome="T_win",
+                    winner_side="T",
+                    duration_seconds=85.0,
+                ),
+                Round(
+                    match_id=match1_id,
+                    round_number=2,
+                    outcome="CT_win",
+                    winner_side="CT",
+                    duration_seconds=92.0,
+                ),
+            ]
+        )
         # Two kills + one grenade so match detail has a body.
-        db.add_all([
-            Kill(match_id=match1_id, round_number=1, tick=128,
-                 killer_steam_id=FRIEND_A, victim_steam_id=OPPONENT,
-                 weapon="ak47", headshot=True),
-            Kill(match_id=match1_id, round_number=2, tick=256,
-                 killer_steam_id=OPPONENT, victim_steam_id=FRIEND_B,
-                 weapon="m4a1", headshot=False),
-        ])
-        db.add(Grenade(
-            match_id=match1_id, round_number=1, tick_throw=100,
-            thrower_steam_id=FRIEND_A, grenade_type="smoke",
-            throw_position={"x": 100.0, "y": 200.0, "z": 50.0},
-            trajectory=[{"tick": 100, "x": 100.0, "y": 200.0, "z": 50.0}],
-        ))
-        db.add_all([
-            HighlightCandidate(
-                match_id=match1_id, round_number=1, type="multi_3k",
-                player_steam_id=FRIEND_A, tick_start=128, tick_end=200,
-                description="3K", significance_score=80,
-            ),
-            HighlightCandidate(
-                match_id=match1_id, round_number=2, type="clutch_1v2_won",
-                player_steam_id=FRIEND_A, tick_start=256, tick_end=400,
-                description="1v2", significance_score=70,
-            ),
-            HighlightCandidate(
-                match_id=match1_id, round_number=1, type="opening_kill",
-                player_steam_id=FRIEND_B, tick_start=128, tick_end=130,
-                description="Opener", significance_score=20,
-            ),
-        ])
+        db.add_all(
+            [
+                Kill(
+                    match_id=match1_id,
+                    round_number=1,
+                    tick=128,
+                    killer_steam_id=FRIEND_A,
+                    victim_steam_id=OPPONENT,
+                    weapon="ak47",
+                    headshot=True,
+                ),
+                Kill(
+                    match_id=match1_id,
+                    round_number=2,
+                    tick=256,
+                    killer_steam_id=OPPONENT,
+                    victim_steam_id=FRIEND_B,
+                    weapon="m4a1",
+                    headshot=False,
+                ),
+            ]
+        )
+        db.add(
+            Grenade(
+                match_id=match1_id,
+                round_number=1,
+                tick_throw=100,
+                thrower_steam_id=FRIEND_A,
+                grenade_type="smoke",
+                throw_position={"x": 100.0, "y": 200.0, "z": 50.0},
+                trajectory=[{"tick": 100, "x": 100.0, "y": 200.0, "z": 50.0}],
+            )
+        )
+        db.add_all(
+            [
+                HighlightCandidate(
+                    match_id=match1_id,
+                    round_number=1,
+                    type="multi_3k",
+                    player_steam_id=FRIEND_A,
+                    tick_start=128,
+                    tick_end=200,
+                    description="3K",
+                    significance_score=80,
+                ),
+                HighlightCandidate(
+                    match_id=match1_id,
+                    round_number=2,
+                    type="clutch_1v2_won",
+                    player_steam_id=FRIEND_A,
+                    tick_start=256,
+                    tick_end=400,
+                    description="1v2",
+                    significance_score=70,
+                ),
+                HighlightCandidate(
+                    match_id=match1_id,
+                    round_number=1,
+                    type="opening_kill",
+                    player_steam_id=FRIEND_B,
+                    tick_start=128,
+                    tick_end=130,
+                    description="Opener",
+                    significance_score=20,
+                ),
+            ]
+        )
 
         # Tick snapshots for the timeline scrubber test.
         for tick in (120, 128, 200):
-            db.add(TickSnapshot(
-                match_id=match1_id, tick=tick, steam_id=FRIEND_A,
-                x=100.0, y=200.0, z=50.0, yaw=0.0, pitch=0.0,
-            ))
+            db.add(
+                TickSnapshot(
+                    match_id=match1_id,
+                    tick=tick,
+                    steam_id=FRIEND_A,
+                    x=100.0,
+                    y=200.0,
+                    z=50.0,
+                    yaw=0.0,
+                    pitch=0.0,
+                )
+            )
 
         # Match 2 — older, A + C, A lost. Marked complete so it surfaces in
         # the feed; per-player stats intentionally absent to verify the feed
         # still renders without them.
-        db.add(Match(
-            steam_match_id=match2_id,
-            map="de_dust2",
-            played_at=now - timedelta(days=20),
-            duration_seconds=2100,
-            final_score_t=8,
-            final_score_ct=13,
-
-            download_status="complete",
-            analysis_status="complete",
-        ))
+        db.add(
+            Match(
+                steam_match_id=match2_id,
+                map="de_dust2",
+                played_at=now - timedelta(days=20),
+                duration_seconds=2100,
+                final_score_t=8,
+                final_score_ct=13,
+                download_status="complete",
+                analysis_status="complete",
+            )
+        )
         await db.commit()
 
-        db.add_all([
-            MatchPlayer(match_id=match2_id, steam_id=FRIEND_A, side_start="T", team_score=8),
-            MatchPlayer(match_id=match2_id, steam_id=FRIEND_C, side_start="T", team_score=8),
-            MatchPlayer(match_id=match2_id, steam_id=OPPONENT, side_start="CT", team_score=13),
-        ])
+        db.add_all(
+            [
+                MatchPlayer(match_id=match2_id, steam_id=FRIEND_A, side_start="T", team_score=8),
+                MatchPlayer(match_id=match2_id, steam_id=FRIEND_C, side_start="T", team_score=8),
+                MatchPlayer(match_id=match2_id, steam_id=OPPONENT, side_start="CT", team_score=13),
+            ]
+        )
         await db.commit()
 
     yield
@@ -360,9 +455,18 @@ async def test_player_profile_full_payload_shape(seeded, client) -> None:
     data = resp.json()
 
     for required in (
-        "key_stats", "side_split", "personal_bests", "entry_trade_clutch",
-        "top_weapons", "hit_groups", "highlight_tally", "map_breakdown",
-        "top_highlights", "top_lowlights", "trend", "synergy",
+        "key_stats",
+        "side_split",
+        "personal_bests",
+        "entry_trade_clutch",
+        "top_weapons",
+        "hit_groups",
+        "highlight_tally",
+        "map_breakdown",
+        "top_highlights",
+        "top_lowlights",
+        "trend",
+        "synergy",
     ):
         assert required in data, f"missing field {required}"
 
@@ -370,9 +474,16 @@ async def test_player_profile_full_payload_shape(seeded, client) -> None:
     # evolve, but the keys we ship must be present so the UI can render them.
     pb_keys = {row["key"] for row in data["personal_bests"]["rows"]}
     assert {
-        "most_kills", "most_deaths", "highest_adr", "highest_rating",
-        "most_multi_kill_rounds", "most_clutches_won", "highest_util_damage",
-        "most_opening_kills", "longest_kill", "highest_damage_round",
+        "most_kills",
+        "most_deaths",
+        "highest_adr",
+        "highest_rating",
+        "most_multi_kill_rounds",
+        "most_clutches_won",
+        "highest_util_damage",
+        "most_opening_kills",
+        "longest_kill",
+        "highest_damage_round",
         "biggest_clutch",
     } <= pb_keys
 
@@ -500,9 +611,7 @@ async def test_leaderboard_map_filter_bare_slug(seeded, client) -> None:
 @pytest.mark.asyncio
 async def test_leaderboard_friends_filter(seeded, client) -> None:
     """`?friends=` restricts the ranking to the provided SteamID64 subset."""
-    resp = await client.get(
-        f"/api/leaderboard?min_matches=1&friends={FRIEND_A},{FRIEND_B}"
-    )
+    resp = await client.get(f"/api/leaderboard?min_matches=1&friends={FRIEND_A},{FRIEND_B}")
     assert resp.status_code == 200
     data = resp.json()
     ids = {r["steam_id"] for r in data["rows"]}

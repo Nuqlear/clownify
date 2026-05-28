@@ -85,15 +85,11 @@ class FakeSocket:
             if self._script and self._script[0][0] == "exec":
                 _, chunks = self._script[0]
                 for chunk in chunks:
-                    self._rx_buf.extend(
-                        self._build_packet(pid, SERVERDATA_RESPONSE_VALUE, chunk)
-                    )
+                    self._rx_buf.extend(self._build_packet(pid, SERVERDATA_RESPONSE_VALUE, chunk))
                 self._script[0] = ("sentinel_pending", None)
             elif self._script and self._script[0][0] == "sentinel_pending":
                 self._script.pop(0)
-                self._rx_buf.extend(
-                    self._build_packet(pid, SERVERDATA_RESPONSE_VALUE, "")
-                )
+                self._rx_buf.extend(self._build_packet(pid, SERVERDATA_RESPONSE_VALUE, ""))
                 # Any test-queued trailing packets land after the sentinel.
                 for tpid, tptype, tbody in self._trailing_for_next_sentinel:
                     self._rx_buf.extend(self._build_packet(tpid, tptype, tbody))

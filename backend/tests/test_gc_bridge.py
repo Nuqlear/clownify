@@ -58,9 +58,7 @@ async def test_get_match_info_raises_on_503() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(gc_bridge.GCBridgeError, match="not ready"):
-            await gc_bridge.get_match_info(
-                "CSGO-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", http_client=client
-            )
+            await gc_bridge.get_match_info("CSGO-AAAAA-BBBBB-CCCCC-DDDDD-EEEEE", http_client=client)
 
 
 @pytest.mark.asyncio

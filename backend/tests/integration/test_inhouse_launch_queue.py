@@ -172,9 +172,7 @@ async def test_claim_reclaims_in_progress_when_lease_expired(
 
     # Claim once, then manually backdate the lease past the TTL.
     async with async_session_maker() as db:
-        await inhouse_service.claim_pending_launch(
-            db, lease_ttl_seconds=300, max_attempts=3
-        )
+        await inhouse_service.claim_pending_launch(db, lease_ttl_seconds=300, max_attempts=3)
     async with async_session_maker() as db:
         row = await db.get(InhouseLobby, created.id)
         assert row is not None
@@ -241,9 +239,7 @@ async def test_heartbeat_refreshes_lease_while_in_progress(clean_db: None) -> No
     created = await _create_lobby(player_ids)
 
     async with async_session_maker() as db:
-        await inhouse_service.claim_pending_launch(
-            db, lease_ttl_seconds=300, max_attempts=3
-        )
+        await inhouse_service.claim_pending_launch(db, lease_ttl_seconds=300, max_attempts=3)
     async with async_session_maker() as db:
         row = await db.get(InhouseLobby, created.id)
         assert row is not None
@@ -287,9 +283,7 @@ async def test_mark_launch_done_clears_lease(clean_db: None) -> None:
     _, player_ids = await _seed_players_and_season()
     created = await _create_lobby(player_ids)
     async with async_session_maker() as db:
-        await inhouse_service.claim_pending_launch(
-            db, lease_ttl_seconds=300, max_attempts=3
-        )
+        await inhouse_service.claim_pending_launch(db, lease_ttl_seconds=300, max_attempts=3)
 
     async with async_session_maker() as db:
         await inhouse_service.mark_launch_done(db, lobby_id=created.id)
@@ -306,9 +300,7 @@ async def test_mark_failed_requeues_when_under_cap(clean_db: None) -> None:
     _, player_ids = await _seed_players_and_season()
     created = await _create_lobby(player_ids)
     async with async_session_maker() as db:
-        await inhouse_service.claim_pending_launch(
-            db, lease_ttl_seconds=300, max_attempts=3
-        )
+        await inhouse_service.claim_pending_launch(db, lease_ttl_seconds=300, max_attempts=3)
 
     async with async_session_maker() as db:
         result = await inhouse_service.mark_launch_failed_or_requeue(
@@ -332,9 +324,7 @@ async def test_mark_failed_dead_letters_at_cap(clean_db: None) -> None:
     # Burn through the cap (3 claims).
     for _ in range(3):
         async with async_session_maker() as db:
-            await inhouse_service.claim_pending_launch(
-                db, lease_ttl_seconds=300, max_attempts=3
-            )
+            await inhouse_service.claim_pending_launch(db, lease_ttl_seconds=300, max_attempts=3)
         # After each claim, expire the lease so the next claim reclaims.
         async with async_session_maker() as db:
             row = await db.get(InhouseLobby, created.id)

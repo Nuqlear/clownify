@@ -11,10 +11,13 @@ import pytest_asyncio
 from sqlalchemy import delete
 
 from app.db import async_session_maker
+from app.models.balance_ledger import BalanceLedger
+from app.models.case_open import CaseOpen
 from app.models.config import ConfigEntry
 from app.models.credentials import PlayerCredentials
 from app.models.event import Damage, Flash, Footstep, Grenade, Inferno, Kill, Shot, Smoke
 from app.models.highlight import HighlightCandidate
+from app.models.inhouse_award_settlement import InhouseAwardSettlement
 from app.models.inhouse_lobby import InhouseLobby
 from app.models.inhouse_lobby_map_vote import InhouseLobbyMapVote
 from app.models.inhouse_rating_history import InhouseRatingHistory
@@ -22,10 +25,16 @@ from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
+from app.models.player_balance import PlayerBalance
 from app.models.player_inhouse_rating import PlayerInhouseRating
+from app.models.player_loadout import PlayerLoadout
+from app.models.player_skin import PlayerSkin
 from app.models.poll_log import PollLog
 from app.models.round import Round
 from app.models.session import Session as SessionModel
+from app.models.skin_case import SkinCase, SkinCaseItem
+from app.models.skin_catalog import SkinCatalog
+from app.models.skin_upgrade_attempt import SkinUpgradeAttempt
 from app.models.stats import MatchPlayerStats
 from app.models.tick import TickSnapshot
 
@@ -100,6 +109,18 @@ async def _truncate_everything() -> None:
             InhouseLobby,
             PlayerInhouseRating,
             InhouseSeason,
+            # Skin economy: dependents before the catalog/cases they reference,
+            # and before matches/players.
+            PlayerLoadout,
+            CaseOpen,
+            SkinUpgradeAttempt,
+            PlayerSkin,
+            SkinCaseItem,
+            SkinCase,
+            SkinCatalog,
+            BalanceLedger,
+            PlayerBalance,
+            InhouseAwardSettlement,
             Match,
             SessionModel,
             PollLog,

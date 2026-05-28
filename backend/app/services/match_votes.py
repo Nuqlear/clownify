@@ -28,6 +28,7 @@ from app.schemas.match_vote import (
     MyVotes,
     VoteTallyEntry,
 )
+from app.services.balance_service import credit
 from app.settings import get_settings
 
 
@@ -339,4 +340,20 @@ async def cast_vote(
             set_={"target_steam_id": target_steam_id, "updated_at": now},
         )
     )
+    # Reward voting — once per match per voter (idempotent), regardless of which
+    # category they vote first. Same transaction so a credit failure rolls back
+    # the vote too (the voter is a known participant, so it won't).
+    s = get_settings()
+    if s.economy_enabled and s.economy_vote_payout > 0:
+        await credit(
+            db,
+            steam_id=voter_steam_id,
+            amount=s.economy_vote_payout,
+            reason="vote",
+            match_id=match_id,
+            ref_type="vote",
+            ref_id=match_id,
+            idempotency_key=f"vote:{match_id}:{voter_steam_id}",
+            now=now,
+        )
     await db.commit()

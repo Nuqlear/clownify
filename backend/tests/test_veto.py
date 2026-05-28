@@ -10,9 +10,7 @@ B = [6, 7, 8, 9, 10]
 
 def test_first_ban_lower_average_team_goes_first() -> None:
     ratings = {**{s: 1000 for s in A}, **{s: 1200 for s in B}}
-    assert (
-        veto.decide_first_ban_team(A, B, ratings, default_rating=1000, coin_seed="x") == "team_a"
-    )
+    assert veto.decide_first_ban_team(A, B, ratings, default_rating=1000, coin_seed="x") == "team_a"
     # Roles swapped → the lower-rated roster (now B's ids) still bans first.
     ratings2 = {**{s: 1200 for s in A}, **{s: 1000 for s in B}}
     assert (
@@ -48,14 +46,12 @@ def test_eligible_voters_vote_is_all_ten() -> None:
 
 
 def test_eligible_voters_veto_is_current_team() -> None:
-    assert (
-        veto.eligible_voters("veto", step=0, team_a_ids=A, team_b_ids=B, first_ban_team="team_a")
-        == set(A)
-    )
-    assert (
-        veto.eligible_voters("veto", step=1, team_a_ids=A, team_b_ids=B, first_ban_team="team_a")
-        == set(B)
-    )
+    assert veto.eligible_voters(
+        "veto", step=0, team_a_ids=A, team_b_ids=B, first_ban_team="team_a"
+    ) == set(A)
+    assert veto.eligible_voters(
+        "veto", step=1, team_a_ids=A, team_b_ids=B, first_ban_team="team_a"
+    ) == set(B)
 
 
 def test_resolve_step_most_votes_wins() -> None:
@@ -86,9 +82,7 @@ def test_resolve_step_full_tie_breaks_on_lexicographically_smallest() -> None:
 
 def test_resolve_step_ignores_votes_for_non_candidates() -> None:
     votes = [(1, "de_already_banned"), (2, "de_nuke")]
-    assert (
-        veto.resolve_step(["de_nuke", "de_dust2"], votes, {}, default_rating=1000) == "de_nuke"
-    )
+    assert veto.resolve_step(["de_nuke", "de_dust2"], votes, {}, default_rating=1000) == "de_nuke"
 
 
 def test_resolve_step_no_votes_picks_lexicographically_smallest_candidate() -> None:

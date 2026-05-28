@@ -16,6 +16,15 @@ export function fmtInt(n) {
   return Number(n).toLocaleString();
 }
 
+// Virtual currency is stored in integer USD cents; show it as X.XX.
+export function fmtCoins(cents) {
+  if (cents === null || cents === undefined || Number.isNaN(cents)) return "—";
+  return (Number(cents) / 100).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 const RELATIVE_FMT = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 export function fmtRelativeTime(iso) {

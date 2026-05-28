@@ -18,6 +18,8 @@ import {
   useTriggerIngestNow,
   useInhouseStatus,
   useInhouseLobbies,
+  useBalance,
+  useSetBalance,
 } from "../api/queries.js";
 import { Card, CardLabel } from "../components/ui/Card.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
@@ -25,7 +27,7 @@ import { Button } from "../components/ui/Button.jsx";
 import { Chip } from "../components/ui/Chip.jsx";
 import { Icon } from "../components/ui/Icon.jsx";
 import { ErrorBox, Loading } from "../components/Loading.jsx";
-import { fmtDateTime, fmtRelativeTime, displayName } from "../lib/format.js";
+import { fmtDateTime, fmtRelativeTime, fmtCoins, displayName } from "../lib/format.js";
 import { codecs, useQueryState } from "../lib/useQueryState.js";
 
 export function Admin() {
@@ -387,7 +389,7 @@ function PlayersPanel() {
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
           <tr>
-            {["player", "steamid", "alias", "friend", "last match", "actions"].map((h, i) => (
+            {["player", "steamid", "alias", "friend", "balance", "last match", "actions"].map((h, i) => (
               <th
                 key={h}
                 style={{
@@ -446,6 +448,13 @@ function PlayersPanel() {
                 </td>
                 <td style={{ ...cell(bb), textAlign: "right" }}>
                   <StatusPill active={p.is_active} friend={p.is_friend} />
+                </td>
+                <td style={{ ...cell(bb), textAlign: "right" }}>
+                  {p.is_friend ? (
+                    <BalanceControl steamId={p.steam_id} />
+                  ) : (
+                    <span style={{ color: "var(--fg-3)", fontFamily: "var(--font-mono)", fontSize: 12 }}>—</span>
+                  )}
                 </td>
                 <td style={{ ...cellMono(bb), textAlign: "right", color: "var(--fg-2)" }}>
                   {p.last_match_played_at ? (
@@ -1298,6 +1307,51 @@ function KV({ label, value, mute }) {
       >
         {value}
       </div>
+    </div>
+  );
+}
+
+function BalanceControl({ steamId }) {
+  const balance = useBalance(steamId);
+  const setBalance = useSetBalance();
+  const [val, setVal] = useState("");
+  const current = balance.data?.balance; // cents
+  const dollars = Number(val);
+  const targetCents = Math.round(dollars * 100);
+  const changed = val !== "" && Number.isFinite(dollars) && dollars >= 0 && targetCents !== current;
+  return (
+    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center" }}>
+      <input
+        type="number"
+        min={0}
+        step="0.01"
+        value={val}
+        placeholder={current != null ? fmtCoins(current) : "—"}
+        onChange={(e) => setVal(e.target.value)}
+        style={{
+          background: "var(--surface-2)",
+          border: "1px solid var(--border)",
+          borderRadius: "var(--radius-xs)",
+          color: "var(--fg-1)",
+          fontFamily: "var(--font-mono)",
+          fontSize: 12,
+          padding: "4px 8px",
+          width: 80,
+          outline: "none",
+          textAlign: "right",
+        }}
+      />
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={!changed || setBalance.isPending}
+        onClick={async () => {
+          await setBalance.mutateAsync({ steamId, balance: targetCents });
+          setVal("");
+        }}
+      >
+        set
+      </Button>
     </div>
   );
 }

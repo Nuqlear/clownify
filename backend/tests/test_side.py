@@ -106,9 +106,9 @@ def test_player_side_overtime() -> None:
     flip back, and so on alternately."""
     # Player starting on T:
     assert player_side_in_round("T", 25) is Side.CT  # OT half 1 (continues from R24)
-    assert player_side_in_round("T", 28) is Side.T   # OT half 2 (swap)
+    assert player_side_in_round("T", 28) is Side.T  # OT half 2 (swap)
     assert player_side_in_round("T", 31) is Side.CT  # OT half 3 (swap)
-    assert player_side_in_round("T", 34) is Side.T   # OT half 4 (swap)
+    assert player_side_in_round("T", 34) is Side.T  # OT half 4 (swap)
     # And the inverse for a player starting on CT:
     assert player_side_in_round("CT", 25) is Side.T
     assert player_side_in_round("CT", 28) is Side.CT

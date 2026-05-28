@@ -148,7 +148,13 @@ def test_pacifist_skipped_below_threshold() -> None:
 
 
 def test_no_nades_fires_for_low_thrown_count() -> None:
-    inp = replace(BASE, total_he_thrown=2, total_smokes_thrown=2, total_molotovs_thrown=2, total_flashes_thrown=4)  # 2.5/match
+    inp = replace(
+        BASE,
+        total_he_thrown=2,
+        total_smokes_thrown=2,
+        total_molotovs_thrown=2,
+        total_flashes_thrown=4,
+    )  # 2.5/match
     assert _earns(inp, BadgeType.NO_NADES)
 
 
@@ -271,6 +277,7 @@ def test_output_ordered_by_polarity() -> None:
     out = compute_badges(inp, min_matches=MIN_MATCHES)
     # Extract the polarities in output order.
     from app.analysis.badges import META
+
     polarities = [META[b].polarity for b in out]
     # Walk the list; once we leave "positive" we never return to it, etc.
     seen_neutral = False

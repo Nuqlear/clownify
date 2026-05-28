@@ -53,7 +53,17 @@ def test_noscope_kill_fires_when_flag_is_set() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "awp", "penetrated": False, "thrusmoke": False, "noscope": True},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "noscope": True,
+                },
             ]
         )
     )
@@ -71,7 +81,17 @@ def test_noscope_kill_not_emitted_when_flag_is_false() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "awp", "penetrated": False, "thrusmoke": False, "noscope": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 21,
+                    "victim_side": "CT",
+                    "weapon": "awp",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "noscope": False,
+                },
             ]
         )
     )
@@ -91,8 +111,22 @@ def test_multi_blind_fires_for_two_enemies_blinded() -> None:
         flashes=_flashes(
             [
                 # Same attacker, same tick = same flash. Two enemies blinded.
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 21, "blind_duration": 2.5, "is_teammate": False},
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 22, "blind_duration": 1.8, "is_teammate": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 21,
+                    "blind_duration": 2.5,
+                    "is_teammate": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 22,
+                    "blind_duration": 1.8,
+                    "is_teammate": False,
+                },
             ]
         )
     )
@@ -111,8 +145,22 @@ def test_multi_blind_not_fired_when_one_blind_was_too_short() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 21, "blind_duration": 2.5, "is_teammate": False},
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 22, "blind_duration": 0.4, "is_teammate": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 21,
+                    "blind_duration": 2.5,
+                    "is_teammate": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 22,
+                    "blind_duration": 0.4,
+                    "is_teammate": False,
+                },
             ]
         )
     )
@@ -133,8 +181,22 @@ def test_multi_blind_excludes_teammates() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 21, "blind_duration": 2.5, "is_teammate": False},
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 2, "blind_duration": 2.0, "is_teammate": True},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 21,
+                    "blind_duration": 2.5,
+                    "is_teammate": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 2,
+                    "blind_duration": 2.0,
+                    "is_teammate": True,
+                },
             ]
         )
     )
@@ -149,9 +211,30 @@ def test_multi_blind_three_enemies_one_row_with_count() -> None:
     parsed = ParsedDemo(
         flashes=_flashes(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 21, "blind_duration": 2.5, "is_teammate": False},
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 22, "blind_duration": 2.0, "is_teammate": False},
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "flashed_steamid": 23, "blind_duration": 1.3, "is_teammate": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 21,
+                    "blind_duration": 2.5,
+                    "is_teammate": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 22,
+                    "blind_duration": 2.0,
+                    "is_teammate": False,
+                },
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "flashed_steamid": 23,
+                    "blind_duration": 1.3,
+                    "is_teammate": False,
+                },
             ]
         )
     )
@@ -171,7 +254,17 @@ def test_got_burned_to_death_fires_for_enemy_molotov_kill() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 1, "victim_side": "T", "weapon": "molotov", "penetrated": False, "thrusmoke": False, "noscope": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "molotov",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "noscope": False,
+                },
             ]
         )
     )
@@ -191,7 +284,17 @@ def test_got_burned_to_death_inferno_variant() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 21, "victim_steamid": 1, "victim_side": "T", "weapon": "inferno", "penetrated": False, "thrusmoke": False, "noscope": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 21,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "inferno",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "noscope": False,
+                },
             ]
         )
     )
@@ -207,7 +310,17 @@ def test_got_burned_to_death_skips_self_frag() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 1, "victim_steamid": 1, "victim_side": "T", "weapon": "molotov", "penetrated": False, "thrusmoke": False, "noscope": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "molotov",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "noscope": False,
+                },
             ]
         )
     )
@@ -224,7 +337,17 @@ def test_got_burned_to_death_skips_teammate_molly() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 5, "tick": 100, "attacker_steamid": 2, "victim_steamid": 1, "victim_side": "T", "weapon": "molotov", "penetrated": False, "thrusmoke": False, "noscope": False},
+                {
+                    "round_num": 5,
+                    "tick": 100,
+                    "attacker_steamid": 2,
+                    "victim_steamid": 1,
+                    "victim_side": "T",
+                    "weapon": "molotov",
+                    "penetrated": False,
+                    "thrusmoke": False,
+                    "noscope": False,
+                },
             ]
         )
     )

@@ -43,9 +43,13 @@ from app.schemas.admin import (
     ConfigRead,
     FriendPollSummary,
     PatchPlayerRequest,
+    SetBalanceRequest,
+    SetBalanceResponse,
 )
 from app.services import inhouse_service
+from app.services.balance_service import set_balance
 from app.services.config import get_match_fetch_interval, set_match_fetch_interval
+from app.services.economy_service import settle_inhouse_awards
 from app.services.players import ensure_player
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -218,6 +222,26 @@ async def patch_player(
         onboarded_at=creds.onboarded_at if creds else None,
         last_seen_at=player.last_seen_at,
     )
+
+
+@router.post("/players/{steam_id}/balance", response_model=SetBalanceResponse)
+async def set_player_balance(
+    steam_id: int,
+    payload: SetBalanceRequest,
+    admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> SetBalanceResponse:
+    """Admin override of a player's virtual-currency balance.
+
+    Records the difference as an ``admin`` ledger entry (audit trail intact).
+    """
+    target = await db.get(Player, steam_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="player not found")
+    new_balance = await set_balance(
+        db, steam_id=steam_id, target=payload.balance, actor_steam_id=admin.steam_id
+    )
+    return SetBalanceResponse(steam_id=str(steam_id), balance=new_balance)
 
 
 @router.get("/config", response_model=ConfigRead)
@@ -441,6 +465,28 @@ async def trigger_parse(
             f"analysis_status={match.analysis_status!r}"
         ),
     )
+
+
+@router.post("/matches/{match_id}/settle-awards")
+async def settle_awards(
+    match_id: int,
+    _admin: Player = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, object]:
+    """Force-settle a match's crown/clown awards now, skipping the wait window.
+
+    Freezes the currently-resolved awards into ``inhouse_award_settlement``
+    and credits the crown/clown payouts. Idempotent: ``settled=false`` means
+    it was already settled. Normally settlement happens automatically once the
+    window elapses (inhouse-worker sweep); this is the manual override.
+    """
+    match = await db.get(Match, match_id)
+    if match is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
+    if match.match_type != "inhouse":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="not an inhouse match")
+    settled = await settle_inhouse_awards(db, match_id=match_id, force=True)
+    return {"settled": settled, "match_id": str(match_id)}
 
 
 @router.delete("/matches/{match_id}")

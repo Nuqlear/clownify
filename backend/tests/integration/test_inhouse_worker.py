@@ -106,9 +106,7 @@ async def _create_and_claim(player_ids: list[int]) -> InhouseLobby:
     return claimed
 
 
-async def test_process_launch_happy_path(
-    clean_db: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_process_launch_happy_path(clean_db: None, monkeypatch: pytest.MonkeyPatch) -> None:
     _, player_ids = await _seed()
     claimed = await _create_and_claim(player_ids)
 

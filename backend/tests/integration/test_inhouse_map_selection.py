@@ -42,7 +42,9 @@ async def _seed_players_and_season() -> list[int]:
             db.add(Player(steam_id=sid, display_name=f"P{i}", is_friend=True))
         await db.commit()
     async with async_session_maker() as db:
-        db.add(InhouseSeason(started_at=datetime.now(timezone.utc), created_by_steam_id=player_ids[0]))
+        db.add(
+            InhouseSeason(started_at=datetime.now(timezone.utc), created_by_steam_id=player_ids[0])
+        )
         await db.commit()
     return player_ids
 
@@ -116,10 +118,14 @@ async def test_vote_change_is_an_upsert(clean_db: None) -> None:
 
     async with async_session_maker() as db:
         rows = (
-            await db.execute(
-                select(InhouseLobbyMapVote).where(InhouseLobbyMapVote.lobby_id == lobby.id)
+            (
+                await db.execute(
+                    select(InhouseLobbyMapVote).where(InhouseLobbyMapVote.lobby_id == lobby.id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
     assert len(rows) == 1
     assert rows[0].map == "de_nuke"
 
@@ -154,8 +160,12 @@ async def test_full_veto_leaves_one_map(clean_db: None) -> None:
     pids = await _seed_players_and_season()
     lobby = await _create(pids, "veto")
     row = await _reload(lobby.id)
-    first = list(row.team_a_player_ids if row.veto_first_ban_team == "team_a" else row.team_b_player_ids)
-    second = list(row.team_b_player_ids if row.veto_first_ban_team == "team_a" else row.team_a_player_ids)
+    first = list(
+        row.team_a_player_ids if row.veto_first_ban_team == "team_a" else row.team_b_player_ids
+    )
+    second = list(
+        row.team_b_player_ids if row.veto_first_ban_team == "team_a" else row.team_a_player_ids
+    )
 
     for sid in first:
         await _cast(lobby.id, sid, "de_mirage")
@@ -175,10 +185,14 @@ async def test_cannot_vote_for_already_banned_map(clean_db: None) -> None:
     pids = await _seed_players_and_season()
     lobby = await _create(pids, "veto")
     row = await _reload(lobby.id)
-    first = list(row.team_a_player_ids if row.veto_first_ban_team == "team_a" else row.team_b_player_ids)
+    first = list(
+        row.team_a_player_ids if row.veto_first_ban_team == "team_a" else row.team_b_player_ids
+    )
     for sid in first:
         await _cast(lobby.id, sid, "de_mirage")  # bans de_mirage, advances to step 1
-    second = list(row.team_b_player_ids if row.veto_first_ban_team == "team_a" else row.team_a_player_ids)
+    second = list(
+        row.team_b_player_ids if row.veto_first_ban_team == "team_a" else row.team_a_player_ids
+    )
     with pytest.raises(inhouse_service.SelectionError):
         await _cast(lobby.id, second[0], "de_mirage")  # already banned
 
@@ -192,7 +206,9 @@ async def test_force_resolve_with_partial_votes(clean_db: None) -> None:
     pids = await _seed_players_and_season()
     lobby = await _create(pids, "veto")
     row = await _reload(lobby.id)
-    first = list(row.team_a_player_ids if row.veto_first_ban_team == "team_a" else row.team_b_player_ids)
+    first = list(
+        row.team_a_player_ids if row.veto_first_ban_team == "team_a" else row.team_b_player_ids
+    )
     await _cast(lobby.id, first[0], "de_nuke")  # only one vote, no auto-resolve
 
     async with async_session_maker() as db:

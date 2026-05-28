@@ -43,9 +43,7 @@ async def test_ingest_one_share_code_queues_match(
     assert created is True
 
     async with async_session_maker() as db:
-        m = (
-            await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
-        ).scalar_one()
+        m = (await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))).scalar_one()
         assert m.download_status == "queued"
         assert m.analysis_status == "pending"
         assert m.share_code == SHARE
@@ -64,24 +62,18 @@ async def test_ingest_one_share_code_discovery_only_inserts_skipped(
     _fake_get_match_info(monkeypatch, match_type=None)
 
     async with async_session_maker() as db:
-        created = await _ingest_one_share_code(
-            db, share_code=SHARE, discovery_only=True
-        )
+        created = await _ingest_one_share_code(db, share_code=SHARE, discovery_only=True)
     assert created is True
 
     async with async_session_maker() as db:
-        m = (
-            await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
-        ).scalar_one()
+        m = (await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))).scalar_one()
         assert m.download_status == "skipped"
         assert m.analysis_status == "skipped"
         assert m.share_code == SHARE
 
 
 @pytest.mark.asyncio
-async def test_ingest_wingman_skipped_at_gate(
-    clean_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_ingest_wingman_skipped_at_gate(clean_db, monkeypatch: pytest.MonkeyPatch) -> None:
     """With ingest_premier_only=True, wingman matches drop at the gc-bridge gate."""
     _fake_get_match_info(monkeypatch, match_type="wingman")
     from app.settings import get_settings
@@ -114,8 +106,6 @@ async def test_ingest_wingman_inserted_when_filter_off(
     assert created is True
 
     async with async_session_maker() as db:
-        m = (
-            await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))
-        ).scalar_one()
+        m = (await db.execute(select(Match).where(Match.steam_match_id == MATCH_ID))).scalar_one()
         assert m.match_type == "wingman"
         assert m.download_status == "queued"

@@ -389,9 +389,7 @@ async def get_last_lobby_roster(db: AsyncSession) -> list[int]:
 # the idempotency net for a single player's repeated/raced casts.
 
 
-async def _votes_for_step(
-    db: AsyncSession, *, lobby_id: int, step: int
-) -> list[tuple[int, str]]:
+async def _votes_for_step(db: AsyncSession, *, lobby_id: int, step: int) -> list[tuple[int, str]]:
     rows = (
         await db.execute(
             select(InhouseLobbyMapVote.player_steam_id, InhouseLobbyMapVote.map).where(
@@ -416,9 +414,7 @@ async def _vote_count_for_step(db: AsyncSession, *, lobby_id: int, step: int) ->
     ).scalar_one()
 
 
-def selection_step_and_remaining(
-    lobby: InhouseLobby, map_pool: list[str]
-) -> tuple[int, list[str]]:
+def selection_step_and_remaining(lobby: InhouseLobby, map_pool: list[str]) -> tuple[int, list[str]]:
     """Current selection step + the maps still in play for it.
 
     Veto: step = number of bans so far; remaining = pool − banned. Vote:
@@ -462,9 +458,7 @@ async def _resolve_selection(
 
 async def _lock_lobby(db: AsyncSession, lobby_id: int) -> InhouseLobby:
     lobby = (
-        await db.execute(
-            select(InhouseLobby).where(InhouseLobby.id == lobby_id).with_for_update()
-        )
+        await db.execute(select(InhouseLobby).where(InhouseLobby.id == lobby_id).with_for_update())
     ).scalar_one_or_none()
     if lobby is None:
         raise LobbyError(f"lobby {lobby_id} not found")

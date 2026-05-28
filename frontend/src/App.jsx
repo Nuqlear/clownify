@@ -17,6 +17,8 @@ import { Players } from "./pages/Players.jsx";
 import { PlayerProfile } from "./pages/PlayerProfile.jsx";
 import { Records } from "./pages/Records.jsx";
 import { Synergy } from "./pages/Synergy.jsx";
+import { Skins } from "./pages/Skins.jsx";
+import { CaseDetail } from "./pages/CaseDetail.jsx";
 import { Admin } from "./pages/Admin.jsx";
 import { Seasons as InhouseSeasons } from "./pages/AdminInhouse/Seasons.jsx";
 import { CreateLobby as InhouseCreateLobby } from "./pages/AdminInhouse/CreateLobby.jsx";
@@ -34,6 +36,8 @@ export default function App() {
         <Route path="/players/:steamId" element={<PlayerProfile />} />
         <Route path="/records" element={<Records />} />
         <Route path="/synergy" element={<Synergy />} />
+        <Route path="/skins" element={<ProtectedRoute><Skins /></ProtectedRoute>} />
+        <Route path="/skins/cases/:key" element={<ProtectedRoute><CaseDetail /></ProtectedRoute>} />
         <Route path="/onboarding" element={<ProtectedRoute><Onboarding /></ProtectedRoute>} />
         <Route path="/me" element={<ProtectedRoute><Me /></ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute requireAdmin><Admin /></ProtectedRoute>} />

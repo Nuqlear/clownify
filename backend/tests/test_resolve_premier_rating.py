@@ -64,8 +64,9 @@ def test_missing_side_keeps_before_drops_after() -> None:
 def test_probe_with_partial_nones_propagates() -> None:
     # If the demo carried before but not predicted_win, a winning player
     # ends up with after=None — better than fabricating a value.
-    probe = PremierRatingProbe(rating_before=10978, predicted_win=None,
-                                predicted_loss=10855, predicted_tie=11035)
+    probe = PremierRatingProbe(
+        rating_before=10978, predicted_win=None, predicted_loss=10855, predicted_tie=11035
+    )
     before, after = resolve_premier_rating(probe, "T", 13, 9)
     assert before == 10978
     assert after is None

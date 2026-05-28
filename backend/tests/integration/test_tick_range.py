@@ -51,74 +51,132 @@ async def seeded_tick_match(clean_db) -> AsyncIterator[int]:
     now = datetime.now(timezone.utc)
 
     async with async_session_maker() as db:
-        db.add_all([
-            Player(steam_id=PLAYER_A, display_name="A", is_friend=True),
-            Player(steam_id=PLAYER_B, display_name="B", is_friend=False),
-        ])
-        db.add(Match(
-            steam_match_id=match_id,
-            map="de_mirage",
-            played_at=now - timedelta(hours=1),
-            duration_seconds=1200,
-            final_score_t=1,
-            final_score_ct=1,
-            download_status="complete",
-            analysis_status="complete",
-        ))
+        db.add_all(
+            [
+                Player(steam_id=PLAYER_A, display_name="A", is_friend=True),
+                Player(steam_id=PLAYER_B, display_name="B", is_friend=False),
+            ]
+        )
+        db.add(
+            Match(
+                steam_match_id=match_id,
+                map="de_mirage",
+                played_at=now - timedelta(hours=1),
+                duration_seconds=1200,
+                final_score_t=1,
+                final_score_ct=1,
+                download_status="complete",
+                analysis_status="complete",
+            )
+        )
         await db.commit()
 
-        db.add_all([
-            MatchPlayer(match_id=match_id, steam_id=PLAYER_A, side_start="T", team_score=1),
-            MatchPlayer(match_id=match_id, steam_id=PLAYER_B, side_start="CT", team_score=1),
-        ])
-        db.add_all([
-            Round(
-                match_id=match_id, round_number=1, outcome="T_win", winner_side="T",
-                duration_seconds=85.0, start_tick=0, end_tick=500,
-            ),
-            Round(
-                match_id=match_id, round_number=2, outcome="CT_win", winner_side="CT",
-                duration_seconds=92.0, start_tick=600, end_tick=1200,
-            ),
-        ])
+        db.add_all(
+            [
+                MatchPlayer(match_id=match_id, steam_id=PLAYER_A, side_start="T", team_score=1),
+                MatchPlayer(match_id=match_id, steam_id=PLAYER_B, side_start="CT", team_score=1),
+            ]
+        )
+        db.add_all(
+            [
+                Round(
+                    match_id=match_id,
+                    round_number=1,
+                    outcome="T_win",
+                    winner_side="T",
+                    duration_seconds=85.0,
+                    start_tick=0,
+                    end_tick=500,
+                ),
+                Round(
+                    match_id=match_id,
+                    round_number=2,
+                    outcome="CT_win",
+                    winner_side="CT",
+                    duration_seconds=92.0,
+                    start_tick=600,
+                    end_tick=1200,
+                ),
+            ]
+        )
         # Round 1 events.
-        db.add(Kill(
-            match_id=match_id, round_number=1, tick=100,
-            killer_steam_id=PLAYER_A, victim_steam_id=PLAYER_B, weapon="ak47",
-        ))
-        db.add(Grenade(
-            match_id=match_id, round_number=1, tick_throw=80,
-            thrower_steam_id=PLAYER_A, grenade_type="smoke",
-            throw_position={"x": 0.0, "y": 0.0, "z": 0.0},
-        ))
-        db.add(Smoke(
-            match_id=match_id, round_number=1, thrower_steam_id=PLAYER_A,
-            tick_deployed=50, tick_expired=450,
-            center={"x": 0.0, "y": 0.0, "z": 0.0},
-        ))
-        db.add(Inferno(
-            match_id=match_id, round_number=1, thrower_steam_id=PLAYER_A,
-            tick_started=200, tick_ended=400,
-        ))
-        db.add(Damage(
-            match_id=match_id, round_number=1, tick=120,
-            attacker_steam_id=PLAYER_A, victim_steam_id=PLAYER_B,
-            weapon="hegrenade", damage=42,
-        ))
+        db.add(
+            Kill(
+                match_id=match_id,
+                round_number=1,
+                tick=100,
+                killer_steam_id=PLAYER_A,
+                victim_steam_id=PLAYER_B,
+                weapon="ak47",
+            )
+        )
+        db.add(
+            Grenade(
+                match_id=match_id,
+                round_number=1,
+                tick_throw=80,
+                thrower_steam_id=PLAYER_A,
+                grenade_type="smoke",
+                throw_position={"x": 0.0, "y": 0.0, "z": 0.0},
+            )
+        )
+        db.add(
+            Smoke(
+                match_id=match_id,
+                round_number=1,
+                thrower_steam_id=PLAYER_A,
+                tick_deployed=50,
+                tick_expired=450,
+                center={"x": 0.0, "y": 0.0, "z": 0.0},
+            )
+        )
+        db.add(
+            Inferno(
+                match_id=match_id,
+                round_number=1,
+                thrower_steam_id=PLAYER_A,
+                tick_started=200,
+                tick_ended=400,
+            )
+        )
+        db.add(
+            Damage(
+                match_id=match_id,
+                round_number=1,
+                tick=120,
+                attacker_steam_id=PLAYER_A,
+                victim_steam_id=PLAYER_B,
+                weapon="hegrenade",
+                damage=42,
+            )
+        )
         # Round 2 — flash only, no kills (kill-sparse round).
-        db.add(Flash(
-            match_id=match_id, round_number=2,
-            thrower_steam_id=PLAYER_A, tick_detonated=900,
-            affected_players=[
-                {"steam_id": PLAYER_B, "blind_duration_seconds": 1.5, "is_teammate": False},
-            ],
-        ))
+        db.add(
+            Flash(
+                match_id=match_id,
+                round_number=2,
+                thrower_steam_id=PLAYER_A,
+                tick_detonated=900,
+                affected_players=[
+                    {"steam_id": PLAYER_B, "blind_duration_seconds": 1.5, "is_teammate": False},
+                ],
+            )
+        )
         # Snapshots scattered across both rounds so frames come back.
         for tick in (40, 200, 400, 800, 900, 1000):
-            db.add(TickSnapshot(
-                match_id=match_id, tick=tick, steam_id=PLAYER_A,
-                x=0.0, y=0.0, z=0.0, yaw=0.0, pitch=0.0, is_alive=True,
-            ))
+            db.add(
+                TickSnapshot(
+                    match_id=match_id,
+                    tick=tick,
+                    steam_id=PLAYER_A,
+                    x=0.0,
+                    y=0.0,
+                    z=0.0,
+                    yaw=0.0,
+                    pitch=0.0,
+                    is_alive=True,
+                )
+            )
         await db.commit()
 
     yield match_id
@@ -131,9 +189,7 @@ async def test_tick_range_404_for_missing_match(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_tick_range_returns_full_payload(
-    seeded_tick_match: int, client: AsyncClient
-) -> None:
+async def test_tick_range_returns_full_payload(seeded_tick_match: int, client: AsyncClient) -> None:
     """A window inside round 1 returns all the seeded events for that round."""
     resp = await client.get(
         f"/api/match/{seeded_tick_match}/ticks", params={"start": 0, "end": 500}
@@ -158,9 +214,7 @@ async def test_tick_range_returns_full_payload(
 
 
 @pytest.mark.asyncio
-async def test_tick_range_kill_sparse_window(
-    seeded_tick_match: int, client: AsyncClient
-) -> None:
+async def test_tick_range_kill_sparse_window(seeded_tick_match: int, client: AsyncClient) -> None:
     """The bug: a window over round 2 (zero kills inside) used to return
     nothing because round inference ran off the kills table. The fix
     reads round bounds from the Round table, so the round-2 flash now
@@ -179,9 +233,7 @@ async def test_tick_range_kill_sparse_window(
 
 
 @pytest.mark.asyncio
-async def test_tick_range_span_events_overlap(
-    seeded_tick_match: int, client: AsyncClient
-) -> None:
+async def test_tick_range_span_events_overlap(seeded_tick_match: int, client: AsyncClient) -> None:
     """A window that intersects the smoke's lifetime even partially
     (deployed=50, expired=450, window=400-600) should include the smoke."""
     resp = await client.get(

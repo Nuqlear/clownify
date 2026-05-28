@@ -28,7 +28,13 @@ def test_kill_in_round_counts_as_kasted() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "assister_steamid": None},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "assister_steamid": None,
+                },
             ]
         )
     )
@@ -49,7 +55,13 @@ def test_assist_counts_as_kasted() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "assister_steamid": 3},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "assister_steamid": 3,
+                },
             ]
         )
     )
@@ -65,8 +77,20 @@ def test_traded_death_counts_as_kasted() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 99, "victim_steamid": 2, "assister_steamid": None},
-                {"round_num": 1, "tick": 150, "attacker_steamid": 3, "victim_steamid": 99, "assister_steamid": None},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 99,
+                    "victim_steamid": 2,
+                    "assister_steamid": None,
+                },
+                {
+                    "round_num": 1,
+                    "tick": 150,
+                    "attacker_steamid": 3,
+                    "victim_steamid": 99,
+                    "assister_steamid": None,
+                },
             ]
         )
     )
@@ -74,7 +98,12 @@ def test_traded_death_counts_as_kasted() -> None:
     rosters = {1: {2: Side.T, 3: Side.T, 99: Side.CT}}
     trades = [
         TradeEvent(
-            round_num=1, victim=2, victim_death_tick=100, original_killer=99, trader=3, trade_tick=150
+            round_num=1,
+            victim=2,
+            victim_death_tick=100,
+            original_killer=99,
+            trader=3,
+            trade_tick=150,
         )
     ]
     compute_kast(parsed, stats, rosters=rosters, trades=trades)
@@ -87,8 +116,20 @@ def test_multiple_rounds_accumulate() -> None:
     parsed = ParsedDemo(
         kills=_kills(
             [
-                {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 2, "assister_steamid": None},
-                {"round_num": 2, "tick": 200, "attacker_steamid": 1, "victim_steamid": 3, "assister_steamid": None},
+                {
+                    "round_num": 1,
+                    "tick": 100,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 2,
+                    "assister_steamid": None,
+                },
+                {
+                    "round_num": 2,
+                    "tick": 200,
+                    "attacker_steamid": 1,
+                    "victim_steamid": 3,
+                    "assister_steamid": None,
+                },
             ]
         )
     )

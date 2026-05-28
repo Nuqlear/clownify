@@ -21,6 +21,15 @@
 #   CounterStrikeSharp    v1.0.368        (with bundled .NET runtime)
 #   matchzy               0.8.15
 
+# ---- build stage: compile the clownify-skins CSS plugin to a .NET DLL ----
+# Kept in a separate stage so the dotnet SDK (~1GB) never lands in the final
+# image — only the published DLL + deps are copied forward.
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS skinbuild
+WORKDIR /src
+COPY clownify-skins/ ./clownify-skins/
+RUN dotnet publish clownify-skins/ClownifySkins.csproj -c Release -o /out
+
+
 FROM joedwards32/cs2:4.0.1
 
 # Pinned plugin versions. Bump together; matchzy releases are the
@@ -65,6 +74,18 @@ RUN apt-get update \
         "https://github.com/shobhit-pathak/MatchZy/releases/download/${MATCHZY_VERSION}/MatchZy-${MATCHZY_VERSION}.zip" \
     && chown -R steam:steam /opt/cs2-plugins \
     && chmod +x /usr/local/bin/cs2-entrypoint.sh
+
+# Stage the compiled clownify-skins plugin alongside the other archives; the
+# entrypoint copies it into the CSS plugins dir on boot (like the others).
+COPY --from=skinbuild --chown=steam:steam /out /opt/cs2-plugins/clownify-skins
+
+# clownify-skins gamedata: the byte signature for CAttributeList_SetOrAdd
+# AttributeValueByName — the native engine fn that paints gloves (gloves
+# aren't weapons, so the fallback-paintkit field dance doesn't reach them).
+# CSS loads every *.json in its gamedata dir; the entrypoint drops this one
+# in. VERSION-BRITTLE: this signature must be re-verified after CS2 server
+# updates (skins on weapons keep working; only gloves break if it drifts).
+COPY --chown=steam:steam clownify-skins/gamedata/clownify_skins.json /opt/cs2-plugins/clownify_skins.gamedata.json
 
 USER steam
 

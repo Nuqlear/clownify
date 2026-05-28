@@ -44,39 +44,165 @@ def _fake_parsed_demo() -> ParsedDemo:
     kills = pl.DataFrame(
         [
             # Round 1 — friend 1 gets a 3K (a triple).
-            {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "headshot": True, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
-            {"round_num": 1, "tick": 110, "attacker_steamid": 1, "victim_steamid": 22, "victim_side": "CT", "weapon": "ak47", "headshot": False, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
-            {"round_num": 1, "tick": 120, "attacker_steamid": 1, "victim_steamid": 3,  "victim_side": "CT", "weapon": "ak47", "headshot": False, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": 2, "flash_assister_steamid": None},
+            {
+                "round_num": 1,
+                "tick": 100,
+                "attacker_steamid": 1,
+                "victim_steamid": 21,
+                "victim_side": "CT",
+                "weapon": "ak47",
+                "headshot": True,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
+            {
+                "round_num": 1,
+                "tick": 110,
+                "attacker_steamid": 1,
+                "victim_steamid": 22,
+                "victim_side": "CT",
+                "weapon": "ak47",
+                "headshot": False,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
+            {
+                "round_num": 1,
+                "tick": 120,
+                "attacker_steamid": 1,
+                "victim_steamid": 3,
+                "victim_side": "CT",
+                "weapon": "ak47",
+                "headshot": False,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": 2,
+                "flash_assister_steamid": None,
+            },
             # Round 2 — friend 2 dies to non-friend 21.
-            {"round_num": 2, "tick": 200, "attacker_steamid": 21, "victim_steamid": 2, "victim_side": "T", "weapon": "awp", "headshot": True, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            {
+                "round_num": 2,
+                "tick": 200,
+                "attacker_steamid": 21,
+                "victim_steamid": 2,
+                "victim_side": "T",
+                "weapon": "awp",
+                "headshot": True,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
             # Round 3 — non-friend 22 wallbangs friend 1.
-            {"round_num": 3, "tick": 300, "attacker_steamid": 22, "victim_steamid": 1, "victim_side": "T", "weapon": "ak47", "headshot": False, "penetrated": True, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            {
+                "round_num": 3,
+                "tick": 300,
+                "attacker_steamid": 22,
+                "victim_steamid": 1,
+                "victim_side": "T",
+                "weapon": "ak47",
+                "headshot": False,
+                "penetrated": True,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
         ],
         schema_overrides={"assister_steamid": pl.Int64, "flash_assister_steamid": pl.Int64},
     )
 
     damages = pl.DataFrame(
         [
-            {"round_num": 1, "tick": 100, "attacker_steamid": 1,  "victim_steamid": 21, "weapon": "ak47", "dmg_health": 100, "attacker_side": "T"},
-            {"round_num": 1, "tick": 110, "attacker_steamid": 1,  "victim_steamid": 22, "weapon": "ak47", "dmg_health": 100, "attacker_side": "T"},
-            {"round_num": 1, "tick": 120, "attacker_steamid": 1,  "victim_steamid": 3,  "weapon": "ak47", "dmg_health":  85, "attacker_side": "T"},
-            {"round_num": 2, "tick": 200, "attacker_steamid": 21, "victim_steamid": 2,  "weapon": "awp",  "dmg_health": 100, "attacker_side": "CT"},
-            {"round_num": 3, "tick": 300, "attacker_steamid": 22, "victim_steamid": 1,  "weapon": "ak47", "dmg_health":  90, "attacker_side": "CT"},
+            {
+                "round_num": 1,
+                "tick": 100,
+                "attacker_steamid": 1,
+                "victim_steamid": 21,
+                "weapon": "ak47",
+                "dmg_health": 100,
+                "attacker_side": "T",
+            },
+            {
+                "round_num": 1,
+                "tick": 110,
+                "attacker_steamid": 1,
+                "victim_steamid": 22,
+                "weapon": "ak47",
+                "dmg_health": 100,
+                "attacker_side": "T",
+            },
+            {
+                "round_num": 1,
+                "tick": 120,
+                "attacker_steamid": 1,
+                "victim_steamid": 3,
+                "weapon": "ak47",
+                "dmg_health": 85,
+                "attacker_side": "T",
+            },
+            {
+                "round_num": 2,
+                "tick": 200,
+                "attacker_steamid": 21,
+                "victim_steamid": 2,
+                "weapon": "awp",
+                "dmg_health": 100,
+                "attacker_side": "CT",
+            },
+            {
+                "round_num": 3,
+                "tick": 300,
+                "attacker_steamid": 22,
+                "victim_steamid": 1,
+                "weapon": "ak47",
+                "dmg_health": 90,
+                "attacker_side": "CT",
+            },
         ]
     )
 
     rounds = pl.DataFrame(
         [
-            {"round_num": 1, "winner": "T",  "round_end_reason": "elim", "start_tick":   10, "end_tick":  200, "tickrate": 64},
-            {"round_num": 2, "winner": "CT", "round_end_reason": "elim", "start_tick":  300, "end_tick":  500, "tickrate": 64},
-            {"round_num": 3, "winner": "CT", "round_end_reason": "elim", "start_tick":  600, "end_tick":  800, "tickrate": 64},
+            {
+                "round_num": 1,
+                "winner": "T",
+                "round_end_reason": "elim",
+                "start_tick": 10,
+                "end_tick": 200,
+                "tickrate": 64,
+            },
+            {
+                "round_num": 2,
+                "winner": "CT",
+                "round_end_reason": "elim",
+                "start_tick": 300,
+                "end_tick": 500,
+                "tickrate": 64,
+            },
+            {
+                "round_num": 3,
+                "winner": "CT",
+                "round_end_reason": "elim",
+                "start_tick": 600,
+                "end_tick": 800,
+                "tickrate": 64,
+            },
         ]
     )
 
     grenades = pl.DataFrame(
         [
-            {"round_num": 1, "tick":  50, "thrower_steamid": 1, "grenade_type": "smoke"},
-            {"round_num": 1, "tick":  80, "thrower_steamid": 2, "grenade_type": "hegrenade"},
+            {"round_num": 1, "tick": 50, "thrower_steamid": 1, "grenade_type": "smoke"},
+            {"round_num": 1, "tick": 80, "thrower_steamid": 2, "grenade_type": "hegrenade"},
         ]
     )
 
@@ -105,7 +231,6 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-
             )
         )
         await db.commit()
@@ -122,7 +247,9 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
 
         # Per-player stats exist for everyone who appeared in the demo.
         player_stat_count = await db.scalar(
-            select(func.count()).select_from(MatchPlayerStats).where(MatchPlayerStats.match_id == match_id)
+            select(func.count())
+            .select_from(MatchPlayerStats)
+            .where(MatchPlayerStats.match_id == match_id)
         )
         assert player_stat_count == 5  # 1, 2, 3, 21, 22
 
@@ -156,10 +283,14 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
         # round-spread triples no longer surface.) Friend 2 has no notable
         # event in this fixture.
         highlights = (
-            await db.execute(
-                select(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
+            (
+                await db.execute(
+                    select(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         assert len(highlights) >= 1
         # Every highlight's primary actor must be a friend.
@@ -168,8 +299,7 @@ async def test_full_pipeline_writes_expected_rows(clean_db, monkeypatch) -> None
 
         # Specifically: friend 1's burst should be present.
         bursts = [
-            h for h in highlights
-            if h.type == "multi_kill_3_in_5s" and h.player_steam_id == 1
+            h for h in highlights if h.type == "multi_kill_3_in_5s" and h.player_steam_id == 1
         ]
         assert len(bursts) == 1
         assert bursts[0].round_number == 1
@@ -197,7 +327,6 @@ async def test_reparse_is_idempotent(clean_db, monkeypatch) -> None:
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-
             )
         )
         await db.commit()
@@ -210,10 +339,14 @@ async def test_reparse_is_idempotent(clean_db, monkeypatch) -> None:
             select(func.count()).select_from(Kill).where(Kill.match_id == match_id)
         )
         first_stat_count = await db.scalar(
-            select(func.count()).select_from(MatchPlayerStats).where(MatchPlayerStats.match_id == match_id)
+            select(func.count())
+            .select_from(MatchPlayerStats)
+            .where(MatchPlayerStats.match_id == match_id)
         )
         first_highlight_count = await db.scalar(
-            select(func.count()).select_from(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
+            select(func.count())
+            .select_from(HighlightCandidate)
+            .where(HighlightCandidate.match_id == match_id)
         )
 
         # Reset to pending so process_match runs again.
@@ -232,10 +365,14 @@ async def test_reparse_is_idempotent(clean_db, monkeypatch) -> None:
             select(func.count()).select_from(Kill).where(Kill.match_id == match_id)
         )
         second_stat_count = await db.scalar(
-            select(func.count()).select_from(MatchPlayerStats).where(MatchPlayerStats.match_id == match_id)
+            select(func.count())
+            .select_from(MatchPlayerStats)
+            .where(MatchPlayerStats.match_id == match_id)
         )
         second_highlight_count = await db.scalar(
-            select(func.count()).select_from(HighlightCandidate).where(HighlightCandidate.match_id == match_id)
+            select(func.count())
+            .select_from(HighlightCandidate)
+            .where(HighlightCandidate.match_id == match_id)
         )
 
     assert second_kill_count == first_kill_count
@@ -262,7 +399,6 @@ async def test_pipeline_marks_failed_on_parse_error(clean_db, monkeypatch) -> No
                 played_at=datetime.now(timezone.utc),
                 download_status="complete",
                 analysis_status="running",
-
             )
         )
         await db.commit()
@@ -288,25 +424,102 @@ def _fake_parsed_demo_with_bots() -> ParsedDemo:
     kills = pl.DataFrame(
         [
             # Real player 1 gets a couple of kills.
-            {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21, "victim_side": "CT", "weapon": "ak47", "headshot": True, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            {
+                "round_num": 1,
+                "tick": 100,
+                "attacker_steamid": 1,
+                "victim_steamid": 21,
+                "victim_side": "CT",
+                "weapon": "ak47",
+                "headshot": True,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
             # Bot 0 kills real player 2 — bot as attacker.
-            {"round_num": 1, "tick": 110, "attacker_steamid": 0, "victim_steamid": 2, "victim_side": "T",  "weapon": "ak47", "headshot": False, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            {
+                "round_num": 1,
+                "tick": 110,
+                "attacker_steamid": 0,
+                "victim_steamid": 2,
+                "victim_side": "T",
+                "weapon": "ak47",
+                "headshot": False,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
             # Real player 3 kills bot 999 — bot as victim.
-            {"round_num": 2, "tick": 200, "attacker_steamid": 3, "victim_steamid": 999, "victim_side": "CT", "weapon": "awp",  "headshot": True, "penetrated": False, "thrusmoke": False, "noscope": False, "assister_steamid": None, "flash_assister_steamid": None},
+            {
+                "round_num": 2,
+                "tick": 200,
+                "attacker_steamid": 3,
+                "victim_steamid": 999,
+                "victim_side": "CT",
+                "weapon": "awp",
+                "headshot": True,
+                "penetrated": False,
+                "thrusmoke": False,
+                "noscope": False,
+                "assister_steamid": None,
+                "flash_assister_steamid": None,
+            },
         ],
         schema_overrides={"assister_steamid": pl.Int64, "flash_assister_steamid": pl.Int64},
     )
     damages = pl.DataFrame(
         [
-            {"round_num": 1, "tick": 100, "attacker_steamid": 1, "victim_steamid": 21,  "weapon": "ak47", "dmg_health": 100, "attacker_side": "T"},
-            {"round_num": 1, "tick": 110, "attacker_steamid": 0, "victim_steamid": 2,   "weapon": "ak47", "dmg_health": 100, "attacker_side": "CT"},
-            {"round_num": 2, "tick": 200, "attacker_steamid": 3, "victim_steamid": 999, "weapon": "awp",  "dmg_health": 100, "attacker_side": "T"},
+            {
+                "round_num": 1,
+                "tick": 100,
+                "attacker_steamid": 1,
+                "victim_steamid": 21,
+                "weapon": "ak47",
+                "dmg_health": 100,
+                "attacker_side": "T",
+            },
+            {
+                "round_num": 1,
+                "tick": 110,
+                "attacker_steamid": 0,
+                "victim_steamid": 2,
+                "weapon": "ak47",
+                "dmg_health": 100,
+                "attacker_side": "CT",
+            },
+            {
+                "round_num": 2,
+                "tick": 200,
+                "attacker_steamid": 3,
+                "victim_steamid": 999,
+                "weapon": "awp",
+                "dmg_health": 100,
+                "attacker_side": "T",
+            },
         ]
     )
     rounds = pl.DataFrame(
         [
-            {"round_num": 1, "winner": "T",  "round_end_reason": "elim", "start_tick":  10, "end_tick": 200, "tickrate": 64},
-            {"round_num": 2, "winner": "T",  "round_end_reason": "elim", "start_tick": 300, "end_tick": 500, "tickrate": 64},
+            {
+                "round_num": 1,
+                "winner": "T",
+                "round_end_reason": "elim",
+                "start_tick": 10,
+                "end_tick": 200,
+                "tickrate": 64,
+            },
+            {
+                "round_num": 2,
+                "winner": "T",
+                "round_end_reason": "elim",
+                "start_tick": 300,
+                "end_tick": 500,
+                "tickrate": 64,
+            },
         ]
     )
     grenades = pl.DataFrame(
@@ -318,9 +531,7 @@ def _fake_parsed_demo_with_bots() -> ParsedDemo:
 
 
 @pytest.mark.asyncio
-async def test_inhouse_filters_bots_from_aggregates_but_keeps_events(
-    clean_db, monkeypatch
-) -> None:
+async def test_inhouse_filters_bots_from_aggregates_but_keeps_events(clean_db, monkeypatch) -> None:
     """Inhouse demo with bot steamids: aggregates roster-only, events keep bots.
 
     Walks the same `process_match` path as the other tests but with
@@ -334,9 +545,7 @@ async def test_inhouse_filters_bots_from_aggregates_but_keeps_events(
         kills in solo-test demos.
     """
     match_id = TEST_MATCH_ID_BASE + 4
-    monkeypatch.setattr(
-        parser_worker, "parse_demo", lambda path: _fake_parsed_demo_with_bots()
-    )
+    monkeypatch.setattr(parser_worker, "parse_demo", lambda path: _fake_parsed_demo_with_bots())
 
     team_a = [1, 2, 3]
     team_b = [21, 22]
@@ -394,27 +603,25 @@ async def test_inhouse_filters_bots_from_aggregates_but_keeps_events(
         stat_steamids = set(
             (
                 await db.execute(
-                    select(MatchPlayerStats.steam_id).where(
-                        MatchPlayerStats.match_id == match_id
-                    )
+                    select(MatchPlayerStats.steam_id).where(MatchPlayerStats.match_id == match_id)
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
         )
-        assert stat_steamids <= roster, (
-            f"match_player_stats {stat_steamids} not a subset of roster {roster}"
-        )
-        assert 0 not in stat_steamids and 999 not in stat_steamids, (
-            f"bot steamids leaked into match_player_stats: {stat_steamids}"
-        )
+        assert (
+            stat_steamids <= roster
+        ), f"match_player_stats {stat_steamids} not a subset of roster {roster}"
+        assert (
+            0 not in stat_steamids and 999 not in stat_steamids
+        ), f"bot steamids leaked into match_player_stats: {stat_steamids}"
         # Sanity: the real players who DID appear in events made it through.
         assert {1, 2, 3, 21} <= stat_steamids
 
         # kills table: bot rows preserved (raw BigInteger columns, no FK).
         all_kills = (
             await db.execute(
-                select(Kill.killer_steam_id, Kill.victim_steam_id).where(
-                    Kill.match_id == match_id
-                )
+                select(Kill.killer_steam_id, Kill.victim_steam_id).where(Kill.match_id == match_id)
             )
         ).all()
         killers = {k for k, _ in all_kills}

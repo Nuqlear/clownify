@@ -70,6 +70,7 @@ from app.models.inhouse_lobby import InhouseLobby
 from app.models.match import Match
 from app.models.match_status import AnalysisStatus, DownloadStatus
 from app.models.player import Player
+from app.services.economy_service import credit_balance_for_inhouse_match
 from app.services.rating_service import apply_inhouse_rating
 
 log = logging.getLogger(__name__)
@@ -491,6 +492,19 @@ async def process_match(match_id: int) -> None:
             except Exception:
                 log.exception(
                     "parser: inhouse rating update failed for match=%s "
+                    "(parse output is committed regardless)",
+                    match_id,
+                )
+
+            # Skin-economy win/draw payout. Separate try so a rating failure
+            # doesn't skip the credit and vice-versa; both are idempotent and
+            # log-and-continue (never roll back the parse).
+            try:
+                async with async_session_maker() as db:
+                    await credit_balance_for_inhouse_match(db, match_id=match_id)
+            except Exception:
+                log.exception(
+                    "parser: inhouse balance credit failed for match=%s "
                     "(parse output is committed regardless)",
                     match_id,
                 )

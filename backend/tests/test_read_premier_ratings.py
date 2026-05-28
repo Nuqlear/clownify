@@ -50,10 +50,12 @@ def _row(steamid: int, ranking: object, w: object, loss: object, t: object) -> d
 
 
 def test_happy_path_extracts_all_players(monkeypatch: pytest.MonkeyPatch) -> None:
-    df = pd.DataFrame([
-        _row(76561198000000001, 10978, 11461, 10855, 11035),
-        _row(76561198000000002, 10356, 10798, 10247, 10414),
-    ])
+    df = pd.DataFrame(
+        [
+            _row(76561198000000001, 10978, 11461, 10855, 11035),
+            _row(76561198000000002, 10356, 10798, 10247, 10414),
+        ]
+    )
     _install_fake(monkeypatch, df)
     out = parser.read_premier_ratings("/fake/demo.dem")
     assert set(out.keys()) == {76561198000000001, 76561198000000002}
@@ -91,13 +93,15 @@ def test_nan_values_coerce_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
     # Build the frame column-wise with explicit dtypes so the float NaN in
     # the ranking column doesn't promote steamid to float64 (which would
     # silently lose the bottom bits of a 64-bit Steam ID).
-    df = pd.DataFrame({
-        "steamid": pd.Series([76561198000000001], dtype="int64"),
-        RANK_COL: pd.Series([float("nan")], dtype="float64"),
-        WIN_COL: pd.Series([11461], dtype="int64"),
-        LOSS_COL: pd.Series([10855], dtype="int64"),
-        TIE_COL: pd.Series([11035], dtype="int64"),
-    })
+    df = pd.DataFrame(
+        {
+            "steamid": pd.Series([76561198000000001], dtype="int64"),
+            RANK_COL: pd.Series([float("nan")], dtype="float64"),
+            WIN_COL: pd.Series([11461], dtype="int64"),
+            LOSS_COL: pd.Series([10855], dtype="int64"),
+            TIE_COL: pd.Series([11035], dtype="int64"),
+        }
+    )
     _install_fake(monkeypatch, df)
     out = parser.read_premier_ratings("/fake/demo.dem")
     probe = out[76561198000000001]
@@ -150,10 +154,18 @@ def test_keyboard_interrupt_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_non_int_steamid_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
-    df = pd.DataFrame([
-        {"steamid": "not-an-int", RANK_COL: 10978, WIN_COL: 11461, LOSS_COL: 10855, TIE_COL: 11035},
-        _row(76561198000000002, 10356, 10798, 10247, 10414),
-    ])
+    df = pd.DataFrame(
+        [
+            {
+                "steamid": "not-an-int",
+                RANK_COL: 10978,
+                WIN_COL: 11461,
+                LOSS_COL: 10855,
+                TIE_COL: 11035,
+            },
+            _row(76561198000000002, 10356, 10798, 10247, 10414),
+        ]
+    )
     _install_fake(monkeypatch, df)
     out = parser.read_premier_ratings("/fake/demo.dem")
     assert list(out.keys()) == [76561198000000002]

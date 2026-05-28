@@ -38,7 +38,9 @@ def test_path_with_quote_is_escaped() -> None:
     # Path is quoted with the inner apostrophe split out the shlex way.
     assert "ad" in decoded and "am/match.dem" in decoded
     # No literal `+playdemo /demos/ad'am/match.dem` (would break parsing).
-    assert "/demos/ad'am/match.dem" not in decoded.split(" +demo_goto")[0].replace("'", "X").replace("X", "'", 1)
+    assert "/demos/ad'am/match.dem" not in decoded.split(" +demo_goto")[0].replace(
+        "'", "X"
+    ).replace("X", "'", 1)
 
 
 def test_zero_tick_is_valid() -> None:

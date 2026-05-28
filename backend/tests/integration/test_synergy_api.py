@@ -77,8 +77,12 @@ async def seeded(clean_db) -> AsyncIterator[None]:
             await db.commit()
             db.add_all(
                 [
-                    MatchPlayer(match_id=mid, steam_id=FRIEND_A, side_start="T", team_score=t_score),
-                    MatchPlayer(match_id=mid, steam_id=FRIEND_B, side_start="T", team_score=t_score),
+                    MatchPlayer(
+                        match_id=mid, steam_id=FRIEND_A, side_start="T", team_score=t_score
+                    ),
+                    MatchPlayer(
+                        match_id=mid, steam_id=FRIEND_B, side_start="T", team_score=t_score
+                    ),
                     MatchPlayer(
                         match_id=mid, steam_id=OPPONENT, side_start="CT", team_score=ct_score
                     ),

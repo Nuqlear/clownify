@@ -22,6 +22,17 @@ class PatchPlayerRequest(BaseModel):
     is_admin: bool | None = None
 
 
+class SetBalanceRequest(BaseModel):
+    """Admin → POST /api/admin/players/:steam_id/balance."""
+
+    balance: int = Field(..., ge=0)
+
+
+class SetBalanceResponse(BaseModel):
+    steam_id: str
+    balance: int
+
+
 class AdminPlayerRead(BaseModel):
     """Admin's view of one registered player (richer than the public profile)."""
 
