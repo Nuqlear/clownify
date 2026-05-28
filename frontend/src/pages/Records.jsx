@@ -26,6 +26,7 @@ import { DateRangePicker } from "../components/DateRangePicker.jsx";
 import { FriendFilter } from "../components/FriendFilter.jsx";
 import { MapMultiSelect } from "../components/MapMultiSelect.jsx";
 import { Card } from "../components/ui/Card.jsx";
+import { Coin } from "../components/ui/Coin.jsx";
 import { Avatar } from "../components/ui/Avatar.jsx";
 import { SectionHeader } from "../components/ui/SectionHeader.jsx";
 import { ErrorBox, Loading } from "../components/Loading.jsx";
@@ -382,6 +383,20 @@ function valueColor(tone) {
   return "var(--fg-0)";
 }
 
+// Renders a holder's value string, prefixing the currency mark when the record
+// is a money record (unit "coins") so prices match the rest of the app.
+function RecordValue({ record, holder, coinSize }) {
+  if (record.unit === "coins") {
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+        <Coin size={coinSize} />
+        {holder.value_display}
+      </span>
+    );
+  }
+  return holder.value_display;
+}
+
 function MarqueeTile({ record, tone }) {
   const h = record.holders[0];
   return (
@@ -397,7 +412,7 @@ function MarqueeTile({ record, tone }) {
           lineHeight: 1.05,
         }}
       >
-        {h.value_display}
+        <RecordValue record={record} holder={h} coinSize={22} />
       </div>
       <HolderChip holder={h} />
     </Card>
@@ -447,7 +462,7 @@ function RecordRow({ record, tone, last }) {
           flexShrink: 0,
         }}
       >
-        {h.value_display}
+        <RecordValue record={record} holder={h} />
       </span>
       <HolderChip holder={h} compact />
     </RowShell>

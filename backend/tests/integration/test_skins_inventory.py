@@ -235,9 +235,13 @@ async def test_sell_skins_bulk_sells_owned_and_skips_others(
     assert balance == 200
 
     async with async_session_maker() as db:
-        assert (await db.get(PlayerSkin, a_id)).consumed_at is not None
-        assert (await db.get(PlayerSkin, b_id)).consumed_at is not None
-        assert (await db.get(PlayerSkin, other_id)).consumed_at is None  # PB's untouched
+        skin_a = await db.get(PlayerSkin, a_id)
+        skin_b = await db.get(PlayerSkin, b_id)
+        skin_other = await db.get(PlayerSkin, other_id)
+        assert skin_a is not None and skin_b is not None and skin_other is not None
+        assert skin_a.consumed_at is not None
+        assert skin_b.consumed_at is not None
+        assert skin_other.consumed_at is None  # PB's untouched
         # selling the now-consumed ids again is a no-op (no double credit)
         sold2, credited2, _ = await sell_skins(db, steam_id=PA, player_skin_ids=[a_id, b_id])
     assert sold2 == 0 and credited2 == 0

@@ -42,6 +42,7 @@ from app.models.inhouse_rating_history import InhouseRatingHistory
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player import Player
+from app.models.player_skin import PlayerSkin
 from app.models.stats import MatchPlayerStats
 from app.schemas.records import Record, RecordHolder, RecordSection, RecordsResponse
 from app.services._sqlx import (
@@ -75,6 +76,15 @@ def _fmt_clutch(value: float) -> str:
 
 def _fmt_elo(value: float) -> str:
     return f"{int(value)} elo"
+
+
+def _fmt_coins(dollars: float) -> str:
+    """Currency display — mirrors the frontend ``fmtCoins`` (grouped, 2 dp).
+
+    ``player_skin.price`` is in integer USD cents; the caller divides by 100
+    before handing the value here.
+    """
+    return f"{dollars:,.2f}"
 
 
 # --------------------------------------------------------------- registries
@@ -441,6 +451,93 @@ async def _inhouse_award_records(
     return out
 
 
+async def _skins_records(
+    db: AsyncSession,
+    *,
+    friend_ids: list[int] | None,
+) -> list[Record]:
+    """Lifetime skin-inventory totals: most skins owned + highest inventory value.
+
+    Skins are inventory state, not match-derived — they carry no date / map /
+    season / match-type dimension, so these records are all-time regardless of
+    those filters. The friend filter still applies: it narrows *who* is ranked,
+    which is meaningful here (consistent with the SQL lifetime records, which
+    filter on the holder). Only active (un-consumed) skins count; ``price`` is
+    the cents snapshot taken at grant time.
+    """
+    conds: list[ColumnElement[bool]] = [
+        Player.is_friend.is_(True),
+        PlayerSkin.consumed_at.is_(None),
+    ]
+    if friend_ids:
+        conds.append(Player.steam_id.in_(friend_ids))
+
+    rows = (
+        await db.execute(
+            select(
+                Player.steam_id,
+                Player.display_name,
+                Player.alias,
+                Player.avatar_url,
+                func.count(PlayerSkin.id).label("cnt"),
+                func.coalesce(func.sum(PlayerSkin.price), 0).label("val"),
+            )
+            .select_from(Player)
+            .join(PlayerSkin, PlayerSkin.player_steam_id == Player.steam_id)
+            .where(*conds)
+            .group_by(Player.steam_id)
+        )
+    ).all()
+    if not rows:
+        return []
+
+    def _record(
+        key: str,
+        label: str,
+        unit: str,
+        metric: Callable[[Any], float],
+        display: Callable[[float], str],
+    ) -> Record | None:
+        ranked = sorted(
+            (r for r in rows if metric(r) > 0),
+            key=lambda r: (-metric(r), int(r.steam_id)),
+        )[:5]
+        holders = [
+            RecordHolder(
+                rank=i + 1,
+                steam_id=str(r.steam_id),
+                display_name=r.display_name,
+                alias=r.alias,
+                avatar_url=r.avatar_url,
+                value=metric(r),
+                value_display=display(metric(r)),
+            )
+            for i, r in enumerate(ranked)
+        ]
+        return Record(key=key, label=label, unit=unit, holders=holders) if holders else None
+
+    out: list[Record] = []
+    for rec in (
+        _record(
+            "total_skins",
+            "Most skins owned",
+            "skins",
+            lambda r: float(r.cnt),
+            lambda v: _format(v, "skins", 0),
+        ),
+        _record(
+            "total_skins_value",
+            "Highest inventory value",
+            "coins",
+            lambda r: float(r.val) / 100.0,
+            _fmt_coins,
+        ),
+    ):
+        if rec is not None:
+            out.append(rec)
+    return out
+
+
 async def _lifetime_section(
     db: AsyncSession,
     base_conditions: list[ColumnElement[bool]],
@@ -515,6 +612,12 @@ async def _lifetime_section(
                 friend_ids=friend_ids,
             )
         )
+
+    # Skin-inventory totals are all-time current ownership — inventory has no
+    # date / map / season / match-type dimension, so they're emitted regardless
+    # of those filters (an all-time number is the honest reading of "lifetime
+    # total"). The friend filter still narrows *who* is ranked.
+    records.extend(await _skins_records(db, friend_ids=friend_ids))
     return RecordSection(key="lifetime_totals", label="Lifetime Totals", records=records)
 
 

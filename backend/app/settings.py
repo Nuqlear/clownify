@@ -203,16 +203,16 @@ class Settings(BaseSettings):
     # One-time grant the first time a player's wallet is touched. Recorded as
     # a ``starter`` ledger row so ``balance == SUM(ledger)`` always holds. Set
     # to 0 for no starter grant (reads then never write).
-    economy_starter_balance: int = 5000  # $50
+    economy_starter_balance: int = 20000  # $200
     # Per-event earn payouts. Both members of the winning inhouse team get
     # ``win_payout``; a drawn match pays ``draw_payout`` to everyone.
-    economy_win_payout: int = 2000  # $20
+    economy_win_payout: int = 5000  # $50
     economy_draw_payout: int = 1000  # $10
     # Crown / clown payouts, credited once at award settlement.
-    economy_crown_payout: int = 2000  # $20
-    economy_clown_payout: int = 2000  # $20
+    economy_crown_payout: int = 5000  # $50
+    economy_clown_payout: int = 5000  # $50
     # Paid once per match to a participant who casts a vote (clown/mvp).
-    economy_vote_payout: int = 1000  # $10
+    economy_vote_payout: int = 2500  # $25
 
     # Crown/clown awards are credited exactly once, at settlement: when both
     # award categories have reached quorum AND this window has elapsed since
