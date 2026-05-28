@@ -195,6 +195,17 @@ class DuelRow(BaseModel):
     blind_seconds: float  # total blind time delivered to this victim
 
 
+class GrenadeFlashedPlayer(BaseModel):
+    steam_id: str
+    blind_duration_seconds: float
+    relation: str  # "enemy" | "team" | "self"
+
+
+class GrenadeDamageRecipient(BaseModel):
+    steam_id: str
+    damage: int
+
+
 class GrenadeRead(BaseModel):
     id: int
     round_number: int
@@ -216,6 +227,11 @@ class GrenadeRead(BaseModel):
     teammates_flashed: int | None = None
     self_flashed: int | None = None
     flash_duration_total: float | None = None
+
+    # Per-victim breakdown so the UI can name who was hit. `flashed_players`
+    # populated for flashbangs, `damage_recipients` for HE/molotov/incendiary.
+    flashed_players: list[GrenadeFlashedPlayer] | None = None
+    damage_recipients: list[GrenadeDamageRecipient] | None = None
 
 
 class HighlightRead(BaseModel):

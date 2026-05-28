@@ -13,7 +13,9 @@ import { Icon } from "../../components/ui/Icon.jsx";
 import { Empty, Loading } from "../../components/Loading.jsx";
 import { RoundFilter } from "../../components/RoundFilter.jsx";
 import { fmtDuration } from "../../lib/format.js";
+import { sideSwitchRounds } from "../../lib/teams.js";
 import { codecs, useQueryState } from "../../lib/useQueryState.js";
+import { HalftimeRow } from "./Kills.jsx";
 import { SortHeader, useSort } from "./_sort.jsx";
 
 const MatchReplay = lazy(() =>
@@ -62,6 +64,11 @@ export function RoundReplays({ match }) {
     if (filterRounds.length > 0) r = r.filter((x) => filterRounds.includes(x.round_number));
     return sort.apply(r, COLUMNS);
   }, [match.rounds, filterRounds, sort.key, sort.direction]);
+
+  // Halftime/OT divider rows show only when sorted by round ascending so they
+  // mark a meaningful before/after split (same convention as Kills/Nades).
+  const swapRounds = useMemo(() => new Set(sideSwitchRounds(match.rounds ?? [])), [match.rounds]);
+  const showDividers = sort.key === "round_number" && sort.direction === "asc";
 
   if (!match.rounds || match.rounds.length === 0) {
     return <Empty>no rounds recorded for this match yet.</Empty>;
@@ -115,8 +122,12 @@ export function RoundReplays({ match }) {
               const bottom = last && !isOpen ? "none" : "1px solid var(--border)";
               const wt = WIN_TYPE[r.win_type ?? ""] ?? null;
               const canReplay = r.start_tick != null && r.end_tick != null;
+              const prev = i > 0 ? rows[i - 1] : null;
+              const crossedSwap =
+                showDividers && prev && r.round_number !== prev.round_number && swapRounds.has(r.round_number);
               return (
                 <Fragment key={r.round_number}>
+                  {crossedSwap && <HalftimeRow round={r.round_number} cols={COLUMNS.length} />}
                   <tr>
                     <td style={cell(bottom, "var(--fg-3)")}>{i + 1}</td>
                     <td style={{ ...cell(bottom), color: "var(--fg-0)", fontWeight: 600 }}>

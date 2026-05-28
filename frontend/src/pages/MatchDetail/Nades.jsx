@@ -304,7 +304,7 @@ export function Nades({ match }) {
                         </span>
                       </Td>
                       <Td>
-                        <EffectCell grenade={g} />
+                        <EffectCell grenade={g} players={players} />
                       </Td>
                     </tr>
                   </Fragment>
@@ -747,41 +747,86 @@ function Sc({ children, bb, mono, align = "right", color = "var(--fg-1)" }) {
   );
 }
 
-function EffectCell({ grenade }) {
+// Relation → name color. Enemies are the "good" outcome (accent), team and
+// self are warnings (friendly fire / self-flash).
+const RELATION_COLOR = {
+  enemy: "var(--accent)",
+  team: "var(--orange-400)",
+  self: "var(--fg-muted)",
+};
+
+// Side comparison between thrower and victim at this round — molotov/HE damage
+// rows don't carry an is_teammate flag, so derive friendly-fire client-side
+// the same way the radar colours players.
+function damageRelation(throwerId, victimId, players, round) {
+  if (String(throwerId) === String(victimId)) return "self";
+  const t = players[throwerId];
+  const v = players[victimId];
+  if (!t || !v) return "enemy";
+  const ts = playerSideAt(t.side_start, round);
+  const vs = playerSideAt(v.side_start, round);
+  return ts && vs && ts === vs ? "team" : "enemy";
+}
+
+// Inline victim chip: nickname (relation-coloured) + a metric (blind seconds
+// or damage). Falls back to the raw steam_id for non-roster players.
+function VictimChip({ player, steamId, value, color }) {
+  const name = player ? displayName(player) : steamId;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "baseline", gap: 3 }}>
+      <span style={{ color }}>{name}</span>
+      {value != null && <span style={{ color: "var(--fg-3)" }}>{value}</span>}
+    </span>
+  );
+}
+
+const effectListStyle = {
+  display: "inline-flex",
+  flexWrap: "wrap",
+  alignItems: "baseline",
+  gap: "2px 10px",
+  whiteSpace: "normal",
+  maxWidth: 340,
+  fontFamily: "var(--font-mono)",
+  fontSize: 12,
+};
+
+function EffectCell({ grenade, players }) {
   const g = grenade;
+  const round = g.round_number;
   if (g.grenade_type === "hegrenade" || g.grenade_type === "molotov" || g.grenade_type === "incendiary") {
     if (g.damage_dealt == null) return <Muted>—</Muted>;
     if (g.damage_dealt === 0) return <Muted>no damage</Muted>;
+    const recipients = g.damage_recipients ?? [];
     return (
-      <span style={{ color: "var(--negative)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
-        {g.damage_dealt} dmg
+      <span style={effectListStyle}>
+        <span style={{ color: "var(--negative)" }}>{g.damage_dealt} dmg</span>
+        {recipients.map((r) => (
+          <VictimChip
+            key={r.steam_id}
+            player={players[r.steam_id]}
+            steamId={r.steam_id}
+            value={r.damage}
+            color={RELATION_COLOR[damageRelation(g.thrower_steam_id, r.steam_id, players, round)]}
+          />
+        ))}
       </span>
     );
   }
   if (g.grenade_type === "flashbang") {
-    const en = g.enemies_flashed ?? 0;
-    const tm = g.teammates_flashed ?? 0;
-    const self_ = g.self_flashed ?? 0;
-    const dur = g.flash_duration_total ?? 0;
-    if (en === 0 && tm === 0 && self_ === 0) return <Muted>no effect</Muted>;
-    // `dur` is a SUM of per-player blind seconds (including self-flashes).
-    // We render the per-enemy average so the number reads like an actual
-    // blind-duration rather than a confusing total.
-    const total = en + tm + self_;
-    const avg = total > 0 ? dur / total : 0;
+    const flashed = g.flashed_players ?? [];
+    if (flashed.length === 0) return <Muted>no effect</Muted>;
     return (
-      <span
-        style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}
-        title={`${dur.toFixed(2)}s total blind time across ${total} player${total === 1 ? "" : "s"}`}
-      >
-        {en > 0 && <span style={{ color: "var(--accent)" }}>{en} enemy</span>}
-        {tm > 0 && <span style={{ color: "var(--orange-400)" }}>{en > 0 ? ", " : ""}{tm} team</span>}
-        {self_ > 0 && (
-          <span style={{ color: "var(--fg-muted)" }} title="thrower walked into their own flash">
-            {(en > 0 || tm > 0) ? ", " : ""}self
-          </span>
-        )}
-        <span style={{ color: "var(--fg-3)" }}> · {avg.toFixed(1)}s avg</span>
+      <span style={effectListStyle}>
+        {flashed.map((fp) => (
+          <VictimChip
+            key={fp.steam_id}
+            player={players[fp.steam_id]}
+            steamId={fp.steam_id}
+            value={`${fp.blind_duration_seconds.toFixed(1)}s`}
+            color={RELATION_COLOR[fp.relation] ?? "var(--fg-1)"}
+          />
+        ))}
       </span>
     );
   }

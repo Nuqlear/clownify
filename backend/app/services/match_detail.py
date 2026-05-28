@@ -40,6 +40,8 @@ from app.models.stats import MatchPlayerStats
 from app.models.tick import TickSnapshot
 from app.schemas.match import (
     DuelRow,
+    GrenadeDamageRecipient,
+    GrenadeFlashedPlayer,
     GrenadeRead,
     HighlightRead,
     KillRead,
@@ -556,29 +558,37 @@ def _build_grenades(
         trajectory = g["trajectory"]
         detonate = _detonation_tick(trajectory, g["tick_throw"])
         damage_total: int | None = None
+        damage_recipients: list[GrenadeDamageRecipient] | None = None
         grenade_type = g["grenade_type"]
         thrower_steam_id = g["thrower_steam_id"]
         round_number = g["round_number"]
         if grenade_type in _DAMAGE_WEAPONS_BY_TYPE and detonate is not None:
             weapons = _DAMAGE_WEAPONS_BY_TYPE[grenade_type]
-            damage_total = sum(
-                d.damage
-                for d in damages
-                if d.round_number == round_number
-                and d.attacker_steam_id == thrower_steam_id
-                and (d.weapon or "").lower() in weapons
-                and abs(d.tick - detonate) <= _GRENADE_EFFECT_WINDOW_TICKS
-            )
+            per_victim: dict[int, int] = {}
+            for d in damages:
+                if (
+                    d.round_number == round_number
+                    and d.attacker_steam_id == thrower_steam_id
+                    and (d.weapon or "").lower() in weapons
+                    and abs(d.tick - detonate) <= _GRENADE_EFFECT_WINDOW_TICKS
+                ):
+                    per_victim[d.victim_steam_id] = per_victim.get(d.victim_steam_id, 0) + d.damage
+            damage_total = sum(per_victim.values())
+            damage_recipients = [
+                GrenadeDamageRecipient(steam_id=str(sid), damage=dmg)
+                for sid, dmg in sorted(per_victim.items(), key=lambda kv: kv[1], reverse=True)
+            ]
 
         enemies_flashed: int | None = None
         teammates_flashed: int | None = None
         self_flashed: int | None = None
         blind_total: float | None = None
+        flashed_players: list[GrenadeFlashedPlayer] | None = None
         if grenade_type == "flashbang":
-            enemies_flashed = 0
-            teammates_flashed = 0
-            self_flashed = 0
-            blind_total = 0.0
+            # Aggregate per victim so a player blinded by one detonation is
+            # named once, with their total blind time. relation classifies
+            # them for the UI: self-flash, teammate, or enemy.
+            by_victim: dict[int, dict[str, Any]] = {}
             grenade_id = g["id"]
             for f in flashes:
                 if flash_owner.get(f.id) != grenade_id:
@@ -586,18 +596,42 @@ def _build_grenades(
                 for p in f.affected_players or []:
                     duration = float(p.get("blind_duration_seconds") or 0.0)
                     victim_id = p.get("steam_id")
+                    if victim_id is None:
+                        continue
                     # Self-flash (thrower walked into their own flash). awpy
                     # leaves `is_teammate=false` for self-flashes — without
                     # this guard the thrower would be counted as an enemy.
-                    if victim_id is not None and victim_id == thrower_steam_id:
-                        self_flashed = (self_flashed or 0) + 1
-                        blind_total = (blind_total or 0.0) + duration
-                        continue
-                    blind_total = (blind_total or 0.0) + duration
-                    if p.get("is_teammate"):
-                        teammates_flashed = (teammates_flashed or 0) + 1
+                    if victim_id == thrower_steam_id:
+                        relation = "self"
+                    elif p.get("is_teammate"):
+                        relation = "team"
                     else:
-                        enemies_flashed = (enemies_flashed or 0) + 1
+                        relation = "enemy"
+                    entry = by_victim.setdefault(victim_id, {"duration": 0.0, "relation": relation})
+                    entry["duration"] += duration
+
+            enemies_flashed = 0
+            teammates_flashed = 0
+            self_flashed = 0
+            blind_total = 0.0
+            for entry in by_victim.values():
+                blind_total += entry["duration"]
+                if entry["relation"] == "self":
+                    self_flashed += 1
+                elif entry["relation"] == "team":
+                    teammates_flashed += 1
+                else:
+                    enemies_flashed += 1
+            flashed_players = [
+                GrenadeFlashedPlayer(
+                    steam_id=str(sid),
+                    blind_duration_seconds=round(entry["duration"], 2),
+                    relation=entry["relation"],
+                )
+                for sid, entry in sorted(
+                    by_victim.items(), key=lambda kv: kv[1]["duration"], reverse=True
+                )
+            ]
 
         out.append(
             GrenadeRead(
@@ -619,6 +653,8 @@ def _build_grenades(
                 enemies_flashed=enemies_flashed,
                 teammates_flashed=teammates_flashed,
                 flash_duration_total=blind_total,
+                flashed_players=flashed_players,
+                damage_recipients=damage_recipients,
             )
         )
     return out
