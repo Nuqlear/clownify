@@ -124,6 +124,10 @@ class RoundRead(BaseModel):
     opening_kill_steam_id: str | None
     round_winning_kill_steam_id: str | None
     mvp_steam_id: str | None
+    # Tick bounds of the round — drive the full-round 2D replay window on
+    # the Rounds tab. Null on pre-reparse matches that never stored them.
+    start_tick: int | None
+    end_tick: int | None
     bomb_plant_tick: int | None
     bomb_plant_position: dict[str, Any] | None
     defuse_tick: int | None

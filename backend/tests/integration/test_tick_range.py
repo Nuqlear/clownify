@@ -1,16 +1,19 @@
-"""Integration tests for ``GET /api/match/{id}/ticks``.
+"""Integration tests for ``GET /api/match/{id}/ticks/stream``.
 
-These cover the bug Codex flagged in the code review: round inference
-used to be kill-driven (``Kill.tick`` in the window) which silently
-missed kill-sparse windows. The fix reads round bounds from the
-``Round`` table (``start_tick``/``end_tick``), so even a window with
-zero kills inside it picks up the round it intersects.
+The replay window is served as NDJSON: a ``meta`` line (events + per-round
+HUD context), then ``frames`` lines (every stored 8 Hz snapshot, batched),
+then an ``end`` line. These assert the meta payload — including the bug
+Codex flagged: round inference used to be kill-driven (``Kill.tick`` in the
+window) which silently missed kill-sparse windows. The fix reads round
+bounds from the ``Round`` table (``start_tick``/``end_tick``), so even a
+window with zero kills inside it picks up the round it intersects.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 import pytest
 import pytest_asyncio
@@ -182,82 +185,112 @@ async def seeded_tick_match(clean_db) -> AsyncIterator[int]:
     yield match_id
 
 
+def _parse_stream(text: str) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any] | None]:
+    """Parse the NDJSON replay stream into (meta, frames, end)."""
+    meta: dict[str, Any] | None = None
+    frames: list[dict[str, Any]] = []
+    end: dict[str, Any] | None = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        msg = json.loads(line)
+        if msg["type"] == "meta":
+            meta = msg
+        elif msg["type"] == "frames":
+            frames.extend(msg["frames"])
+        elif msg["type"] == "end":
+            end = msg
+    assert meta is not None, "stream must start with a meta line"
+    return meta, frames, end
+
+
 @pytest.mark.asyncio
-async def test_tick_range_404_for_missing_match(client: AsyncClient) -> None:
-    resp = await client.get("/api/match/123/ticks", params={"start": 0, "end": 100})
+async def test_tick_stream_404_for_missing_match(client: AsyncClient) -> None:
+    resp = await client.get("/api/match/123/ticks/stream", params={"start": 0, "end": 100})
     assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_tick_range_returns_full_payload(seeded_tick_match: int, client: AsyncClient) -> None:
-    """A window inside round 1 returns all the seeded events for that round."""
+async def test_tick_stream_returns_full_payload(
+    seeded_tick_match: int, client: AsyncClient
+) -> None:
+    """A window inside round 1 returns all the seeded events for that round,
+    plus the stored frames and a closing end line."""
     resp = await client.get(
-        f"/api/match/{seeded_tick_match}/ticks", params={"start": 0, "end": 500}
+        f"/api/match/{seeded_tick_match}/ticks/stream", params={"start": 0, "end": 500}
     )
     assert resp.status_code == 200
-    data = resp.json()
+    assert resp.headers["content-type"].startswith("application/x-ndjson")
+    meta, frames, end = _parse_stream(resp.text)
 
-    assert data["match_id"] == str(seeded_tick_match)
-    assert data["start_tick"] == 0
-    assert data["end_tick"] == 500
+    assert meta["match_id"] == str(seeded_tick_match)
+    assert meta["start_tick"] == 0
+    assert meta["end_tick"] == 500
+    assert meta["stride"] == 8
     # Round 1 is in the window, round 2 is not.
-    round_nums = {r["round_number"] for r in data["rounds"]}
+    round_nums = {r["round_number"] for r in meta["rounds"]}
     assert round_nums == {1}
 
     # Round 1 events: 1 kill, 1 grenade, 1 smoke, 1 inferno, 1 damage, no flash.
-    assert len(data["kills"]) == 1
-    assert len(data["grenades"]) == 1
-    assert len(data["smokes"]) == 1
-    assert len(data["infernos"]) == 1
-    assert len(data["damages"]) == 1
-    assert len(data["flashes"]) == 0
+    assert len(meta["kills"]) == 1
+    assert len(meta["grenades"]) == 1
+    assert len(meta["smokes"]) == 1
+    assert len(meta["infernos"]) == 1
+    assert len(meta["damages"]) == 1
+    assert len(meta["flashes"]) == 0
+
+    # Stored snapshots at ticks 40/200/400 fall in the window → 3 frames,
+    # streamed (no decimation), and the end line reports the same count.
+    assert [f["tick"] for f in frames] == [40, 200, 400]
+    assert end is not None and end["total_frames"] == 3
 
 
 @pytest.mark.asyncio
-async def test_tick_range_kill_sparse_window(seeded_tick_match: int, client: AsyncClient) -> None:
+async def test_tick_stream_kill_sparse_window(seeded_tick_match: int, client: AsyncClient) -> None:
     """The bug: a window over round 2 (zero kills inside) used to return
     nothing because round inference ran off the kills table. The fix
     reads round bounds from the Round table, so the round-2 flash now
     surfaces."""
     resp = await client.get(
-        f"/api/match/{seeded_tick_match}/ticks",
+        f"/api/match/{seeded_tick_match}/ticks/stream",
         params={"start": 800, "end": 1000},
     )
     assert resp.status_code == 200
-    data = resp.json()
-    round_nums = {r["round_number"] for r in data["rounds"]}
+    meta, _, _ = _parse_stream(resp.text)
+    round_nums = {r["round_number"] for r in meta["rounds"]}
     assert round_nums == {2}, "kill-sparse round must still be inferred"
     # The flash detonation at tick 900 is inside the window.
-    assert len(data["flashes"]) == 1
-    assert data["flashes"][0]["tick"] == 900
+    assert len(meta["flashes"]) == 1
+    assert meta["flashes"][0]["tick"] == 900
 
 
 @pytest.mark.asyncio
-async def test_tick_range_span_events_overlap(seeded_tick_match: int, client: AsyncClient) -> None:
+async def test_tick_stream_span_events_overlap(seeded_tick_match: int, client: AsyncClient) -> None:
     """A window that intersects the smoke's lifetime even partially
     (deployed=50, expired=450, window=400-600) should include the smoke."""
     resp = await client.get(
-        f"/api/match/{seeded_tick_match}/ticks",
+        f"/api/match/{seeded_tick_match}/ticks/stream",
         params={"start": 400, "end": 600},
     )
     assert resp.status_code == 200
-    data = resp.json()
+    meta, _, _ = _parse_stream(resp.text)
     # Smoke (50-450) overlaps with 400-600 → 1 row.
-    assert len(data["smokes"]) == 1
+    assert len(meta["smokes"]) == 1
     # Inferno (200-400) overlaps at tick 400 → 1 row (boundary inclusive).
-    assert len(data["infernos"]) == 1
+    assert len(meta["infernos"]) == 1
 
 
 @pytest.mark.asyncio
-async def test_tick_range_swaps_inverted_window(
+async def test_tick_stream_swaps_inverted_window(
     seeded_tick_match: int, client: AsyncClient
 ) -> None:
     """If end < start, the service swaps them (so callers don't 500)."""
     resp = await client.get(
-        f"/api/match/{seeded_tick_match}/ticks",
+        f"/api/match/{seeded_tick_match}/ticks/stream",
         params={"start": 500, "end": 0},
     )
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["start_tick"] == 0
-    assert data["end_tick"] == 500
+    meta, _, _ = _parse_stream(resp.text)
+    assert meta["start_tick"] == 0
+    assert meta["end_tick"] == 500

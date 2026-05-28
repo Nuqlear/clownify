@@ -29,6 +29,10 @@ const Highlights = lazy(() =>
   import("./Highlights.jsx").then((m) => ({ default: m.Highlights })),
 );
 const MapTab = lazy(() => import("./Map.jsx").then((m) => ({ default: m.MapTab })));
+const RoundReplays = lazy(() =>
+  import("./RoundReplays.jsx").then((m) => ({ default: m.RoundReplays })),
+);
+// Old timeline-style rounds view — kept reachable at /timeline only.
 const Rounds = lazy(() =>
   import("./Rounds.jsx").then((m) => ({ default: m.Rounds })),
 );
@@ -40,6 +44,7 @@ const Votes = lazy(() => import("./Votes.jsx").then((m) => ({ default: m.Votes }
 const TABS = [
   { to: "scoreboard", icon: "list",      label: "scoreboard" },
   { to: "highlights", icon: "bolt",      label: "highlights" },
+  { to: "rounds",     icon: "rounds",    label: "rounds" },
   { to: "head",       icon: "users",     label: "head-to-head" },
   { to: "kills",      icon: "crosshair", label: "kills" },
   { to: "nades",      weapon: "hegrenade", label: "nades" },
@@ -48,8 +53,8 @@ const TABS = [
   // the strip for Premier (the /votes route stays wired so deep links
   // resolve, but Votes itself renders an inhouse-only notice).
   { to: "votes",      icon: "trophy",    label: "crown & clown", inhouseOnly: true },
-  // /rounds route is still wired (Routes block) so deep links resolve, but
-  // it's no longer in the tab strip.
+  // /timeline route is still wired (Routes block) so deep links to the old
+  // timeline view resolve, but it's not in the tab strip.
 ];
 
 export function MatchDetail() {
@@ -134,7 +139,7 @@ export function MatchDetail() {
           <Route path="scoreboard" element={<Scoreboard match={data} />} />
           <Route path="highlights" element={<Highlights match={data} />} />
           <Route path="map" element={<MapTab match={data} />} />
-          <Route path="rounds" element={<Rounds match={data} />} />
+          <Route path="rounds" element={<RoundReplays match={data} />} />
           <Route path="timeline" element={<Rounds match={data} />} />
           <Route path="kills" element={<Kills match={data} />} />
           <Route path="nades" element={<Nades match={data} />} />

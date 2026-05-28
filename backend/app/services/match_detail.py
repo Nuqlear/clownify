@@ -14,7 +14,8 @@ match size, not with corpus size.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import json
+from collections.abc import AsyncIterator, Iterable, Sequence
 from typing import Any, TypeVar
 
 from sqlalchemy import select, text
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.analysis.core.side import is_round_flipped
+from app.db import async_session_maker
 from app.analysis.core.weapons import (
     FIRE_GRENADE_SLUGS,
     is_fire_grenade,
@@ -45,7 +47,6 @@ from app.schemas.match import (
     MatchPlayerStatsRead,
     RoundDamageRow,
     RoundRead,
-    TickFrame,
     TickPlayerSnapshot,
     TickRangeBombEvent,
     TickRangeDamageEvent,
@@ -53,7 +54,6 @@ from app.schemas.match import (
     TickRangeGrenade,
     TickRangeInferno,
     TickRangeKill,
-    TickRangeRead,
     TickRangeRoundInfo,
     TickRangeSmoke,
     TickSnapshotRead,
@@ -256,6 +256,8 @@ def _build_rounds(rows: Sequence[Round]) -> list[RoundRead]:
             opening_kill_steam_id=_opt_str(r.opening_kill_steam_id),
             round_winning_kill_steam_id=_opt_str(r.round_winning_kill_steam_id),
             mvp_steam_id=_opt_str(r.mvp_steam_id),
+            start_tick=r.start_tick,
+            end_tick=r.end_tick,
             bomb_plant_tick=r.bomb_plant_tick,
             bomb_plant_position=r.bomb_plant_position,
             defuse_tick=r.defuse_tick,
@@ -763,70 +765,28 @@ async def get_tick_snapshot(
     )
 
 
-MAX_REPLAY_FRAMES = 240
-"""Cap on rendered frames per replay request.
+FRAME_BATCH = 25
+"""Frames per NDJSON line in the replay stream.
 
-Stored snapshots are 8 Hz (every 8th tick at 64 tickrate); 240 frames is
-30 seconds of real time. Longer highlight windows (e.g. ``zero_damage_round``
-can span an entire round, ~16k ticks ≈ 250 s) are downsampled by skipping
-stored snapshots, never rejected — the replay is meant to give context for
-ANY highlight, not just short ones."""
+Stored snapshots are 8 Hz (every 8th tick at 64 tickrate). The stream sends
+every stored frame — no decimation — batched this many per line to amortise
+JSON overhead while keeping the stream progressive."""
 
 
-async def get_tick_range(
+async def _build_replay_meta(
     db: AsyncSession,
     match_id: int,
     start_tick: int,
     end_tick: int,
-) -> TickRangeRead | None:
-    """Snapshots + kills within [start_tick, end_tick].
+) -> dict[str, Any]:
+    """Non-frame replay payload for ``[start_tick, end_tick]``.
 
-    Snapshots are stored at 8-tick stride (8 Hz at 64 tickrate). For long
-    windows we further downsample so the response stays under
-    ``MAX_REPLAY_FRAMES``. Kills inside the window come back alongside the
-    frames so the replay can render kill markers and hide dead players.
+    Kills + grenades + smokes + infernos + damages + flashes + bomb events,
+    plus per-round HUD context. The position frames themselves are streamed
+    separately by ``stream_tick_range``; this is the ``meta`` line that
+    precedes them. Callers must have already validated the match exists and
+    ordered ``start_tick <= end_tick``.
     """
-    match = await db.get(Match, match_id)
-    if match is None:
-        return None
-    if end_tick < start_tick:
-        start_tick, end_tick = end_tick, start_tick
-
-    # Pull every stored snapshot in the window — the (match_id, tick) index
-    # makes this a tight range scan even for the longest highlight (a 250s
-    # zero_damage_round is ~2k frames × 10 players ≈ 20k rows). Then
-    # downsample by selecting every Nth distinct tick on the Python side so
-    # the response stays under MAX_REPLAY_FRAMES regardless of how the
-    # stored ticks are anchored.
-    stmt = (
-        select(TickSnapshot)
-        .where(TickSnapshot.match_id == match_id)
-        .where(TickSnapshot.tick >= start_tick)
-        .where(TickSnapshot.tick <= end_tick)
-        .order_by(TickSnapshot.tick, TickSnapshot.steam_id)
-    )
-    rows = (await db.execute(stmt)).scalars().all()
-
-    frames_by_tick: dict[int, list[TickPlayerSnapshot]] = {}
-    for r in rows:
-        frames_by_tick.setdefault(int(r.tick), []).append(
-            TickPlayerSnapshot(
-                steam_id=str(r.steam_id),
-                x=r.x,
-                y=r.y,
-                z=r.z,
-                yaw=r.yaw,
-                pitch=r.pitch,
-                is_alive=r.is_alive,
-            )
-        )
-    sorted_ticks = sorted(frames_by_tick.keys())
-    stride_factor = max(1, -(-len(sorted_ticks) // MAX_REPLAY_FRAMES))
-    stored_stride = 8
-    stride = stored_stride * stride_factor
-    kept_ticks = sorted_ticks[::stride_factor]
-    frames = [TickFrame(tick=t, players=frames_by_tick[t]) for t in kept_ticks]
-
     # Which rounds does the window intersect? Pull every round of the
     # match (cheap — ~24 rows, max ~30 with OT) and pick those whose
     # ``[start_tick, end_tick]`` interval overlaps the requested window.
@@ -1039,21 +999,96 @@ async def get_tick_range(
                 )
         bomb_events.sort(key=lambda b: b.tick)
 
-    return TickRangeRead(
-        match_id=str(match_id),
-        start_tick=start_tick,
-        end_tick=end_tick,
-        stride=stride,
-        frames=frames,
-        kills=kills,
-        grenades=grenades,
-        smokes=smokes,
-        infernos=infernos,
-        damages=damages,
-        flashes=flashes,
-        bomb_events=bomb_events,
-        rounds=round_infos,
-    )
+    return {
+        "type": "meta",
+        "match_id": str(match_id),
+        "start_tick": start_tick,
+        "end_tick": end_tick,
+        "stride": 8,
+        "kills": [k.model_dump() for k in kills],
+        "grenades": [g.model_dump() for g in grenades],
+        "smokes": [s.model_dump() for s in smokes],
+        "infernos": [i.model_dump() for i in infernos],
+        "damages": [d.model_dump() for d in damages],
+        "flashes": [f.model_dump() for f in flashes],
+        "bomb_events": [b.model_dump() for b in bomb_events],
+        "rounds": [r.model_dump() for r in round_infos],
+    }
+
+
+def _ndjson_line(obj: dict[str, Any]) -> str:
+    """Serialise one NDJSON record (compact, newline-terminated)."""
+    return json.dumps(obj, separators=(",", ":")) + "\n"
+
+
+async def stream_tick_range(
+    match_id: int,
+    start_tick: int,
+    end_tick: int,
+) -> AsyncIterator[str]:
+    """Stream a replay window as NDJSON: a ``meta`` line (events + per-round
+    HUD context), then ``frames`` lines (every stored 8 Hz snapshot, batched,
+    in tick order, no decimation), then a closing ``end`` line.
+
+    Opens its own session: a ``StreamingResponse`` body outlives the
+    request-scoped session injected into the route, so we mirror the
+    ``/demo`` endpoint and manage our own (see ``match.py``).
+    """
+    if end_tick < start_tick:
+        start_tick, end_tick = end_tick, start_tick
+
+    async with async_session_maker() as db:
+        meta = await _build_replay_meta(db, match_id, start_tick, end_tick)
+        yield _ndjson_line(meta)
+
+        stmt = (
+            select(TickSnapshot)
+            .where(TickSnapshot.match_id == match_id)
+            .where(TickSnapshot.tick >= start_tick)
+            .where(TickSnapshot.tick <= end_tick)
+            .order_by(TickSnapshot.tick, TickSnapshot.steam_id)
+        )
+
+        total_frames = 0
+        batch: list[dict[str, Any]] = []
+        cur_tick: int | None = None
+        cur_players: list[dict[str, Any]] = []
+
+        # Server-side cursor: rows arrive in (tick, steam_id) order, so all
+        # players for a tick are contiguous. Accumulate them into one frame,
+        # emit when the tick rolls over, batch frames per NDJSON line.
+        result = await db.stream_scalars(stmt)
+        async for r in result:
+            t = int(r.tick)
+            if cur_tick is None:
+                cur_tick = t
+            elif t != cur_tick:
+                batch.append({"tick": cur_tick, "players": cur_players})
+                total_frames += 1
+                cur_players = []
+                cur_tick = t
+                if len(batch) >= FRAME_BATCH:
+                    yield _ndjson_line({"type": "frames", "frames": batch})
+                    batch = []
+            cur_players.append(
+                {
+                    "steam_id": str(r.steam_id),
+                    "x": r.x,
+                    "y": r.y,
+                    "z": r.z,
+                    "yaw": r.yaw,
+                    "pitch": r.pitch,
+                    "is_alive": r.is_alive,
+                }
+            )
+
+        if cur_tick is not None:
+            batch.append({"tick": cur_tick, "players": cur_players})
+            total_frames += 1
+        if batch:
+            yield _ndjson_line({"type": "frames", "frames": batch})
+
+        yield _ndjson_line({"type": "end", "total_frames": total_frames})
 
 
 def _downsample_trajectory(traj: Any) -> list[dict[str, float]]:
@@ -1175,4 +1210,4 @@ async def _fetch_span_events(
     return list((await db.execute(stmt)).scalars().all())
 
 
-__all__ = ["get_match_detail", "get_tick_snapshot", "get_tick_range"]
+__all__ = ["get_match_detail", "get_tick_snapshot", "stream_tick_range"]

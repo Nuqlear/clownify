@@ -1,8 +1,9 @@
 """Match detail + tick-snapshot endpoints.
 
-GET /api/match/:id            full per-match payload
-GET /api/match/:id/tick/:tick closest-tick game-state snapshot
-GET /api/match/:id/demo       stream the compressed demo (.dem.bz2)
+GET /api/match/:id              full per-match payload
+GET /api/match/:id/tick/:tick   closest-tick game-state snapshot
+GET /api/match/:id/ticks/stream NDJSON replay stream (meta + frames)
+GET /api/match/:id/demo         stream the compressed demo (.dem.bz2)
 """
 
 from __future__ import annotations
@@ -19,11 +20,11 @@ from app.db import get_session
 from app.models.match import Match
 from app.models.match_status import DownloadStatus
 from app.models.player import Player
-from app.schemas.match import MatchDetail, TickRangeRead, TickSnapshotRead
+from app.schemas.match import MatchDetail, TickSnapshotRead
 from app.services.match_detail import (
     get_match_detail,
-    get_tick_range,
     get_tick_snapshot,
+    stream_tick_range,
 )
 from app.settings import get_settings
 from app.storage import compressed_key, decompressed_key, s3_client
@@ -54,17 +55,28 @@ async def match_tick(
     return snap
 
 
-@router.get("/{match_id}/ticks", response_model=TickRangeRead)
-async def match_tick_range(
+@router.get("/{match_id}/ticks/stream")
+async def match_tick_range_stream(
     match_id: int,
     start: int = Query(..., description="inclusive start tick"),
     end: int = Query(..., description="inclusive end tick"),
     db: AsyncSession = Depends(get_session),
-) -> TickRangeRead:
-    rng = await get_tick_range(db, match_id, start, end)
-    if rng is None:
+) -> StreamingResponse:
+    """Stream the 2D-replay window as NDJSON.
+
+    First line is a ``meta`` record (events + per-round HUD context), then
+    ``frames`` lines (every stored 8 Hz snapshot, no decimation), then an
+    ``end`` line. The frontend plays back as frames arrive and interpolates
+    between them. ``stream_tick_range`` opens its own session because the
+    response body outlives this request-scoped one.
+    """
+    if await db.get(Match, match_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="match not found")
-    return rng
+    return StreamingResponse(
+        stream_tick_range(match_id, start, end),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/{match_id}/demo")

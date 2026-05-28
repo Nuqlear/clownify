@@ -146,16 +146,8 @@ export function useTickSnapshot(matchId, tick) {
   });
 }
 
-// Range of tick snapshots — one fetch covers a whole highlight window for
-// the 2D replay. Backend caps the span at 2000 ticks (~30s at 64 tickrate).
-export function useTickRange(matchId, start, end, enabled = true) {
-  return useQuery({
-    queryKey: ["match-ticks", matchId, start, end],
-    queryFn: () => api.get(`/api/match/${matchId}/ticks`, { start, end }),
-    enabled: !!matchId && enabled && start != null && end != null && end >= start,
-    staleTime: Infinity,
-  });
-}
+// The 2D-replay tick window is streamed, not fetched — see
+// `api/useTickStream.js` (NDJSON via fetch, plays as it arrives).
 
 // ---------- Players ----------
 

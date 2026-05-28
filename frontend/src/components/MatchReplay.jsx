@@ -12,7 +12,7 @@
 // matches all show yaw=0 so we fall back to a motion-derived heading.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTickRange } from "../api/queries.js";
+import { useTickStream } from "../api/useTickStream.js";
 import { Button } from "./ui/Button.jsx";
 import { Icon } from "./ui/Icon.jsx";
 import { WeaponIcon, TagIcon } from "./ui/WeaponIcon.jsx";
@@ -68,37 +68,80 @@ export function MatchReplay({
   const enabled =
     matchId != null && startTick != null && endTick != null && safeEnd >= safeStart;
 
-  const { data, isLoading, isError } = useTickRange(matchId, safeStart, safeEnd, enabled);
+  const { meta, frames, status } = useTickStream(matchId, safeStart, safeEnd, enabled);
   const mapData = useMapData();
 
-  const frames = data?.frames ?? [];
-  const kills = data?.kills ?? [];
-  const grenades = data?.grenades ?? [];
-  const smokes = data?.smokes ?? [];
-  const damages = data?.damages ?? [];
-  const flashEvents = data?.flashes ?? [];
-  const bombEvents = data?.bomb_events ?? [];
-  const roundInfos = data?.rounds ?? [];
-  const stride = data?.stride ?? 8;
-  const frameMs = (stride / TICKS_PER_SECOND) * 1000;
+  const kills = meta?.kills ?? [];
+  const grenades = meta?.grenades ?? [];
+  const smokes = meta?.smokes ?? [];
+  const damages = meta?.damages ?? [];
+  const flashEvents = meta?.flashes ?? [];
+  const bombEvents = meta?.bomb_events ?? [];
+  const roundInfos = meta?.rounds ?? [];
 
-  const [frameIdx, setFrameIdx] = useState(0);
+  const firstTick = frames.length ? frames[0].tick : null;
+  const lastBufferedTick = frames.length ? frames[frames.length - 1].tick : null;
+  const windowEndTick = meta?.end_tick ?? lastBufferedTick;
+
+  // Playback is a continuous float tick (the "playhead"); positions are
+  // interpolated between the stored 8 Hz frames so motion stays smooth at
+  // any speed regardless of the storage rate. No more frame-stepping.
+  const [playheadTick, setPlayheadTick] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(DEFAULT_SPEED);
 
-  useEffect(() => { setFrameIdx(0); }, [matchId, startTick, endTick]);
+  // Latest frames buffer, read inside the rAF loop without re-binding the
+  // effect every time a streamed batch lands.
+  const framesRef = useRef(frames);
+  framesRef.current = frames;
 
+  // Reset when the window changes (new highlight / round).
   useEffect(() => {
-    if (!playing || frames.length === 0) return;
-    const interval = frameMs / speed;
-    const id = setInterval(() => {
-      setFrameIdx((i) => {
-        if (i >= frames.length - 1) { setPlaying(false); return i; }
-        return i + 1;
+    setPlayheadTick(null);
+    setPlaying(false);
+  }, [matchId, startTick, endTick]);
+
+  // Anchor the playhead to the first frame once it streams in.
+  useEffect(() => {
+    if (playheadTick == null && firstTick != null) setPlayheadTick(firstTick);
+  }, [playheadTick, firstTick]);
+
+  // rAF playback: advance by wall-time × speed × tickrate. When the playhead
+  // catches up to the buffered tail mid-stream it clamps and holds
+  // ("buffering") until more frames arrive and the ceiling rises.
+  useEffect(() => {
+    if (!playing) return undefined;
+    let raf = 0;
+    let last = performance.now();
+    const step = (ts) => {
+      const dt = (ts - last) / 1000;
+      last = ts;
+      setPlayheadTick((t) => {
+        if (t == null) return t;
+        const fr = framesRef.current;
+        if (fr.length === 0) return t;
+        const ceil = fr[fr.length - 1].tick;
+        const nt = t + dt * speed * TICKS_PER_SECOND;
+        return nt > ceil ? ceil : nt;
       });
-    }, Math.max(20, interval));
-    return () => clearInterval(id);
-  }, [playing, frames.length, speed, frameMs]);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, speed]);
+
+  // Stop at the end once the whole window has finished streaming.
+  useEffect(() => {
+    if (
+      playing &&
+      status === "done" &&
+      playheadTick != null &&
+      lastBufferedTick != null &&
+      playheadTick >= lastBufferedTick
+    ) {
+      setPlaying(false);
+    }
+  }, [playing, status, playheadTick, lastBufferedTick]);
 
   const playerMap = useMemo(
     () => Object.fromEntries((players ?? []).map((p) => [p.steam_id, p])),
@@ -132,9 +175,13 @@ export function MatchReplay({
     return out;
   }, [frames]);
 
+  // Projection fallback bounds (only used for uncalibrated maps). Derived
+  // from the stable meta events + the first frame — NOT the growing frames
+  // buffer, so the auto-fit doesn't shift under the player mid-playback.
+  const firstFrame = frames[0];
   const allPositions = useMemo(() => {
     const out = [];
-    for (const f of frames) for (const p of f.players) out.push({ x: p.x, y: p.y });
+    if (firstFrame) for (const p of firstFrame.players) out.push({ x: p.x, y: p.y });
     for (const k of kills) {
       if (k.victim_position) out.push(k.victim_position);
       if (k.killer_position) out.push(k.killer_position);
@@ -147,7 +194,7 @@ export function MatchReplay({
       if (s.center) out.push(s.center);
     }
     return out;
-  }, [frames, kills, grenades, smokes]);
+  }, [firstFrame, kills, grenades, smokes]);
 
   const { project, calibrated } = useMemo(
     () => buildProjection({
@@ -160,13 +207,44 @@ export function MatchReplay({
   );
 
   if (!enabled) return <div className="muted">replay unavailable for this highlight</div>;
-  if (isLoading) return <Loading label="loading replay…" />;
-  if (isError || frames.length === 0) {
+  if (status === "error") {
+    return <div className="muted" style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>failed to load replay</div>;
+  }
+  if (status === "done" && frames.length === 0) {
     return <div className="muted" style={{ fontFamily: "var(--font-mono)", fontSize: 12 }}>no tick data stored for this match</div>;
   }
+  if (meta == null || frames.length === 0 || playheadTick == null) {
+    return <Loading label="loading replay…" />;
+  }
 
-  const current = frames[Math.min(frameIdx, frames.length - 1)];
-  const currentTick = current.tick;
+  // Interpolate player positions/angles between the two stored frames that
+  // bracket the float playhead.
+  const i0 = frameIndexAt(frames, playheadTick);
+  const f0 = frames[i0];
+  const f1 = frames[i0 + 1] ?? f0;
+  const span = f1.tick - f0.tick;
+  const alpha = span > 0 ? clamp01((playheadTick - f0.tick) / span) : 0;
+  const f1ById = new Map(f1.players.map((p) => [p.steam_id, p]));
+  const current = {
+    tick: playheadTick,
+    players: f0.players.map((p0) => {
+      const p1 = f1ById.get(p0.steam_id) ?? p0;
+      return {
+        steam_id: p0.steam_id,
+        x: lerp(p0.x, p1.x, alpha),
+        y: lerp(p0.y, p1.y, alpha),
+        z: lerp(p0.z, p1.z, alpha),
+        yaw: lerpAngle(p0.yaw, p1.yaw, alpha),
+        pitch: lerp(p0.pitch, p1.pitch, alpha),
+        // Alive flag is discrete — snap to the leading frame rather than
+        // blending it.
+        is_alive: p0.is_alive,
+      };
+    }),
+  };
+  const currentTick = playheadTick;
+  const buffering =
+    playing && status !== "done" && lastBufferedTick != null && playheadTick >= lastBufferedTick - 1;
 
   // Dead-by-now: union of (kills before this tick this round) and
   // (snapshot is_alive=false). Pre-reparse rows have is_alive=true so the
@@ -203,8 +281,8 @@ export function MatchReplay({
     (b) => b.tick <= currentTick && currentTick - b.tick <= BOMB_MARKER_DURATION_TICKS,
   );
 
-  const elapsedSec = (currentTick - frames[0].tick) / TICKS_PER_SECOND;
-  const totalSec = (frames[frames.length - 1].tick - frames[0].tick) / TICKS_PER_SECOND;
+  const elapsedSec = (currentTick - firstTick) / TICKS_PER_SECOND;
+  const totalSec = ((windowEndTick ?? lastBufferedTick) - firstTick) / TICKS_PER_SECOND;
 
   // Pick the round the current frame sits in. Windows usually cover one
   // round but PAD_TICKS can leak into the freeze-time of the next, so we
@@ -345,7 +423,7 @@ export function MatchReplay({
                 const baseColor = SIDE_COLORS[side] ?? SIDE_COLORS.unknown;
                 const fill = isHL ? HIGHLIGHT_COLOR : baseColor;
                 const stroke = isHL ? "var(--fg-0)" : "rgba(0,0,0,0.7)";
-                const yawDeg = p.yaw && p.yaw !== 0 ? p.yaw : motionHeadings[p.steam_id]?.[frameIdx];
+                const yawDeg = p.yaw && p.yaw !== 0 ? p.yaw : motionHeadings[p.steam_id]?.[i0];
                 const hasYaw = Number.isFinite(yawDeg);
                 const yawRad = hasYaw ? (yawDeg * Math.PI) / 180 : 0;
                 const armLen = isHL ? 13 : 11;
@@ -416,9 +494,9 @@ export function MatchReplay({
           {!calibrated && (
             <div style={overlayChip}>auto-fit (no radar calibration)</div>
           )}
-          {stride > 8 && (
+          {buffering && (
             <div style={{ ...overlayChip, right: 8, left: "auto" }}>
-              {stride / 8}× downsampled
+              buffering…
             </div>
           )}
         </div>
@@ -441,7 +519,9 @@ export function MatchReplay({
           variant="ghost"
           size="sm"
           onClick={() => {
-            if (frameIdx >= frames.length - 1) setFrameIdx(0);
+            const atEnd =
+              status === "done" && lastBufferedTick != null && playheadTick >= lastBufferedTick;
+            if (atEnd) setPlayheadTick(firstTick);
             setPlaying((v) => !v);
           }}
           style={{ padding: "4px 10px" }}
@@ -452,10 +532,17 @@ export function MatchReplay({
         </Button>
         <input
           type="range"
-          min={0}
-          max={frames.length - 1}
-          value={frameIdx}
-          onChange={(e) => { setPlaying(false); setFrameIdx(Number(e.target.value)); }}
+          min={firstTick}
+          max={windowEndTick ?? lastBufferedTick}
+          step={1}
+          value={playheadTick}
+          onChange={(e) => {
+            setPlaying(false);
+            const v = Number(e.target.value);
+            // Can't seek past what's buffered — clamp so the thumb tracks
+            // the available footage (and visualises buffering progress).
+            setPlayheadTick(lastBufferedTick != null ? Math.min(v, lastBufferedTick) : v);
+          }}
           style={{ flex: 1, minWidth: 200 }}
           aria-label="replay scrubber"
         />
@@ -507,6 +594,34 @@ const overlayChip = {
   textTransform: "uppercase",
   letterSpacing: "0.08em",
 };
+
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// Shortest-arc angle interpolation (degrees) — avoids a 359°→1° spin going
+// the long way round.
+function lerpAngle(a, b, t) {
+  const d = ((b - a + 540) % 360) - 180;
+  return a + d * t;
+}
+
+// Largest index i with frames[i].tick <= tick (frames are ascending by
+// tick). The bracketing pair is (frames[i], frames[i+1]).
+function frameIndexAt(frames, tick) {
+  let lo = 0;
+  let hi = frames.length - 1;
+  let ans = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].tick <= tick) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
 
 function pickCurrentRound(rounds, tick) {
   if (!rounds || rounds.length === 0) return null;
