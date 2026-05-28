@@ -77,14 +77,28 @@ def test_ot_half_two_not_flipped(round_number: int) -> None:
 
 
 @pytest.mark.parametrize("round_number", [31, 32, 33])
-def test_ot_half_three_flipped(round_number: int) -> None:
-    """OT half 3 (R31-33): swap again — team-T on CT."""
-    assert is_round_flipped(round_number) is True
+def test_ot2_first_half_not_flipped(round_number: int) -> None:
+    """OT2 first half (R31-33): NO swap at the OT1→OT2 boundary, so sides
+    continue from R30 (not flipped). The old 'swap every 3 OT rounds' logic
+    wrongly flipped these, which flipped the match winner from OT2 onward."""
+    assert is_round_flipped(round_number) is False
 
 
 @pytest.mark.parametrize("round_number", [34, 35, 36])
-def test_ot_half_four_not_flipped(round_number: int) -> None:
-    """OT half 4 (R34-36): swap again — team-T on T."""
+def test_ot2_second_half_flipped(round_number: int) -> None:
+    """OT2 second half (R34-36): swap at OT2's halftime — flipped."""
+    assert is_round_flipped(round_number) is True
+
+
+@pytest.mark.parametrize("round_number", [37, 38, 39])
+def test_ot3_first_half_flipped(round_number: int) -> None:
+    """OT3 first half (R37-39): continues from R36 (flipped), like OT1."""
+    assert is_round_flipped(round_number) is True
+
+
+@pytest.mark.parametrize("round_number", [40, 41, 42])
+def test_ot3_second_half_not_flipped(round_number: int) -> None:
+    """OT3 second half (R40-42): swap at OT3's halftime — not flipped."""
     assert is_round_flipped(round_number) is False
 
 
@@ -101,17 +115,21 @@ def test_player_side_regulation() -> None:
 
 
 def test_player_side_overtime() -> None:
-    """OT: no swap at start, then swap every 3 rounds. R24 ends with team-T
-    on CT (halftime swap), and R25 continues that — only at R28 do sides
-    flip back, and so on alternately."""
+    """OT: no swap at any OT-period start; swap once per period at its
+    halftime. R24 ends with team-T on CT (regulation halftime swap); OT1
+    continues that (R25-27 CT), swaps at R28 (T), OT2 continues from R30
+    (R31-33 still T — no boundary swap), then swaps at R34 (CT)."""
     # Player starting on T:
-    assert player_side_in_round("T", 25) is Side.CT  # OT half 1 (continues from R24)
-    assert player_side_in_round("T", 28) is Side.T  # OT half 2 (swap)
-    assert player_side_in_round("T", 31) is Side.CT  # OT half 3 (swap)
-    assert player_side_in_round("T", 34) is Side.T  # OT half 4 (swap)
+    assert player_side_in_round("T", 25) is Side.CT  # OT1 first half (continues from R24)
+    assert player_side_in_round("T", 28) is Side.T  # OT1 second half (swap)
+    assert player_side_in_round("T", 31) is Side.T  # OT2 first half (no boundary swap)
+    assert player_side_in_round("T", 34) is Side.CT  # OT2 second half (swap)
+    assert player_side_in_round("T", 37) is Side.CT  # OT3 first half (continues from R36)
     # And the inverse for a player starting on CT:
     assert player_side_in_round("CT", 25) is Side.T
     assert player_side_in_round("CT", 28) is Side.CT
+    assert player_side_in_round("CT", 31) is Side.CT  # OT2 first half
+    assert player_side_in_round("CT", 34) is Side.T  # OT2 second half
 
 
 def test_player_side_passes_through_unknown_side_start() -> None:

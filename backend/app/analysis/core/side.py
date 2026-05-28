@@ -10,10 +10,14 @@ side-swap rules:
 
   * Regulation halves are 12 rounds (MR12). Sides swap once at halftime
     (after round 12).
-  * Overtime halves are 3 rounds each, starting at round 25. Teams DO
-    NOT swap at the start of OT — they continue on the side they ended
-    regulation on. Sides swap after every 3 OT rounds (R27→R28,
-    R30→R31, …).
+  * Overtime is played in 6-round periods (two 3-round halves), starting
+    at round 25. Teams DO NOT swap at the start of any OT period — they
+    continue on the side they ended the previous period on (so there is
+    no swap at regulation→OT1, nor at OT1→OT2, …). Sides swap only once
+    per period, at that period's internal halftime (after R27, R33,
+    R39, …). The naive "swap every 3 OT rounds" is WRONG: it spuriously
+    swaps at OT-period boundaries (R30→R31), which flips side attribution
+    — and the match winner — from the second overtime onward.
 
 Both Python helpers and matching SQL expression builders live here so
 analysis, services, and persistence all share one source of truth.
@@ -24,7 +28,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import case
+from sqlalchemy import and_, case, not_, or_
 from sqlalchemy.sql.elements import ColumnElement
 
 # Loose alias — call sites pass either bare ``ColumnElement`` or the
@@ -64,24 +68,32 @@ def parse_side(value: Any) -> Side | None:
 
 HALFTIME_AFTER_ROUND = 12
 OT_HALF_LENGTH = 3
+OT_PERIOD_LENGTH = OT_HALF_LENGTH * 2  # one full overtime = two 3-round halves
 
 
 def is_round_flipped(round_number: int) -> bool:
     """True if the round is played with sides flipped relative to ``side_start``.
 
     Regulation: R1-12 not flipped, R13-24 flipped.
-    Overtime (R25+): no swap at OT start — teams continue on the side they
-    ended regulation on. Swap every 3 OT rounds. So OT half 1 (R25-27) is
-    flipped (same as R24); OT half 2 (R28-30) is NOT flipped; OT half 3
-    (R31-33) flipped; etc.
+
+    Overtime (R25+): teams never swap at the start of an OT period — they
+    continue on the side they ended the previous period on (regulation ends
+    flipped, so OT1 starts flipped). Within each 6-round period they swap
+    once, at its halftime. So OT1 = [R25-27 flipped, R28-30 not], OT2 =
+    [R31-33 not, R34-36 flipped], OT3 = [R37-39 flipped, R40-42 not], …:
+    the per-period base side tracks the period's parity, NOT a uniform
+    every-3-rounds toggle (which would wrongly swap at R30→R31).
     """
     if round_number <= HALFTIME_AFTER_ROUND:
         return False
     if round_number <= HALFTIME_AFTER_ROUND * 2:
         return True
-    ot_round = round_number - HALFTIME_AFTER_ROUND * 2
-    ot_half = (ot_round + OT_HALF_LENGTH - 1) // OT_HALF_LENGTH
-    return ot_half % 2 == 1
+    ot_round = round_number - HALFTIME_AFTER_ROUND * 2  # 1-based within OT
+    period = (ot_round - 1) // OT_PERIOD_LENGTH  # 0-based OT period (OT1 == 0)
+    second_half = (ot_round - 1) % OT_PERIOD_LENGTH >= OT_HALF_LENGTH
+    # Even periods start flipped (regulation ended flipped); the period's
+    # halftime swap inverts that for its second half.
+    return (period % 2 == 0) != second_half
 
 
 def player_side_in_round(side_start: Any, round_number: int) -> Side | None:
@@ -98,15 +110,22 @@ def player_side_in_round(side_start: Any, round_number: int) -> Side | None:
 def is_round_flipped_sql(round_number_col: _SQLExpr) -> ColumnElement[bool]:
     """SQL boolean: same semantics as ``is_round_flipped`` for an in-query column.
 
-    OT branch uses ceil-div of ``ot_round`` by ``OT_HALF_LENGTH``; odd OT
-    halves are flipped (no swap at OT start, swap after every 3 OT rounds).
+    OT branch mirrors the Python helper: an even-parity OT period starts
+    flipped, and the period's halftime (``within >= OT_HALF_LENGTH``) inverts
+    it. ``/`` and ``%`` are integer ops in Postgres, and the ELSE branch is
+    only evaluated for rows where ``round_number > 24`` (so ``ot_round >= 1``).
     """
-    ot_round = round_number_col - HALFTIME_AFTER_ROUND * 2
-    ot_half = (ot_round + OT_HALF_LENGTH - 1) / OT_HALF_LENGTH
+    ot_round = round_number_col - HALFTIME_AFTER_ROUND * 2  # 1-based within OT
+    period_even = ((ot_round - 1) / OT_PERIOD_LENGTH) % 2 == 0
+    second_half = (ot_round - 1) % OT_PERIOD_LENGTH >= OT_HALF_LENGTH
     return case(
         (round_number_col <= HALFTIME_AFTER_ROUND, False),
         (round_number_col <= HALFTIME_AFTER_ROUND * 2, True),
-        else_=(ot_half % 2 == 1),
+        # flipped == period_even XOR second_half
+        else_=or_(
+            and_(period_even, not_(second_half)),
+            and_(not_(period_even), second_half),
+        ),
     )
 
 
