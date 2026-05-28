@@ -173,17 +173,29 @@ public sealed class ClownifySkins : BasePlugin
     public HookResult OnPlayerSpawn(EventPlayerSpawn ev, GameEventInfo info)
     {
         var player = ev.Userid;
-        // Weapons are created a tick after spawn — defer one frame.
-        Server.NextFrame(() =>
-        {
-            ApplyToPlayer(player);
-            ApplyGloves(player);
-        });
+        // Gloves only. Weapons are painted by OnEntitySpawned, which catches
+        // spawn / bought / picked-up weapons at the right tick (see its
+        // docstring) — re-painting them here re-ran every spawn weapon's
+        // schema-write a second time on the same frame, a needless game-thread
+        // cost at round start. Gloves aren't weapon entities, so OnEntitySpawned
+        // never sees them; they must be applied from this spawn hook.
+        Server.NextFrame(() => ApplyGloves(player));
         return HookResult.Continue;
     }
 
     private void OnEntitySpawned(CEntityInstance entity)
     {
+        // No active loadout → nothing to paint. Bail before reading
+        // DesignerName: this listener fires for EVERY entity spawned
+        // server-wide (projectiles, inferno fire, decals…), and the name read
+        // marshals a managed string each call. Skipping it when idle keeps the
+        // per-entity game-thread cost near zero (the cluster sits in warmup with
+        // no loadout pushed for most of a lobby's life).
+        if (_loadouts.Count == 0)
+        {
+            return;
+        }
+
         var name = entity.DesignerName;
         if (string.IsNullOrEmpty(name) || !name.StartsWith("weapon_"))
         {
