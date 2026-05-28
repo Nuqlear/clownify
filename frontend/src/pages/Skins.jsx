@@ -33,6 +33,10 @@ import {
 // shows the right condition tag for the chosen float.
 const WEAR_MID = { FN: 0.03, MW: 0.11, FT: 0.25, WW: 0.42, BS: 0.72 };
 
+// Quick-pick multipliers for the upgrader: one click selects the catalog skin
+// priced closest to stake × N (reference price, free wear roll).
+const UPGRADE_MULTIPLIERS = [1.5, 2, 3, 10];
+
 const TABS = [
   { key: "inventory", label: "inventory", icon: "list" },
   { key: "cases", label: "cases", icon: "economy" },
@@ -600,6 +604,8 @@ function UpgradeTab({ steamId }) {
   const [targetId, setTargetId] = useState(null);
   const [targetCat, setTargetCat] = useState(null); // picked target's catalog row; kept in state so it survives target-list refetches
   const [targetWear, setTargetWear] = useState(null); // chosen target condition (FN..BS)
+  const [multTarget, setMultTarget] = useState(null); // quick-pick multiplier awaiting target resolution
+  const [activeMult, setActiveMult] = useState(null); // quick multiplier currently applied (for button highlight)
   const [angle, setAngle] = useState(0);
   const [spinning, setSpinning] = useState(false);
   const [pending, setPending] = useState(null);
@@ -637,6 +643,17 @@ function UpgradeTab({ steamId }) {
     { enabled: !!stake },
   );
 
+  // A quick-multiplier click resolves to the single cheapest catalog skin
+  // priced at-or-above stake × N. Fetching with min_price = want (the catalog
+  // is cheapest-first) lands exactly that nearest target with no list-window
+  // bias. pickMultiple floors the visible picker at the same want, so this
+  // selection is just the grid's first row. The effect below applies it.
+  const multWant = multTarget && stake ? Math.round(stake.price * multTarget) : 0;
+  const multCatalog = useSkinCatalog(
+    { min_price: multWant, limit: 1 },
+    { enabled: !!stake && multWant > 0 },
+  );
+
   const ownedShown = useMemo(() => {
     const q = stakeQ.trim().toLowerCase();
     return owned.filter(
@@ -669,6 +686,25 @@ function UpgradeTab({ steamId }) {
 
   const odds = useUpgradeOdds(steamId, stakeId ?? undefined, targetId ?? undefined, targetWear ?? undefined);
   const probability = odds.data?.probability ?? 0;
+
+  // Resolve a quick-multiplier click: once the at-or-above-want fetch lands,
+  // apply the nearest target at its reference price (free wear roll) so the
+  // realized multiplier ≈ N. Empty ⇒ nothing in the catalog is that pricey.
+  useEffect(() => {
+    if (!multTarget || !stake || multCatalog.isFetching) return;
+    const best = multCatalog.data?.[0];
+    const m = multTarget;
+    setMultTarget(null);
+    if (!best) {
+      setActiveMult(null);
+      return;
+    }
+    setTargetId(best.id);
+    setTargetCat(best);
+    setTargetWear(null);
+    setResult(null);
+    setActiveMult(m);
+  }, [multTarget, multCatalog.data, multCatalog.isFetching, stake]);
 
   // Only short-circuit to the empty CTA when there's truly nothing going on —
   // NOT mid-spin or while a result is showing (losing your last skin empties
@@ -706,8 +742,22 @@ function UpgradeTab({ steamId }) {
     setTargetId(null);
     setTargetCat(null);
     setTargetWear(null);
+    setMultTarget(null);
+    setActiveMult(null);
     setResult(null);
     setStaked(null);
+  };
+
+  // Quick-pick: floor the visible "upgrade to" picker at stake × N (clearing a
+  // stale max / search so the grid's cheapest entry matches the auto-selected
+  // target) and defer to the at-or-above-want fetch above to land that target.
+  const pickMultiple = (m) => {
+    if (spinning || !stake) return;
+    setResult(null);
+    setMinP((Math.round(stake.price * m) / 100).toFixed(2));
+    setMaxP("");
+    setTargetQ("");
+    setMultTarget(m);
   };
 
   // Pick a target + default its condition to the cheapest valid bucket (best
@@ -716,6 +766,7 @@ function UpgradeTab({ steamId }) {
     if (spinning) return;
     setTargetId(c.id);
     setTargetCat(c);
+    setActiveMult(null);
     setResult(null);
     const wp = c.wear_prices ?? {};
     const valid = WEAR_ORDER.filter((b) => wp[b] != null && stake && wp[b] > stake.price);
@@ -778,6 +829,24 @@ function UpgradeTab({ steamId }) {
           )}
         </FlankSlot>
       </div>
+
+      {/* quick multipliers — one click lands a target priced ≈ stake × N */}
+      {stake && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, flexWrap: "wrap", marginBottom: 22 }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
+            quick
+          </span>
+          {UPGRADE_MULTIPLIERS.map((m) => (
+            <MultButton
+              key={m}
+              mult={m}
+              active={(multTarget ?? activeMult) === m}
+              disabled={spinning || multCatalog.isFetching}
+              onClick={() => pickMultiple(m)}
+            />
+          ))}
+        </div>
+      )}
 
       {/* target condition (float) — a better float costs more and lowers the chance */}
       {targetCat && wearOptions.length > 0 && (
@@ -870,6 +939,32 @@ function UpgradeTab({ steamId }) {
         </Picker>
       </div>
     </>
+  );
+}
+
+function MultButton({ mult, active, disabled, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        minWidth: 56,
+        padding: "7px 16px",
+        borderRadius: "var(--radius-sm)",
+        border: "1px solid " + (active ? "var(--accent)" : "var(--border)"),
+        background: active ? "color-mix(in oklab, var(--accent) 14%, transparent)" : "transparent",
+        color: active ? "var(--accent)" : "var(--fg-1)",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.5 : 1,
+        fontFamily: "var(--font-mono)",
+        fontSize: 13,
+        fontWeight: 600,
+        transition: "all var(--dur-fast) var(--ease-out)",
+      }}
+    >
+      {mult}×
+    </button>
   );
 }
 
