@@ -228,18 +228,27 @@ async def list_catalog(
     *,
     weapon_defindex: int | None = None,
     tier: int | None = None,
+    q: str | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
     limit: int = 100,
     offset: int = 0,
 ) -> list[SkinCatalog]:
-    """Catalog entries, optionally filtered by weapon and/or tier."""
+    """Catalog entries, optionally filtered by weapon, tier, name, and price
+    range. Ordered cheapest-first so a price-bounded page (e.g. the upgrade
+    target picker) returns the items closest above the stake."""
     stmt = select(SkinCatalog)
     if weapon_defindex is not None:
         stmt = stmt.where(SkinCatalog.weapon_defindex == weapon_defindex)
     if tier is not None:
         stmt = stmt.where(SkinCatalog.tier == tier)
-    stmt = (
-        stmt.order_by(SkinCatalog.tier.desc(), SkinCatalog.display_name).limit(limit).offset(offset)
-    )
+    if q:
+        stmt = stmt.where(SkinCatalog.display_name.ilike(f"%{q}%"))
+    if min_price is not None:
+        stmt = stmt.where(SkinCatalog.price >= min_price)
+    if max_price is not None:
+        stmt = stmt.where(SkinCatalog.price <= max_price)
+    stmt = stmt.order_by(SkinCatalog.price, SkinCatalog.display_name).limit(limit).offset(offset)
     return list((await db.execute(stmt)).scalars().all())
 
 

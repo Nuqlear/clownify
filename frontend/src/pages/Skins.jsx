@@ -595,10 +595,10 @@ function EarnTab() {
 
 function UpgradeTab({ steamId }) {
   const inv = useInventory(steamId);
-  const catalog = useSkinCatalog({ limit: 500 });
   const upgrade = useUpgradeSkin(steamId);
   const [stakeId, setStakeId] = useState(null);
   const [targetId, setTargetId] = useState(null);
+  const [targetCat, setTargetCat] = useState(null); // picked target's catalog row; kept in state so it survives target-list refetches
   const [targetWear, setTargetWear] = useState(null); // chosen target condition (FN..BS)
   const [angle, setAngle] = useState(0);
   const [spinning, setSpinning] = useState(false);
@@ -614,7 +614,28 @@ function UpgradeTab({ steamId }) {
   const owned = inv.data?.skins ?? [];
   const stake = owned.find((s) => s.id === stakeId);
   const stakeView = stake ?? staked;
-  const targetCat = (catalog.data ?? []).find((c) => c.id === targetId);
+
+  // Debounce the target search so we don't refetch on every keystroke.
+  const [targetQDebounced, setTargetQDebounced] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setTargetQDebounced(targetQ.trim()), 250);
+    return () => clearTimeout(t);
+  }, [targetQ]);
+
+  // Upgrade targets are filtered server-side (name + price) and returned
+  // cheapest-first, so the entire catalog is searchable — not just a fixed
+  // first page. Only fetch once a stake is chosen (it sets the price floor).
+  const loP = minP === "" ? null : Math.round(Number(minP) * 100);
+  const hiP = maxP === "" ? null : Math.round(Number(maxP) * 100);
+  const catalog = useSkinCatalog(
+    {
+      q: targetQDebounced || undefined,
+      min_price: Math.max((stake?.price ?? 0) + 1, loP ?? 0),
+      max_price: hiP ?? undefined,
+      limit: 60,
+    },
+    { enabled: !!stake },
+  );
 
   const ownedShown = useMemo(() => {
     const q = stakeQ.trim().toLowerCase();
@@ -642,24 +663,9 @@ function UpgradeTab({ steamId }) {
   // reference (FT) value.
   const targetPrice = targetWear && targetCat ? (targetCat.wear_prices?.[targetWear] ?? targetCat.price) : targetCat?.price;
 
-  // Any catalog skin worth more than the stake, cheapest first — searchable
-  // across the whole catalog (not just a fixed offered set).
-  const targets = useMemo(() => {
-    if (!stake) return [];
-    const q = targetQ.trim().toLowerCase();
-    const lo = minP === "" ? null : Math.round(Number(minP) * 100);
-    const hi = maxP === "" ? null : Math.round(Number(maxP) * 100);
-    return (catalog.data ?? [])
-      .filter(
-        (c) =>
-          c.price > stake.price &&
-          (!q || c.display_name.toLowerCase().includes(q)) &&
-          (lo == null || c.price >= lo) &&
-          (hi == null || c.price <= hi),
-      )
-      .sort((a, b) => a.price - b.price)
-      .slice(0, 60);
-  }, [catalog.data, stake, targetQ, minP, maxP]);
+  // The server already applied the stake floor, name, and price-range filters
+  // and ordered cheapest-first; just guard on having a stake selected.
+  const targets = stake ? (catalog.data ?? []) : [];
 
   const odds = useUpgradeOdds(steamId, stakeId ?? undefined, targetId ?? undefined, targetWear ?? undefined);
   const probability = odds.data?.probability ?? 0;
@@ -698,6 +704,7 @@ function UpgradeTab({ steamId }) {
     if (spinning) return;
     setStakeId((cur) => (cur === id ? null : id));
     setTargetId(null);
+    setTargetCat(null);
     setTargetWear(null);
     setResult(null);
     setStaked(null);
@@ -708,6 +715,7 @@ function UpgradeTab({ steamId }) {
   const selectTarget = (c) => {
     if (spinning) return;
     setTargetId(c.id);
+    setTargetCat(c);
     setResult(null);
     const wp = c.wear_prices ?? {};
     const valid = WEAR_ORDER.filter((b) => wp[b] != null && stake && wp[b] > stake.price);

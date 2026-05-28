@@ -92,13 +92,23 @@ async def get_economy_rules(
 async def get_catalog(
     weapon_defindex: int | None = Query(default=None),
     tier: int | None = Query(default=None, ge=1, le=7),
+    q: str | None = Query(default=None),
+    min_price: int | None = Query(default=None, ge=0),
+    max_price: int | None = Query(default=None, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _: Player = Depends(require_friend),
     db: AsyncSession = Depends(get_session),
 ) -> list[CatalogEntry]:
     rows = await list_catalog(
-        db, weapon_defindex=weapon_defindex, tier=tier, limit=limit, offset=offset
+        db,
+        weapon_defindex=weapon_defindex,
+        tier=tier,
+        q=q,
+        min_price=min_price,
+        max_price=max_price,
+        limit=limit,
+        offset=offset,
     )
     return [catalog_entry(r) for r in rows]
 

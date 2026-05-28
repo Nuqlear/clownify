@@ -626,10 +626,11 @@ export function useInventory(steamId) {
   });
 }
 
-export function useSkinCatalog(filters) {
+export function useSkinCatalog(filters, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["skin-catalog", filters],
     queryFn: () => api.get("/api/skins/catalog", filters),
+    enabled,
   });
 }
 

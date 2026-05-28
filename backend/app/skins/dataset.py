@@ -43,6 +43,32 @@ _WEAR_KEYS = [
 # Reference-price preference (Field-Tested first — the quoted "the" price).
 _REF_ORDER = ["FT", "MW", "FN", "WW", "BS"]
 
+# Manual reference prices (USD cents) for grails that sell *above Steam's
+# market cap* — they have no Steam Community Market listing, so the price
+# tracker never returns a value for them and no data-driven estimate is
+# possible. Keyed by the source `name` (exactly as ByMykel reports it,
+# including any ★). Applied only when the item has no market price, ahead of
+# the finish-factor / median fallback. Static, hand-maintained; revisit if the
+# real market moves a lot. Knife Dopplers/Fades are intentionally absent — the
+# finish-factor estimate already lands near market for those.
+_PRICE_OVERRIDES: dict[str, int] = {
+    "AWP | Dragon Lore": 1_000_000,
+    "AWP | Gungnir": 1_000_000,
+    "AWP | The Prince": 500_000,
+    "AWP | Desert Hydra": 450_000,
+    "AWP | Medusa": 400_000,
+    "AK-47 | Wild Lotus": 400_000,
+    "M4A4 | Howl": 250_000,
+    "M4A1-S | Knight": 250_000,
+    "Glock-18 | Fade": 120_000,
+    "M4A1-S | Hot Rod": 50_000,
+    "Negev | Mjölnir": 5_000,
+    "MP9 | Wild Lily": 3_000,
+    "MP5-SD | Lab Rats": 1_000,
+    "★ Sport Gloves | Pandora's Box": 300_000,
+    "★ Sport Gloves | Hedge Maze": 250_000,
+}
+
 
 def _cents(value: float) -> int:
     # Tracker values are already in cents; floor at 1¢ so nothing is free.
@@ -179,6 +205,8 @@ def _build_rows(skins: list[dict[str, Any]], prices: dict[str, Any]) -> list[dic
     for r in rows:
         if r["_ref"] is not None:
             r["price"] = r["_ref"]
+        elif r["display_name"] in _PRICE_OVERRIDES:
+            r["price"] = _PRICE_OVERRIDES[r["display_name"]]
         else:
             wm = weapon_median.get(r["weapon_name"])
             factor = finish_factor.get((r["tier"], r["_finish"]))
