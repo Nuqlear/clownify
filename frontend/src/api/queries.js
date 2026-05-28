@@ -637,6 +637,16 @@ export function useCases() {
   return useQuery({ queryKey: ["skin-cases"], queryFn: () => api.get("/api/skins/cases") });
 }
 
+// Configured earn amounts (cents) so the "earn" tab explains how balance
+// grows without hardcoding numbers that drift from backend settings.
+export function useEconomyRules() {
+  return useQuery({
+    queryKey: ["economy-rules"],
+    queryFn: () => api.get("/api/skins/economy-rules"),
+    staleTime: Infinity,
+  });
+}
+
 export function useUpgradeOdds(steamId, stakePlayerSkinId, targetCatalogId, targetWear) {
   return useQuery({
     queryKey: ["upgrade-odds", stakePlayerSkinId, targetCatalogId, targetWear ?? null],

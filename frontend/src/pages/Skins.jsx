@@ -18,6 +18,7 @@ import {
   useBalanceHistory,
   useCases,
   useCurrentUser,
+  useEconomyRules,
   useEquipSkin,
   useInventory,
   useSellAllSkins,
@@ -37,6 +38,7 @@ const TABS = [
   { key: "cases", label: "cases", icon: "economy" },
   { key: "upgrade", label: "upgrade", icon: "arrowUp" },
   { key: "history", label: "history", icon: "calendar" },
+  { key: "earn", label: "earn", icon: "info" },
 ];
 
 export function Skins() {
@@ -90,6 +92,8 @@ export function Skins() {
         <CasesTab />
       ) : tab === "upgrade" ? (
         <UpgradeTab steamId={steamId} />
+      ) : tab === "earn" ? (
+        <EarnTab />
       ) : (
         <HistoryTab steamId={steamId} />
       )}
@@ -485,6 +489,105 @@ function HistoryTab({ steamId }) {
         </>
       )}
     </>
+  );
+}
+
+// ---------- earn (how balance works) ----------
+
+function EarnRow({ label, desc, amount, badge }) {
+  return (
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 12, padding: "13px 0", borderBottom: "1px solid var(--border)" }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ color: "var(--fg-0)", fontSize: 14, fontWeight: 500 }}>{label}</span>
+          {badge && (
+            <span
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 10,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+                color: "var(--fg-3)",
+                border: "1px solid var(--border)",
+                borderRadius: 999,
+                padding: "1px 7px",
+              }}
+            >
+              {badge}
+            </span>
+          )}
+        </div>
+        <div style={{ color: "var(--fg-3)", fontSize: 12.5, marginTop: 3, lineHeight: 1.45 }}>{desc}</div>
+      </div>
+      <div style={{ fontFamily: "var(--font-mono)", fontSize: 14, color: "var(--positive)", whiteSpace: "nowrap", paddingTop: 1 }}>
+        +<Coin /> {fmtCoins(amount)}
+      </div>
+    </div>
+  );
+}
+
+function EarnTab() {
+  const rules = useEconomyRules();
+  if (rules.isLoading) return <Empty>loading…</Empty>;
+  const r = rules.data;
+  if (!r) return <Empty>couldn't load economy rules.</Empty>;
+  if (!r.enabled) return <Note>The skin economy is currently disabled — no balance is credited.</Note>;
+
+  const rows = [
+    r.starter_balance > 0 && {
+      label: "Starter bonus",
+      desc: "A one-time grant the first time you sign in.",
+      amount: r.starter_balance,
+      badge: "once",
+    },
+    r.win_payout > 0 && {
+      label: "Match win",
+      desc: "Credited to both players on the winning inhouse team.",
+      amount: r.win_payout,
+    },
+    r.draw_payout > 0 && {
+      label: "Match draw",
+      desc: "Credited to everyone when an inhouse match ends level.",
+      amount: r.draw_payout,
+    },
+    r.crown_payout > 0 && {
+      label: "Crown 👑",
+      desc: "Most MVP votes in a match — paid once the award settles.",
+      amount: r.crown_payout,
+    },
+    r.clown_payout > 0 && {
+      label: "Clown 🤡",
+      desc: "Most clown votes in a match — paid once the award settles.",
+      amount: r.clown_payout,
+    },
+    r.vote_payout > 0 && {
+      label: "Cast a vote",
+      desc: "Vote for the crown / clown in a match you played — once per match.",
+      amount: r.vote_payout,
+    },
+  ].filter(Boolean);
+
+  const sellPct = Math.round(r.sell_ratio * 100);
+
+  return (
+    <div style={{ maxWidth: 620 }}>
+      <Note>
+        Balance is play money — it only unlocks cosmetic skins for the inhouse server (never Premier) and has
+        no real-world value. You earn it by playing inhouse matches.
+      </Note>
+      <div>
+        {rows.map((row) => (
+          <EarnRow key={row.label} {...row} />
+        ))}
+      </div>
+      <div style={{ fontSize: 12.5, color: "var(--fg-3)", lineHeight: 1.55, marginTop: 16 }}>
+        <strong style={{ color: "var(--fg-2)" }}>Selling.</strong> Selling a skin returns{" "}
+        {sellPct === 100 ? "its full market price" : `${sellPct}% of its market price`} to your wallet.
+        <br />
+        <strong style={{ color: "var(--fg-2)" }}>Spending.</strong> Opening a case and gambling an upgrade
+        both spend balance.
+      </div>
+    </div>
   );
 }
 

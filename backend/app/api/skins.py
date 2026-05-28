@@ -15,11 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_friend
 from app.db import get_session
+from app.settings import get_settings
 from app.models.player import Player
 from app.models.player_skin import PlayerSkin
 from app.models.skin_catalog import SkinCatalog
 from app.schemas.skins import (
     CatalogEntry,
+    EconomyRules,
     EquipRequest,
     InventorySkin,
     SellAllRequest,
@@ -66,6 +68,23 @@ def inventory_skin(skin: PlayerSkin, cat: SkinCatalog, *, equipped: bool) -> Inv
         stattrak=skin.stattrak,
         acquired_via=skin.acquired_via,
         equipped=equipped,
+    )
+
+
+@router.get("/economy-rules", response_model=EconomyRules)
+async def get_economy_rules(
+    _: Player = Depends(require_friend),
+) -> EconomyRules:
+    s = get_settings()
+    return EconomyRules(
+        enabled=s.economy_enabled,
+        starter_balance=s.economy_starter_balance,
+        win_payout=s.economy_win_payout,
+        draw_payout=s.economy_draw_payout,
+        crown_payout=s.economy_crown_payout,
+        clown_payout=s.economy_clown_payout,
+        vote_payout=s.economy_vote_payout,
+        sell_ratio=s.skins_sell_ratio,
     )
 
 

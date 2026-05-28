@@ -32,6 +32,21 @@ class BalanceView(BaseModel):
     next_cursor: int | None
 
 
+class EconomyRules(BaseModel):
+    """The configured earn amounts (cents), surfaced so the UI can explain
+    how a player's balance grows without hardcoding the numbers."""
+
+    enabled: bool
+    starter_balance: int
+    win_payout: int
+    draw_payout: int
+    crown_payout: int
+    clown_payout: int
+    vote_payout: int
+    # 1.0 = sell for full market price; lower makes selling a value sink.
+    sell_ratio: float
+
+
 # --- catalog + inventory ---
 
 
