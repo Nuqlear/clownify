@@ -89,13 +89,15 @@ public sealed class ClownifySkins : BasePlugin
     public override void Load(bool hotReload)
     {
         UrlCvar.ValueChanged += (_, url) => _ = FetchLoadoutAsync(url);
-        // Paint each weapon the instant its entity is created. This is the
-        // moment a SPAWN weapon gets painted reliably (proven working), and it
-        // is the only reliable hook for BOUGHT / picked-up weapons too: an
-        // item_purchase event fires before the weapon entity settles, so a
-        // re-apply there loses the race and the engine keeps the player's real
-        // GC skin. OnEntitySpawned catches every weapon at the right tick.
-        RegisterListener<Listeners.OnEntitySpawned>(OnEntitySpawned);
+        // Skins are applied from player-scoped game events (OnPlayerSpawn +
+        // item_purchase + item_pickup), NOT a global OnEntitySpawned listener.
+        // OnEntitySpawned fires for EVERY entity created server-wide and paid a
+        // native DesignerName marshal on each; entity churn spikes during
+        // nade/smoke/molotov-heavy fights, which produced mid-match "slow server
+        // frame" hitches. The event hooks below scale with player actions
+        // (spawns/buys/pickups) — a tiny fraction of total entity spawns — and
+        // each defers a frame (the weapon entity isn't settled on the tick the
+        // event fires) before repainting the player's whole held loadout.
 
         try
         {
@@ -172,51 +174,35 @@ public sealed class ClownifySkins : BasePlugin
     [GameEventHandler]
     public HookResult OnPlayerSpawn(EventPlayerSpawn ev, GameEventInfo info)
     {
-        var player = ev.Userid;
-        // Gloves only. Weapons are painted by OnEntitySpawned, which catches
-        // spawn / bought / picked-up weapons at the right tick (see its
-        // docstring) — re-painting them here re-ran every spawn weapon's
-        // schema-write a second time on the same frame, a needless game-thread
-        // cost at round start. Gloves aren't weapon entities, so OnEntitySpawned
-        // never sees them; they must be applied from this spawn hook.
-        Server.NextFrame(() => ApplyGloves(player));
+        RepaintNextFrame(ev.Userid);
         return HookResult.Continue;
     }
 
-    private void OnEntitySpawned(CEntityInstance entity)
+    // Buys + ground pickups: the weapon enters the player's inventory here, but
+    // its entity / AttributeManager isn't settled on this tick — defer a frame
+    // then repaint. Repainting the player's WHOLE held loadout (not just the
+    // newly acquired weapon) keeps coverage robust if some acquisition path
+    // doesn't fire its own event.
+    [GameEventHandler]
+    public HookResult OnItemPurchase(EventItemPurchase ev, GameEventInfo info)
     {
-        // No active loadout → nothing to paint. Bail before reading
-        // DesignerName: this listener fires for EVERY entity spawned
-        // server-wide (projectiles, inferno fire, decals…), and the name read
-        // marshals a managed string each call. Skipping it when idle keeps the
-        // per-entity game-thread cost near zero (the cluster sits in warmup with
-        // no loadout pushed for most of a lobby's life).
-        if (_loadouts.Count == 0)
-        {
-            return;
-        }
+        RepaintNextFrame(ev.Userid);
+        return HookResult.Continue;
+    }
 
-        var name = entity.DesignerName;
-        if (string.IsNullOrEmpty(name) || !name.StartsWith("weapon_"))
-        {
-            return;
-        }
+    [GameEventHandler]
+    public HookResult OnItemPickup(EventItemPickup ev, GameEventInfo info)
+    {
+        RepaintNextFrame(ev.Userid);
+        return HookResult.Continue;
+    }
 
-        // Defer one frame: a freshly-spawned weapon has no owner yet, and its
-        // AttributeManager isn't populated until the next tick.
-        var weapon = new CBasePlayerWeapon(entity.Handle);
+    private void RepaintNextFrame(CCSPlayerController? player)
+    {
         Server.NextFrame(() =>
         {
-            if (!weapon.IsValid)
-            {
-                return;
-            }
-
-            var player = OwnerController(weapon);
-            if (player is not null)
-            {
-                ApplyToWeapon(player, weapon);
-            }
+            ApplyToPlayer(player);
+            ApplyGloves(player);
         });
     }
 
@@ -280,26 +266,6 @@ public sealed class ClownifySkins : BasePlugin
         {
             ApplyPaint(player, weapon, skin);
         }
-    }
-
-    // Resolve the player controller that owns a weapon entity: weapon → owner
-    // pawn → controller. Returns null for unowned (ground/map) weapons.
-    private static CCSPlayerController? OwnerController(CBasePlayerWeapon weapon)
-    {
-        var owner = weapon.OwnerEntity?.Value;
-        if (owner is null || !owner.IsValid)
-        {
-            return null;
-        }
-
-        var pawn = new CCSPlayerPawn(owner.Handle);
-        var controller = pawn.Controller?.Value;
-        if (controller is null || !controller.IsValid)
-        {
-            return null;
-        }
-
-        return new CCSPlayerController(controller.Handle);
     }
 
     private static SkinItem? FindKnife(Dictionary<ushort, SkinItem> byWeapon)
