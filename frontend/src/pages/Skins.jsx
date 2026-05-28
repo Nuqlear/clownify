@@ -284,8 +284,8 @@ function InventoryTab({ steamId }) {
                         equip
                       </Button>
                     ))}
-                  <Button size="sm" variant="ghost" disabled={sell.isPending} onClick={() => sell.mutate(skin.id)} title={`sell for ${skin.price}`}>
-                    sell <Coin /> {fmtCoins(skin.price)}
+                  <Button size="sm" variant="ghost" disabled={sell.isPending} onClick={() => sell.mutate(skin.id)} title={`sell for ${fmtCoins(skin.price)}`}>
+                    sell
                   </Button>
                 </div>
               }
