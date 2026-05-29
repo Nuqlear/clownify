@@ -39,36 +39,78 @@ CS2_STARTMAP="${CS2_STARTMAP:-de_inferno}"
 CSGO_DIR="${STEAMAPPDIR}/game/csgo"
 
 # --- Step 1: SteamCMD update ---------------------------------------------
-# Mirrors the base entry's retry loop. SteamCMD can flake on the first
-# attempt against SteamPipe CDN.
+# SteamCMD is unreliable in two ways this loop must defend against; the
+# naive `while [[ $? -ne 0 ]]` retry the base image ships defends against
+# neither, and actually makes recovery IMPOSSIBLE:
+#
+#   1. Its EXIT CODE lies. The "Error! App '730' state is 0x6 after update
+#      job" failure does not reliably propagate as non-zero — and when it
+#      DOES, `set -e` aborts the whole script before the retry runs, so the
+#      Pod just crash-loops the identical failing attempt forever. (This is
+#      why restarting a wedged cs2-server never recovers it.) So we gate on
+#      the "Success! App '730'" OUTPUT line, never on $?, and keep the
+#      steamcmd call out of `set -e`'s reach by invoking it via `if`.
+#
+#   2. It WEDGES. A partially-applied update leaves appmanifest_730.acf in
+#      StateFlags=6 ("reconfiguring") with BytesToDownload=0; every plain
+#      re-run — and even `app_update ... validate` — instantly re-fails on
+#      the same do-nothing reconfigure while that manifest is present. The
+#      manifest has to be DELETED so SteamCMD re-derives state from the
+#      on-disk files (then `validate` refetches the delta). And if even that
+#      can't finish — because the delta to download is larger than the free
+#      space left beside the existing ~64GB tree — the only fix is to free
+#      the tree FIRST and reinstall. That is exactly the "delete the PVC and
+#      reinstall from scratch" dance, automated here as the last resort.
+#
+# Attempts escalate cheap→destructive so a transient SteamPipe CDN flake
+# (attempt 2) never needlessly nukes a healthy 64GB install.
 mkdir -p "${STEAMAPPDIR}"
 
-if [[ "${STEAMAPPVALIDATE}" == "1" ]]; then
-    VALIDATE="validate"
-else
-    VALIDATE=""
-fi
+DEFAULT_VALIDATE=""
+[[ "${STEAMAPPVALIDATE}" == "1" ]] && DEFAULT_VALIDATE="validate"
 
-steamcmd_rc=1
-attempt=0
-while [[ ${steamcmd_rc} -ne 0 ]] && [[ ${attempt} -lt 3 ]]; do
-    ((attempt += 1))
-    if [[ ${attempt} -gt 1 ]]; then
-        echo "cs2-server: retrying SteamCMD, attempt ${attempt}"
-        rm -rf "${STEAMAPPDIR}/steamapps"
-    fi
+steamcmd_update() {
+    # $1: extra app_update args (e.g. "validate"). Streams to the Pod log
+    # AND to a file we grep — the success line is the only trustworthy
+    # signal. `|| true` keeps the tee pipeline from tripping `set -e`; the
+    # function's return is grep's verdict.
     bash "${STEAMCMDDIR}/steamcmd.sh" \
         +force_install_dir "${STEAMAPPDIR}" \
         +@bClientTryRequestManifestWithoutCode 1 \
         +login anonymous \
-        +app_update "${STEAMAPPID}" ${VALIDATE} \
-        +quit
-    steamcmd_rc=$?
+        +app_update "${STEAMAPPID}" $1 \
+        +quit 2>&1 | tee /tmp/steamcmd.log || true
+    grep -q "Success! App '${STEAMAPPID}'" /tmp/steamcmd.log
+}
+
+updated=0
+for attempt in 1 2 3 4; do
+    case ${attempt} in
+        1) ARGS="${DEFAULT_VALIDATE}" ;;
+        2) echo "cs2-server: update attempt failed; plain retry (transient CDN flake?)"
+           ARGS="${DEFAULT_VALIDATE}" ;;
+        3) echo "cs2-server: still failing; deleting wedged appmanifest + staging, validating"
+           rm -f  "${STEAMAPPDIR}/steamapps/appmanifest_${STEAMAPPID}.acf"
+           rm -rf "${STEAMAPPDIR}/steamapps/downloading" "${STEAMAPPDIR}/steamapps/temp"
+           ARGS="validate" ;;
+        4) echo "cs2-server: wedge persists; freeing install tree and reinstalling (last resort)"
+           df -h "${STEAMAPPDIR}" | tail -1 || true
+           rm -rf "${STEAMAPPDIR}/game" "${STEAMAPPDIR}/steamapps"
+           ARGS="validate" ;;
+    esac
+    if steamcmd_update "${ARGS}"; then updated=1; break; fi
 done
-if [[ ${steamcmd_rc} -ne 0 ]]; then
-    echo "cs2-server: SteamCMD failed after 3 attempts"
-    exit "${steamcmd_rc}"
+
+if [[ ${updated} -eq 0 ]]; then
+    echo "cs2-server: SteamCMD could not produce a clean CS2 install after 4 attempts."
+    echo "cs2-server: free space on ${STEAMAPPDIR}:"
+    df -h "${STEAMAPPDIR}" | tail -1 || true
+    echo "cs2-server: a disk-space failure here means cs2-install-pvc is too small —"
+    echo "            an update needs free space ~= the download size ALONGSIDE the"
+    echo "            existing tree (or ~= the full install for the last-resort path)."
+    exit 1
 fi
+echo "cs2-server: CS2 install verified (Success! App '${STEAMAPPID}')"
 
 # Match base image's steamclient.so symlink (CS2 server expects this
 # at ~/.steam/sdk64/steamclient.so).
