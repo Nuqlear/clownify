@@ -406,6 +406,17 @@ public sealed class ClownifySkins : BasePlugin
     {
         var item = weapon.AttributeManager.Item;
 
+        // Wipe the item's econ attributes first. The connecting player's REAL
+        // weapon arrives with its stickers + keychain (charm) stored as econ
+        // attributes; FallbackPaintKit overrides only the paint, so without this
+        // the player sees their own stickers/charm bleeding onto the lobby skin.
+        // Our paint comes from the m_nFallbackPaintKit memory fields below (not
+        // the attribute list), so clearing all attributes is safe — it strips
+        // stickers/charm/nametag and leaves the paint untouched. (WeaponPaints
+        // clears the same two lists before applying.)
+        item.AttributeList.Attributes.RemoveAll();
+        item.NetworkedDynamicAttributes.Attributes.RemoveAll();
+
         // Mark the item as a "fallback" custom item and stamp the owner so the
         // engine renders our paint kit instead of the default. Use a unique id
         // per weapon (see _nextItemId) so the override beats an owned item.
