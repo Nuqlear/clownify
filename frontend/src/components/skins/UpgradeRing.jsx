@@ -3,12 +3,25 @@
 // caller drives `angle` from the server's roll (roll × 360°), so the pointer
 // lands inside the win arc exactly when the upgrade succeeded — the visual is
 // the real outcome, not a fake.
+//
+// `outcome` ("win" | "loss" | null) is the settled result. Until then the arc
+// is the neutral accent (odds, not outcome); on settle the arc + pointer snap
+// to green (win) / red (loss) so the end state can't be misread as a success
+// just because the orange odds arc happened to fill most of the ring. Arc caps
+// are butt (not round): a round cap bulges ~half a stroke past the true
+// probability boundary, which made a near-top loss look like it landed inside
+// the win zone.
 
-export function UpgradeRing({ probability, angle, spinning, onSettle, size = 248, children }) {
+export function UpgradeRing({ probability, angle, spinning, outcome, onSettle, size = 248, children }) {
   const stroke = 14;
   const r = size / 2 - stroke / 2 - 2;
   const c = 2 * Math.PI * r;
   const p = Math.max(0, Math.min(1, probability || 0));
+
+  const settled = !spinning && (outcome === "win" || outcome === "loss");
+  const outcomeColor = outcome === "win" ? "var(--positive)" : "var(--negative)";
+  const arcColor = settled ? outcomeColor : "var(--accent)";
+  const pointerColor = settled ? outcomeColor : "var(--fg-0)";
 
   return (
     <div style={{ position: "relative", width: size, height: size, margin: "0 auto" }}>
@@ -20,10 +33,11 @@ export function UpgradeRing({ probability, angle, spinning, onSettle, size = 248
             cy={size / 2}
             r={r}
             fill="none"
-            stroke="var(--accent)"
+            stroke={arcColor}
             strokeWidth={stroke}
             strokeDasharray={`${p * c} ${c}`}
-            strokeLinecap="round"
+            strokeLinecap="butt"
+            style={{ transition: "stroke 0.25s ease" }}
           />
         )}
       </svg>
@@ -48,8 +62,9 @@ export function UpgradeRing({ probability, angle, spinning, onSettle, size = 248
             height: 0,
             borderLeft: "10px solid transparent",
             borderRight: "10px solid transparent",
-            borderTop: "18px solid var(--fg-0)",
+            borderTop: `18px solid ${pointerColor}`,
             filter: "drop-shadow(0 2px 3px rgba(0,0,0,0.55))",
+            transition: "border-top-color 0.25s ease",
           }}
         />
       </div>

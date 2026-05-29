@@ -692,6 +692,14 @@ function UpgradeTab({ steamId }) {
   const odds = useUpgradeOdds(steamId, stakeId ?? undefined, targetId ?? undefined, targetWear ?? undefined);
   const probability = odds.data?.probability ?? 0;
 
+  // Settled result drives the outcome coloring of the ring (green win / red
+  // loss). Null while idle or mid-spin so the wheel shows neutral odds.
+  const outcome = result && !spinning ? (result.succeeded ? "win" : "loss") : null;
+  // Once settled, pin the arc/center to the attempt's own probability — the
+  // live odds query refetches (and may error) after a losing stake leaves the
+  // inventory, which would otherwise blank the arc.
+  const ringProbability = outcome ? (result.probability ?? probability) : probability;
+
   // Resolve a quick-multiplier click: once the at-or-above-want fetch lands,
   // apply the nearest target at its reference price (free wear roll) so the
   // realized multiplier ≈ N. Empty ⇒ nothing in the catalog is that pricey.
@@ -793,8 +801,17 @@ function UpgradeTab({ steamId }) {
         </FlankSlot>
 
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
-          <UpgradeRing probability={probability} angle={angle} spinning={spinning} onSettle={onSettle}>
-            {odds.data ? (
+          <UpgradeRing probability={ringProbability} angle={angle} spinning={spinning} outcome={outcome} onSettle={onSettle}>
+            {outcome ? (
+              <>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 28, fontWeight: 800, lineHeight: 1, letterSpacing: "0.04em", color: outcome === "win" ? "var(--positive)" : "var(--negative)" }}>
+                  {outcome === "win" ? "WON" : "LOST"}
+                </div>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: 13, color: "var(--fg-3)" }}>
+                  {(ringProbability * 100).toFixed(1)}% chance
+                </div>
+              </>
+            ) : odds.data ? (
               <>
                 <div style={{ fontFamily: "var(--font-mono)", fontSize: 30, color: "var(--accent)", fontWeight: 700, lineHeight: 1 }}>
                   {(probability * 100).toFixed(1)}%
@@ -816,13 +833,28 @@ function UpgradeTab({ steamId }) {
           >
             {spinning ? "spinning…" : "upgrade"}
           </Button>
-          <div style={{ minHeight: 20, fontSize: 14, color: result?.succeeded ? "var(--accent)" : "var(--fg-3)" }}>
-            {result && !spinning &&
-              (result.succeeded ? (
-                <span>🎉 won <strong>{result.granted?.catalog.display_name}</strong></span>
-              ) : (
-                <span>💥 lost — stake gone.</span>
-              ))}
+          <div style={{ minHeight: 28, display: "flex", alignItems: "center" }}>
+            {result && !spinning && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 14,
+                  fontWeight: 600,
+                  padding: "5px 14px",
+                  borderRadius: 999,
+                  color: result.succeeded ? "var(--positive)" : "var(--negative)",
+                  background: result.succeeded ? "var(--positive-bg)" : "var(--negative-bg)",
+                }}
+              >
+                {result.succeeded ? (
+                  <span>🎉 won <strong>{result.granted?.catalog.display_name}</strong></span>
+                ) : (
+                  <span>💥 lost — stake gone.</span>
+                )}
+              </span>
+            )}
           </div>
         </div>
 
