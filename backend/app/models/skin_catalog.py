@@ -12,7 +12,7 @@ instance (see ``player_skin``). The catalog is the immutable definition;
 
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Float, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Float, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -58,3 +58,12 @@ class SkinCatalog(Base):
     # can't be Factory New). Defaults span the full range.
     min_float: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     max_float: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+
+    # CS2 "legacy model" flag: this skin was authored for the old CS:GO weapon
+    # model, which lives on weapon bodygroup body,1. The in-match plugin must
+    # switch the weapon to that bodygroup for legacy skins — otherwise the paint
+    # kit UV-maps onto the new-model geometry and renders in the wrong places
+    # (misplaced / partial paint). New-model skins stay on body,0.
+    legacy_model: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )

@@ -659,6 +659,7 @@ async def loadout_fetch(
                         "wear": skin.wear,
                         "seed": skin.seed,
                         "stattrak": skin.stattrak,
+                        "legacy_model": cat.legacy_model,
                     }
                     for cat, skin in items
                 ],

@@ -118,6 +118,7 @@ def _build_sticker_rows(
                 "image_url": s.get("image"),
                 "min_float": 0.0,
                 "max_float": 0.0,
+                "legacy_model": False,
                 "price": _cents(v),
             }
         )
@@ -169,6 +170,7 @@ def _build_rows(skins: list[dict[str, Any]], prices: dict[str, Any]) -> list[dic
                 "image_url": e.get("image"),
                 "min_float": float(e.get("min_float", 0.0)),
                 "max_float": float(e.get("max_float", 1.0)),
+                "legacy_model": bool(e.get("legacy_model", False)),
                 "_ref": ref,
                 "_rarity_id": rarity_id,
                 "_finish": finish,

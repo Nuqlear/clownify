@@ -65,6 +65,7 @@ async def _seed_lobby() -> int:
             wear_prices={"FT": 42, "MW": 226},
             min_float=0.1,
             max_float=0.7,
+            legacy_model=True,
         )
         db.add(cat)
         lobby = InhouseLobby(
@@ -105,6 +106,8 @@ async def test_loadout_valid_token_returns_equipped_and_omits_default(
     assert item["weapon_defindex"] == 7
     assert item["paint_kit_id"] == 282
     assert 0.1 <= item["wear"] <= 0.7
+    # legacy_model flows from catalog → loadout so the plugin picks body,1.
+    assert item["legacy_model"] is True
 
 
 async def test_loadout_invalid_token_rejected(client: AsyncClient) -> None:

@@ -169,6 +169,7 @@ async def seed_catalog(db: AsyncSession, rows: list[dict[str, Any]]) -> int:
                 "image_url": stmt.excluded.image_url,
                 "min_float": stmt.excluded.min_float,
                 "max_float": stmt.excluded.max_float,
+                "legacy_model": stmt.excluded.legacy_model,
             },
         )
         await db.execute(stmt)

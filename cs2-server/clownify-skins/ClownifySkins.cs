@@ -37,6 +37,12 @@ public sealed class SkinItem
     [JsonPropertyName("wear")] public float Wear { get; set; }
     [JsonPropertyName("seed")] public int Seed { get; set; }
     [JsonPropertyName("stattrak")] public bool StatTrak { get; set; }
+
+    // True when the skin was authored for the old CS:GO weapon model. Such
+    // skins live on weapon bodygroup body,1; painting them onto the default
+    // new-model geometry (body,0) UV-maps the texture wrong, so the paint lands
+    // in the wrong places (misplaced / partial coverage). See ApplyPaint.
+    [JsonPropertyName("legacy_model")] public bool LegacyModel { get; set; }
 }
 
 public sealed class PlayerLoadout
@@ -413,6 +419,15 @@ public sealed class ClownifySkins : BasePlugin
         weapon.FallbackSeed = skin.Seed;
         weapon.FallbackWear = skin.Wear;
         weapon.FallbackStatTrak = skin.StatTrak ? 0 : -1;
+
+        // Switch to the model variant the paint kit was authored for. Legacy
+        // skins (old CS:GO model) render on bodygroup body,1; new-model skins on
+        // body,0. Without this a legacy skin paints onto the new-model geometry
+        // and the texture UV-maps into the wrong places (misplaced / partial
+        // paint), while new-model skins look fine — the "always the same skins
+        // render wrong" signature. Re-applied on every repaint alongside the
+        // paint, so buys/pickups keep the right model. (WeaponPaints technique.)
+        weapon.AcceptInput("SetBodygroup", value: $"body,{(skin.LegacyModel ? 1 : 0)}");
 
         // Network the change so the new paint kit replicates to clients.
         Utilities.SetStateChanged(weapon, "CEconEntity", "m_OriginalOwnerXuidLow");
