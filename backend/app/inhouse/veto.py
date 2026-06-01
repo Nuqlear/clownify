@@ -21,12 +21,13 @@ Pure functions; no I/O, no DB.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 
 TEAM_A = "team_a"
 TEAM_B = "team_b"
 
 
-def _avg(steam_ids: list[int], ratings: dict[int, int], default_rating: int) -> float:
+def _avg(steam_ids: list[int], ratings: Mapping[int, float], default_rating: float) -> float:
     if not steam_ids:
         return float(default_rating)
     return sum(ratings.get(s, default_rating) for s in steam_ids) / len(steam_ids)
@@ -35,9 +36,9 @@ def _avg(steam_ids: list[int], ratings: dict[int, int], default_rating: int) -> 
 def decide_first_ban_team(
     team_a_ids: list[int],
     team_b_ids: list[int],
-    ratings: dict[int, int],
+    ratings: Mapping[int, float],
     *,
-    default_rating: int,
+    default_rating: float,
     coin_seed: object,
 ) -> str:
     """Which team takes the first veto ban — lower average rating first.
@@ -90,9 +91,9 @@ def eligible_voters(
 def resolve_step(
     candidates: list[str],
     votes: list[tuple[int, str]],
-    ratings: dict[int, int],
+    ratings: Mapping[int, float],
     *,
-    default_rating: int,
+    default_rating: float,
 ) -> str:
     """Pick the winning map of a step from the votes cast.
 
@@ -115,7 +116,7 @@ def resolve_step(
         return min(candidates)
 
     best_map: str | None = None
-    best_key: tuple[int, int] | None = None
+    best_key: tuple[int, float] | None = None
     # Iterate slugs in ascending order so that on an equal (count,
     # rating_sum) key the lexicographically smallest map is retained
     # (strict ``>`` keeps the first seen).

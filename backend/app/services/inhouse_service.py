@@ -36,7 +36,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.inhouse import veto as veto_mod
-from app.inhouse.balance import balance_teams
+from app.inhouse.balance import (
+    DEFAULT_WEIGHT_ELO,
+    DEFAULT_WEIGHT_HLTV,
+    balance_teams,
+    composite_skill,
+)
 from app.models.inhouse_lobby import (
     InhouseLobby,
     InhouseLobbyLaunchStatus,
@@ -49,6 +54,7 @@ from app.models.inhouse_season import InhouseSeason
 from app.models.match import Match
 from app.models.match_player import MatchPlayer
 from app.models.player_inhouse_rating import PlayerInhouseRating
+from app.models.stats import MatchPlayerStats
 from app.services import rating_service
 from app.services._sqlx import losses_sum_expr, wins_sum_expr
 from app.services.inhouse_season_service import get_active_season
@@ -197,6 +203,35 @@ async def inhouse_player_stats_by_id(
     return out
 
 
+async def inhouse_avg_hltv_by_id(db: AsyncSession, *, steam_ids: list[int]) -> dict[int, float]:
+    """Average HLTV rating per player across their parsed INHOUSE matches.
+
+    Feeds the composite auto-balancer (``balance_algorithm="composite"``).
+    Players with no parsed inhouse stats are absent — the balancer treats a
+    missing entry as league-average rather than zero. Premier stats are
+    deliberately excluded (design decision: inhouse-only sample).
+    """
+    if not steam_ids:
+        return {}
+    stmt = (
+        select(
+            MatchPlayerStats.steam_id,
+            func.avg(MatchPlayerStats.rating_hltv).label("hltv"),
+        )
+        .select_from(MatchPlayerStats)
+        .join(Match, Match.steam_match_id == MatchPlayerStats.match_id)
+        .where(MatchPlayerStats.steam_id.in_(steam_ids))
+        .where(Match.match_type == "inhouse")
+        .where(MatchPlayerStats.rating_hltv.isnot(None))
+        .group_by(MatchPlayerStats.steam_id)
+    )
+    out: dict[int, float] = {}
+    for row in (await db.execute(stmt)).all():
+        if row.hltv is not None:
+            out[int(row.steam_id)] = float(row.hltv)
+    return out
+
+
 async def _load_ratings_for_active_season(
     db: AsyncSession,
     season: InhouseSeason,
@@ -211,26 +246,78 @@ async def _load_ratings_for_active_season(
     return {r.player_steam_id: r.rating for r in rows}
 
 
+# Auto-balance algorithm identifiers (also the values accepted by the
+# ``balance_algorithm`` request field). ``elo`` is the original rating-delta
+# balancer; ``composite`` blends ELO with inhouse HLTV form (see
+# ``app.inhouse.balance.composite_skill``).
+BALANCE_ELO = "elo"
+BALANCE_COMPOSITE = "composite"
+
+
+async def _build_score_map(
+    db: AsyncSession,
+    season: InhouseSeason,
+    player_ids: list[int],
+    *,
+    algorithm: str,
+    default_rating: int,
+    weight_elo: float,
+    weight_hltv: float,
+) -> dict[int, float]:
+    """The per-player number the balancer minimises the delta of.
+
+    ``elo`` → raw active-season ratings. ``composite`` → ELO blended with
+    average inhouse HLTV, mapped back onto the ELO scale. The same map is
+    reused for the veto first-ban decision so "lower-rated team bans first"
+    stays consistent with whatever metric balanced the teams.
+    """
+    ratings = await _load_ratings_for_active_season(db, season, player_ids)
+    if algorithm == BALANCE_COMPOSITE:
+        hltv = await inhouse_avg_hltv_by_id(db, steam_ids=player_ids)
+        return composite_skill(
+            player_ids,
+            {sid: float(v) for sid, v in ratings.items()},
+            hltv,
+            default_rating=default_rating,
+            weight_elo=weight_elo,
+            weight_hltv=weight_hltv,
+        )
+    return {sid: float(v) for sid, v in ratings.items()}
+
+
 async def preview(
     db: AsyncSession,
     *,
     player_ids: list[int],
     map_name: str | None,
     default_rating: int,
+    algorithm: str = BALANCE_ELO,
+    weight_elo: float = DEFAULT_WEIGHT_ELO,
+    weight_hltv: float = DEFAULT_WEIGHT_HLTV,
 ) -> InhousePreview:
     """Run the balance algorithm and return the proposed split (no writes).
 
     ``map_name`` is unused at preview time today; it's part of the
     signature so the route can validate map-pool membership before
-    presenting the split. Raises ``LobbyError`` if no active season.
+    presenting the split. ``algorithm`` selects the balancer (``elo`` vs
+    ``composite``); the avg-rating fields reflect whichever metric was
+    balanced. Raises ``LobbyError`` if no active season.
     """
     season = await get_active_season(db)
     if season is None:
         raise LobbyError("no active season")
-    ratings = await _load_ratings_for_active_season(db, season, player_ids)
-    team_a, team_b = balance_teams(player_ids, ratings, default_rating=default_rating)
-    avg_a = sum(ratings.get(p, default_rating) for p in team_a) / len(team_a)
-    avg_b = sum(ratings.get(p, default_rating) for p in team_b) / len(team_b)
+    scores = await _build_score_map(
+        db,
+        season,
+        player_ids,
+        algorithm=algorithm,
+        default_rating=default_rating,
+        weight_elo=weight_elo,
+        weight_hltv=weight_hltv,
+    )
+    team_a, team_b = balance_teams(player_ids, scores, default_rating=default_rating)
+    avg_a = sum(scores.get(p, default_rating) for p in team_a) / len(team_a)
+    avg_b = sum(scores.get(p, default_rating) for p in team_b) / len(team_b)
     # `map_name` is part of the contract for future map-aware balancing;
     # reference it to silence unused-arg complaints.
     _ = map_name
@@ -246,6 +333,9 @@ async def create_lobby(
     created_by_steam_id: int,
     map_pool: list[str],
     default_rating: int,
+    algorithm: str = BALANCE_ELO,
+    weight_elo: float = DEFAULT_WEIGHT_ELO,
+    weight_hltv: float = DEFAULT_WEIGHT_HLTV,
 ) -> InhouseLobby:
     """Validate inputs and INSERT a fresh lobby row.
 
@@ -292,8 +382,16 @@ async def create_lobby(
     if season is None:
         raise LobbyError("no active season — admin must start one first")
 
-    ratings = await _load_ratings_for_active_season(db, season, player_ids)
-    team_a, team_b = balance_teams(player_ids, ratings, default_rating=default_rating)
+    scores = await _build_score_map(
+        db,
+        season,
+        player_ids,
+        algorithm=algorithm,
+        default_rating=default_rating,
+        weight_elo=weight_elo,
+        weight_hltv=weight_hltv,
+    )
+    team_a, team_b = balance_teams(player_ids, scores, default_rating=default_rating)
 
     # matchzy 0.8.15 validates the matchid field with `int.TryParse` (Int32),
     # even though MatchConfig.cs stores it as `long` — a value above
@@ -315,7 +413,7 @@ async def create_lobby(
             veto_mod.decide_first_ban_team(
                 team_a,
                 team_b,
-                ratings,
+                scores,
                 default_rating=default_rating,
                 coin_seed=matchid,
             )

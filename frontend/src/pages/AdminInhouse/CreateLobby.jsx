@@ -33,6 +33,7 @@ export function CreateLobby() {
   const [selected, setSelected] = useState([]); // SteamID64 strings
   const [map, setMap] = useState("");
   const [mode, setMode] = useState("direct"); // direct | veto | vote
+  const [algorithm, setAlgorithm] = useState("elo"); // elo | composite
 
   // /api/players already returns only friends (PlayerSummary has no
   // `is_friend` field). The `!== false` check is just defensive in case
@@ -70,6 +71,7 @@ export function CreateLobby() {
   const createPayload = () => ({
     player_steam_ids: selected,
     selection_mode: mode,
+    balance_algorithm: algorithm,
     ...(mode === "direct" ? { map } : {}),
   });
 
@@ -187,6 +189,18 @@ export function CreateLobby() {
               </span>
             )}
           </div>
+
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
+            balance
+          </span>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <AlgorithmTabs algorithm={algorithm} onChange={setAlgorithm} />
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--fg-3)" }}>
+              {algorithm === "elo"
+                ? "split on season inhouse rating only"
+                : "blend season rating with inhouse HLTV form (60/40)"}
+            </span>
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: 8, marginTop: 16, justifyContent: "flex-end" }}>
@@ -214,11 +228,31 @@ const MODES = [
   { key: "vote", label: "vote map" },
 ];
 
+const ALGORITHMS = [
+  { key: "elo", label: "rating" },
+  { key: "composite", label: "rating + form" },
+];
+
+function AlgorithmTabs({ algorithm, onChange }) {
+  return (
+    <Tabs
+      ariaLabel="balance algorithm"
+      options={ALGORITHMS}
+      active={algorithm}
+      onChange={onChange}
+    />
+  );
+}
+
 function ModeTabs({ mode, onChange }) {
+  return <Tabs ariaLabel="map selection mode" options={MODES} active={mode} onChange={onChange} />;
+}
+
+function Tabs({ ariaLabel, options, active, onChange }) {
   return (
     <div
       role="tablist"
-      aria-label="map selection mode"
+      aria-label={ariaLabel}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -230,14 +264,14 @@ function ModeTabs({ mode, onChange }) {
         alignSelf: "flex-start",
       }}
     >
-      {MODES.map((m) => {
-        const active = m.key === mode;
+      {options.map((m) => {
+        const isActive = m.key === active;
         return (
           <button
             key={m.key}
             type="button"
             role="tab"
-            aria-selected={active}
+            aria-selected={isActive}
             onClick={() => onChange(m.key)}
             style={{
               fontFamily: "var(--font-mono)",
@@ -245,8 +279,8 @@ function ModeTabs({ mode, onChange }) {
               padding: "5px 10px",
               border: "none",
               borderRadius: "var(--radius-sm)",
-              background: active ? "var(--surface-3)" : "transparent",
-              color: active ? "var(--fg-1)" : "var(--fg-3)",
+              background: isActive ? "var(--surface-3)" : "transparent",
+              color: isActive ? "var(--fg-1)" : "var(--fg-3)",
               cursor: "pointer",
               transition: "background var(--dur-fast) var(--ease-out)",
             }}
@@ -281,7 +315,7 @@ function Header() {
           marginTop: 4,
         }}
       >
-        ten friends · auto-balanced by season rating · cs2-server scales 0→1 on launch
+        ten friends · auto-balanced teams · cs2-server scales 0→1 on launch
       </div>
     </div>
   );

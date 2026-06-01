@@ -172,6 +172,16 @@ class Settings(BaseSettings):
     inhouse_elo_k_factor: int = 32
     inhouse_elo_base_rating: int = 1000
 
+    # Auto-balance weights for the opt-in "composite" algorithm: blend the
+    # player's inhouse ELO with their average inhouse HLTV rating so a
+    # high-ELO/low-impact (or the reverse) player balances by actual form,
+    # not standing alone. Only consulted when a lobby is created with
+    # balance_algorithm="composite"; the default "elo" path ignores them.
+    # Need not sum to 1 (the signals are z-scored first), but 0.6/0.4 keeps
+    # ELO leading since it already encodes win/loss outcomes.
+    inhouse_balance_weight_elo: float = 0.6
+    inhouse_balance_weight_hltv: float = 0.4
+
     # Clown / MVP award thresholds. A category crowns a winner only when at
     # least ``min_total_votes`` votes are cast for it (a per-game quorum) AND
     # the most-voted player has at least ``min_winner_votes`` (so a 1-1-1

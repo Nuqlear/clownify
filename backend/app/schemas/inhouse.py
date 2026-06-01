@@ -45,6 +45,11 @@ class CreateLobbyRequest(BaseModel):
     # resolve it via a web selection after creation (``map`` ignored).
     selection_mode: Literal["direct", "veto", "vote"] = "direct"
     map: str | None = None
+    # Auto-balance algorithm. ``elo`` (default) splits on active-season
+    # inhouse rating alone; ``composite`` blends rating with average inhouse
+    # HLTV form so high-rating/low-impact (and the reverse) players balance
+    # by how they actually frag. See ``app.inhouse.balance.composite_skill``.
+    balance_algorithm: Literal["elo", "composite"] = "elo"
 
     @field_validator("player_steam_ids")
     @classmethod

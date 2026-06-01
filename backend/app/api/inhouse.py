@@ -242,6 +242,9 @@ async def admin_lobby_preview(
             player_ids=[int(s) for s in payload.player_steam_ids],
             map_name=payload.map,
             default_rating=settings.inhouse_elo_base_rating,
+            algorithm=payload.balance_algorithm,
+            weight_elo=settings.inhouse_balance_weight_elo,
+            weight_hltv=settings.inhouse_balance_weight_hltv,
         )
     except inhouse_service.LobbyError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
@@ -302,6 +305,9 @@ async def admin_create_lobby(
             created_by_steam_id=admin.steam_id,
             map_pool=settings.inhouse_map_pool,
             default_rating=settings.inhouse_elo_base_rating,
+            algorithm=payload.balance_algorithm,
+            weight_elo=settings.inhouse_balance_weight_elo,
+            weight_hltv=settings.inhouse_balance_weight_hltv,
         )
     except inhouse_service.LobbyLockedError as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
