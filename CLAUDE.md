@@ -192,6 +192,7 @@ make migration name=add_X  # autogenerate a revision inside the api Pod, copy ba
 make check                 # ruff + mypy + pytest in api Pod + gc-bridge tests
 make db                    # kubectl exec into the postgres Pod
 make seed [CFG=...]        # kubectl cp scripts/ into api Pod, exec the seed script
+make seed-from-prod        # seed dev with the latest prod INHOUSE matches + demos from S3 (scrubs creds+sessions; FLAGS=--yes / --no-demos)
 make maps                  # exec awpy in api Pod, kubectl cp radar PNGs back to frontend/public/maps/
 make down                  # tilt down — Pods stop, PVCs survive
 make clean                 # confirms, then deletes the k3d cluster + all PVCs

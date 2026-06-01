@@ -20,7 +20,11 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 10Gi
+      # Matches prod's 20Gi so a full `make seed-from-prod` restore has room.
+      # k3d's local-path provisioner doesn't actually enforce this quota (the
+      # PVC is a hostPath dir) and can't expand an existing PVC, so a bump
+      # only takes effect on a fresh `make clean && make cluster`.
+      storage: 20Gi
 ---
 apiVersion: v1
 kind: Service

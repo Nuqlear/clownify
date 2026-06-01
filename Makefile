@@ -21,7 +21,7 @@ PREMIER_MAPS := de_ancient de_anubis de_dust2 de_inferno de_mirage de_nuke de_ov
 # rolling restarts don't strand the Makefile against a deleted Pod.
 API_POD = $$($(KUBECTL) get pod $(KCTX_NS) -l app.kubernetes.io/name=api -o jsonpath='{.items[0].metadata.name}')
 
-.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-bots inhouse-image inhouse-prewarm inhouse-rcon logs maps migrate migration prereqs seed up
+.PHONY: help check clean cluster cluster-delete cluster-restart db down inhouse-bots inhouse-image inhouse-prewarm inhouse-rcon logs maps migrate migration prereqs seed seed-from-prod up
 
 help:  ## Show this help
 	@awk -F':.*## ' '/^[a-zA-Z_-]+:.*## / {printf "  \033[1;36m%-22s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST) | sort
@@ -130,6 +130,8 @@ seed-skins:  ## Re-sync the skin catalog from the live dataset (re-runs the seed
 
 seed-cases:  ## (Re)build the designed gambling cases — run once after the catalog is seeded
 	$(KUBECTL) exec $(KCTX_NS) deploy/api -- python -m app.skins.seed --cases
+seed-from-prod:  ## Seed dev with the latest prod INHOUSE matches + demos from S3 (scrubs creds+sessions). FLAGS=--yes / --no-demos.
+	@scripts/seed-from-prod.sh $(FLAGS)
 
 up:  ## Start the stack (creates cluster if absent, then `tilt up`)
 	@scripts/cluster-up.sh
