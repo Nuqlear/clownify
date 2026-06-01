@@ -180,7 +180,9 @@ public sealed class ClownifySkins : BasePlugin
     [GameEventHandler]
     public HookResult OnPlayerSpawn(EventPlayerSpawn ev, GameEventInfo info)
     {
-        RepaintNextFrame(ev.Userid);
+        // Spawn is the one place gloves are (re)applied — they don't change
+        // mid-round, so buys/pickups below repaint weapons only.
+        RepaintNextFrame(ev.Userid, includeGloves: true);
         return HookResult.Continue;
     }
 
@@ -189,26 +191,35 @@ public sealed class ClownifySkins : BasePlugin
     // then repaint. Repainting the player's WHOLE held loadout (not just the
     // newly acquired weapon) keeps coverage robust if some acquisition path
     // doesn't fire its own event.
+    //
+    // Gloves are deliberately NOT touched here: ApplyGloves bounces the active
+    // weapon (lastinv) to force the arm model to re-render, and running that on
+    // every buy/pickup yanked players onto their previous weapon — or the C4 —
+    // mid-round. Gloves are equipped at spawn and persist, so there's nothing to
+    // re-apply on a weapon pickup.
     [GameEventHandler]
     public HookResult OnItemPurchase(EventItemPurchase ev, GameEventInfo info)
     {
-        RepaintNextFrame(ev.Userid);
+        RepaintNextFrame(ev.Userid, includeGloves: false);
         return HookResult.Continue;
     }
 
     [GameEventHandler]
     public HookResult OnItemPickup(EventItemPickup ev, GameEventInfo info)
     {
-        RepaintNextFrame(ev.Userid);
+        RepaintNextFrame(ev.Userid, includeGloves: false);
         return HookResult.Continue;
     }
 
-    private void RepaintNextFrame(CCSPlayerController? player)
+    private void RepaintNextFrame(CCSPlayerController? player, bool includeGloves)
     {
         Server.NextFrame(() =>
         {
             ApplyToPlayer(player);
-            ApplyGloves(player);
+            if (includeGloves)
+            {
+                ApplyGloves(player);
+            }
         });
     }
 
@@ -325,6 +336,12 @@ public sealed class ClownifySkins : BasePlugin
             return;
         }
 
+        // Remember what the player is holding. The glove re-render relies on
+        // `lastinv` to bounce the active weapon, which would otherwise strand
+        // them on their previous weapon — or the C4 — once the dust settles. We
+        // deterministically re-select this weapon at the end of the sequence.
+        var activeWeapon = pawn.WeaponServices?.ActiveWeapon.Value?.DesignerName;
+
         // Phase 1: clear the current glove attributes + bounce the active weapon
         // so the engine releases the old item, then apply on a short delay.
         var gloves = pawn.EconGloves;
@@ -369,6 +386,13 @@ public sealed class ClownifySkins : BasePlugin
                 if (pp is not null && pp.IsValid)
                 {
                     SetBodygroup(pp, "first_or_third_person", 1);
+                }
+
+                // Put the player back on whatever they were holding before the
+                // lastinv bounces, so the glove re-render is weapon-switch-neutral.
+                if (!string.IsNullOrEmpty(activeWeapon) && player.IsValid && player.PawnIsAlive)
+                {
+                    player.ExecuteClientCommand($"use {activeWeapon}");
                 }
             }, TimerFlags.STOP_ON_MAPCHANGE);
         }, TimerFlags.STOP_ON_MAPCHANGE);
