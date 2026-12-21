@@ -20,3 +20,4 @@ demo_archive/
 .claude
 demos
 scripts/seed.local.toml
+/private-cases/
