@@ -20,8 +20,7 @@ Caveats
   at warmup start (before you connect, harmless) and at the
   warmup→live transition (right after the knife round). Re-running
   ``make inhouse-bots`` AFTER the live transition is safe — matchzy
-  doesn't kick bots per-round. See README.md → "Path A" for the full
-  solo-pipeline recipe.
+  doesn't kick bots per-round. See "Test solo with bots" in README.md.
 """
 
 from __future__ import annotations
